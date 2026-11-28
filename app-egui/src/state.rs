@@ -16,9 +16,12 @@ struct Remembered {
     base_path: Option<PathBuf>,
     theme: Option<Theme>,
     mode: Option<Mode>,
-    /// Set by hand in `window.json` on a development machine: shows virtual disks and the write
-    /// into a file. The window never offers it, and keeps it when it rewrites the file.
-    #[serde(default)]
+    /// The developer tools switch of the settings, once it was used: shows virtual disks and the
+    /// write into a file. Until then a build from develop has them on and any other has them off.
+    developer_tools: Option<bool>,
+    /// How earlier versions kept it, set by hand: `true` still turns the tools on. They also wrote
+    /// `false` by themselves, so that says nothing.
+    #[serde(default, skip_serializing)]
     dev_tools: bool,
 }
 
@@ -53,7 +56,13 @@ pub struct AppState {
     mode_chosen: bool,
     /// The Forge folder, or none to remember and save nothing (tests and screenshots).
     data: Option<PathBuf>,
-    dev_tools: bool,
+    /// The developer tools switch, when it was used.
+    developer_tools: Option<bool>,
+}
+
+/// Whether this build came from the develop pipeline, which numbers its builds `-preview.<n>`.
+fn preview_build() -> bool {
+    crate::update::VERSION.contains("-preview.")
 }
 
 /// Writes beside `path` and renames, so a window that stops halfway leaves the old file whole.
@@ -117,7 +126,9 @@ impl AppState {
             },
             mode_chosen: remembered.mode.is_some(),
             data,
-            dev_tools: remembered.dev_tools,
+            developer_tools: remembered
+                .developer_tools
+                .or(remembered.dev_tools.then_some(true)),
         }
     }
 
@@ -127,7 +138,12 @@ impl AppState {
     }
 
     pub fn dev_tools(&self) -> bool {
-        self.dev_tools
+        self.developer_tools.unwrap_or_else(preview_build)
+    }
+
+    pub fn set_dev_tools(&mut self, on: bool) {
+        self.developer_tools = Some(on);
+        self.remember();
     }
 
     pub fn look(&self) -> Look {
@@ -179,7 +195,8 @@ impl AppState {
             base_path: self.base_path.clone(),
             theme: Some(self.look.theme),
             mode: self.mode_chosen.then_some(self.look.mode),
-            dev_tools: self.dev_tools,
+            developer_tools: self.developer_tools,
+            dev_tools: false,
         };
         // A choice that cannot be written lasts until the window closes.
         if let Ok(bytes) = serde_json::to_vec_pretty(&remembered) {
@@ -332,6 +349,16 @@ mod tests {
         assert!(state.dev_tools());
         state.set_theme(Theme::Classic);
         assert!(AppState::load(Some(data.path().to_owned())).dev_tools());
+        // The switch wins over the old key, and stays after a restart.
+        let mut state = AppState::load(Some(data.path().to_owned()));
+        state.set_dev_tools(false);
+        assert!(!AppState::load(Some(data.path().to_owned())).dev_tools());
+        // An earlier version wrote `false` by itself: that is no choice, and nothing is kept as one.
+        std::fs::write(data.path().join(REMEMBERED), r#"{"dev_tools":false}"#).expect("file");
+        assert_eq!(
+            AppState::load(Some(data.path().to_owned())).developer_tools,
+            None
+        );
     }
 
     #[test]
