@@ -751,8 +751,6 @@ impl Screen {
             self.lookup_ui(ui);
         }
         self.job_ui(ui);
-        widgets::note(ui, Tone::Error, &self.failure);
-        widgets::note(ui, Tone::Ok, &self.success);
     }
 
     /// The ticked disk numbers, as "1, 2".
