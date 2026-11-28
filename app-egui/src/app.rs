@@ -422,9 +422,17 @@ impl Forge {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = t.s.gap;
-                for (tone, text) in notices {
-                    widgets::note(ui, tone, text);
-                }
+                // Bounded, so a long list of failed keys cannot push the page out of the window.
+                ScrollArea::vertical()
+                    .id_salt("notices")
+                    .max_height(ui.ctx().content_rect().height() * 0.3)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = t.s.gap;
+                        for (tone, text) in notices {
+                            widgets::note(ui, tone, text);
+                        }
+                    });
             });
     }
 

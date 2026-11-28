@@ -551,6 +551,7 @@ impl Screen {
         entries: &[Entry],
     ) -> Option<(usize, bool, RowAction)> {
         let mut picked = None;
+        let busy = self.hub.busy();
         let (close, dismissed) = widgets::dialog(ctx, "all-profiles", 640.0, |ui| {
             widgets::title(ui, &format!("Saved profiles ({})", entries.len()));
             let before = (self.search.clone(), self.kept);
@@ -585,6 +586,10 @@ impl Screen {
                 .id_salt("all-profiles")
                 .max_height(ctx.content_rect().height() * 0.55)
                 .show(ui, |ui| {
+                    // A Hub request runs: a second one would overlap it, as on the page itself.
+                    if busy {
+                        ui.disable();
+                    }
                     for &at in matching.iter().take(limit) {
                         if let Some(row) = self.row(ui, state, entries, at) {
                             picked = Some(row);
