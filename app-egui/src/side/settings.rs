@@ -101,9 +101,9 @@ impl Panel {
     }
 }
 
-/// The title and the two groups. Returns whether Done was pressed and the controls in the order
+/// The title and the groups. Returns whether Done was pressed and the controls in the order
 /// Tab visits them.
-fn contents(ui: &mut Ui, t: &Tokens, state: &mut AppState) -> (bool, [Response; 6]) {
+fn contents(ui: &mut Ui, t: &Tokens, state: &mut AppState) -> (bool, [Response; 8]) {
     // As high as the button, so the title is centred beside it.
     let size = vec2(ui.available_width(), t.s.button_small);
     let done = ui
@@ -161,6 +161,7 @@ fn contents(ui: &mut Ui, t: &Tokens, state: &mut AppState) -> (bool, [Response; 
             },
         ],
     );
+    let [tools_off, tools_on] = developer_tools(ui, t, state);
     if modern.clicked() {
         state.set_theme(Theme::Modern);
     }
@@ -179,7 +180,43 @@ fn contents(ui: &mut Ui, t: &Tokens, state: &mut AppState) -> (bool, [Response; 
     if dark.clicked() {
         state.set_mode(Mode::Dark);
     }
-    (done.clicked(), [done, modern, classic, system, light, dark])
+    (
+        done.clicked(),
+        [
+            done, modern, classic, system, light, dark, tools_off, tools_on,
+        ],
+    )
+}
+
+/// The switch that shows the write into a file and virtual disks.
+fn developer_tools(ui: &mut Ui, t: &Tokens, state: &mut AppState) -> [Response; 2] {
+    let dev = state.dev_tools();
+    let [off, on] = group(
+        ui,
+        t,
+        "Developer tools",
+        [
+            Opt {
+                on: !dev,
+                preview: None,
+                name: "Off",
+                sub: "",
+            },
+            Opt {
+                on: dev,
+                preview: None,
+                name: "On",
+                sub: "Write into a file and to virtual disks",
+            },
+        ],
+    );
+    if off.clicked() {
+        state.set_dev_tools(false);
+    }
+    if on.clicked() {
+        state.set_dev_tools(true);
+    }
+    [off, on]
 }
 
 #[derive(Clone, Copy)]
@@ -384,7 +421,7 @@ mod tests {
         harness.get_by_label("Dark").focus();
         harness.run_steps(2);
         for modifiers in [Modifiers::NONE, Modifiers::SHIFT] {
-            for _ in 0..8 {
+            for _ in 0..10 {
                 harness.key_press_modifiers(modifiers, Key::Tab);
                 harness.run_steps(3);
                 assert!(!harness.get_by_label("outside").is_focused());
