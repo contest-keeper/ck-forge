@@ -17,8 +17,9 @@ pub mod vault;
 mod wallpaper;
 
 pub use ck_base_image::{
-    Entry as CatalogEntry, Options as CreateOptions, Record as BaseRecord, Step as CreateStep,
-    apps, catalog, create_base_image, detect_image, find as find_catalog_entry, import_image,
+    CatalogApp, Entry as CatalogEntry, Options as CreateOptions, Record as BaseRecord,
+    Step as CreateStep, apps, catalog, create_base_image, detect_image, find as find_catalog_entry,
+    icons_dir, import_image, load_app_catalog, valid_package,
 };
 pub use error::Error;
 pub use file::folder_of;

@@ -31,7 +31,12 @@ impl Entry {
         };
         let mut packages = Vec::new();
         for id in apps {
-            packages.push(find_app(id)?.packages);
+            // A curated id, or else any package name of Ubuntu (an admin's own build).
+            match find_app(id) {
+                Ok(app) => packages.push(app.packages),
+                Err(_) if crate::valid_package(id) => packages.push(id.clone()),
+                Err(e) => return Err(e),
+            }
         }
         // The names come from the compiled-in list, never from the admin, so they are safe in a shell.
         Ok(script.replacen(
@@ -117,8 +122,14 @@ mod tests {
         assert!(plain.contains("EXTRA_APPS=()"));
         let script = entry.script(&["emacs".into(), "thonny".into()]).unwrap();
         assert!(script.contains("EXTRA_APPS=(emacs-gtk thonny)"));
+        assert!(
+            entry
+                .script(&["htop".into()])
+                .unwrap()
+                .contains("EXTRA_APPS=(htop)")
+        );
         assert!(matches!(
-            entry.script(&["nope".into()]),
+            entry.script(&["no pe;".into()]),
             Err(Error::UnknownApp(_))
         ));
     }

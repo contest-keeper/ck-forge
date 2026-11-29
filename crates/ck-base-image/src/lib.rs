@@ -5,6 +5,7 @@
 //! QEMU so a script can install the desktop and tools, optionally apply the Keeper OS patch, and
 //! write a record of what the image was made from.
 
+mod appstream;
 mod catalog;
 mod detect;
 mod download;
@@ -22,6 +23,7 @@ use std::time::Duration;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
+pub use appstream::{CatalogApp, icons_dir, load as load_app_catalog, valid_package};
 pub use catalog::{App, Entry, apps, catalog, find};
 pub use detect::{
     DetectedImage, detect_image, requires_signed_settings, supports_enrolment_schema,
