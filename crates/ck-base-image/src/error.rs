@@ -10,6 +10,8 @@ pub enum Error {
     },
     #[error("there is no image called {0} in the catalog (see `ck-forge image catalog`)")]
     UnknownDistro(String),
+    #[error("there is no app called {0} (see `ck-forge image apps`)")]
+    UnknownApp(String),
     #[error("downloading {url}: {detail}")]
     Download { url: String, detail: String },
     #[error("the download's SHA-256 does not match: expected {expected}, got {actual}")]

@@ -1,6 +1,7 @@
 //! The "Make sticks" page: the base image, the sticks, the write and the old keys, as
 //! `MakePage.svelte` of the earlier window had them.
 
+mod apps_picker;
 mod format;
 pub mod images;
 mod progress;

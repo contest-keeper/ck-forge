@@ -134,6 +134,7 @@ fn run(command: Command) -> Result<String, Error> {
             ))
         }
         Command::Image(ImageCommand::Catalog) => image_catalog(),
+        Command::Image(ImageCommand::Apps) => Ok(image_apps()),
         Command::Image(ImageCommand::Detect { image }) => {
             Ok(format!("{}\n", detect_image(&image)?))
         }
@@ -144,6 +145,7 @@ fn run(command: Command) -> Result<String, Error> {
             cache,
             qemu,
             accel,
+            apps,
             timeout_minutes,
         }) => image_create(&CreateOptions {
             entry: ck_admin_core::find_catalog_entry(&distro)?,
@@ -154,6 +156,7 @@ fn run(command: Command) -> Result<String, Error> {
             memory_mb: 4096,
             timeout: Duration::from_secs(timeout_minutes * 60),
             patch,
+            apps,
         }),
         Command::Image(ImageCommand::Support { base }) => show_support(&base),
         Command::Image(ImageCommand::Show { image }) => show_config(&image),
@@ -166,4 +169,14 @@ fn run(command: Command) -> Result<String, Error> {
         }) => registry_push(&hub, &user, &registry.registry),
         Command::Stick(command) => run_stick(command),
     }
+}
+
+/// One line per optional app: id, name, licence.
+fn image_apps() -> String {
+    use std::fmt::Write as _;
+    let mut text = String::new();
+    for a in ck_admin_core::apps() {
+        let _ = writeln!(text, "{}	{}	{}", a.id, a.label, a.licence);
+    }
+    text
 }

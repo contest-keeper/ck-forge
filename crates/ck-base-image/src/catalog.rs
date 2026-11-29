@@ -22,13 +22,62 @@ pub struct Entry {
 }
 
 impl Entry {
-    /// The provisioning script, which is compiled into the program like the catalog.
-    pub fn script(&self) -> Result<&'static str, Error> {
-        match self.provision.as_str() {
-            "ubuntu-24.04.sh" => Ok(include_str!("../data/ubuntu-24.04.sh")),
-            other => Err(Error::UnknownDistro(other.to_owned())),
+    /// The provisioning script, which is compiled into the program like the catalog, with the
+    /// packages of the chosen `apps` (ids from `apps()`) added.
+    pub fn script(&self, apps: &[String]) -> Result<String, Error> {
+        let script = match self.provision.as_str() {
+            "ubuntu-24.04.sh" => include_str!("../data/ubuntu-24.04.sh"),
+            other => return Err(Error::UnknownDistro(other.to_owned())),
+        };
+        let mut packages = Vec::new();
+        for id in apps {
+            // A curated id, or else any package name of Ubuntu (an admin's own build).
+            match find_app(id) {
+                Ok(app) => packages.push(app.packages),
+                Err(_) if crate::valid_package(id) => packages.push(id.clone()),
+                Err(e) => return Err(e),
+            }
         }
+        // The names come from the compiled-in list, never from the admin, so they are safe in a shell.
+        Ok(script.replacen(
+            "EXTRA_APPS=()",
+            &format!("EXTRA_APPS=({})", packages.join(" ")),
+            1,
+        ))
     }
+}
+
+/// An optional app the admin may add. Only free software that the distribution ships as a package.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct App {
+    pub id: String,
+    pub label: String,
+    /// Space separated package names.
+    pub packages: String,
+    pub licence: String,
+}
+
+pub fn apps() -> Vec<App> {
+    include_str!("../data/apps.tsv")
+        .lines()
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .filter_map(|l| {
+            let mut cells = l.split('\t');
+            Some(App {
+                id: cells.next()?.to_owned(),
+                label: cells.next()?.to_owned(),
+                packages: cells.next()?.replace(',', " "),
+                licence: cells.next()?.to_owned(),
+            })
+        })
+        .collect()
+}
+
+fn find_app(id: &str) -> Result<App, Error> {
+    apps()
+        .into_iter()
+        .find(|a| a.id == id)
+        .ok_or_else(|| Error::UnknownApp(id.to_owned()))
 }
 
 pub fn catalog() -> Result<Vec<Entry>, Error> {
@@ -56,8 +105,34 @@ mod tests {
             assert!(entry.url.starts_with("https://"), "{}", entry.id);
             assert_eq!(entry.sha256.len(), 64, "{}", entry.id);
             assert!(entry.sha256.chars().all(|c| c.is_ascii_hexdigit()));
-            assert!(entry.script().expect("script").starts_with("#!/bin/bash"));
+            assert!(
+                entry
+                    .script(&[])
+                    .expect("script")
+                    .starts_with("#!/bin/bash")
+            );
         }
+    }
+
+    #[test]
+    fn chosen_apps_are_added_to_the_script() {
+        let entry = find("ubuntu-24.04").unwrap();
+        assert!(apps().len() > 3);
+        let plain = entry.script(&[]).unwrap();
+        assert!(plain.contains("EXTRA_APPS=()"));
+        let script = entry.script(&["emacs".into(), "thonny".into()]).unwrap();
+        assert!(script.contains("EXTRA_APPS=(emacs-gtk thonny)"));
+        assert!(script.contains("apt-cache pkgnames"));
+        assert!(
+            entry
+                .script(&["htop".into()])
+                .unwrap()
+                .contains("EXTRA_APPS=(htop)")
+        );
+        assert!(matches!(
+            entry.script(&["no pe;".into()]),
+            Err(Error::UnknownApp(_))
+        ));
     }
 
     #[test]

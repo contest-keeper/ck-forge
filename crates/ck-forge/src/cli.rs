@@ -196,6 +196,8 @@ pub(crate) enum ImageCommand {
     },
     /// List the base images Keeper can make for you
     Catalog,
+    /// List the optional apps `image create --apps` can add
+    Apps,
     /// Make a base image from an official distribution image, when you have no contest image.
     /// Downloads it (about 600 MB), boots it once in QEMU to install a desktop and the contest
     /// tools (15 to 40 minutes), then applies the Keeper OS patch. Needs QEMU and 30 GB free
@@ -220,6 +222,9 @@ pub(crate) enum ImageCommand {
         /// QEMU acceleration: whpx on Windows, kvm on Linux, tcg works everywhere but is slow
         #[arg(long, default_value = "whpx")]
         accel: String,
+        /// Extra apps to install, comma separated (see `image apps`)
+        #[arg(long, value_delimiter = ',')]
+        apps: Vec<String>,
         /// Give up on the installation after this many minutes
         #[arg(long, default_value_t = 90)]
         timeout_minutes: u64,

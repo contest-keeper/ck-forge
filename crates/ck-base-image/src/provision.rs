@@ -26,6 +26,7 @@ const FAILED: &str = "CK-PROVISION-FAILED";
 pub fn provision(
     machine: &Machine,
     entry: &Entry,
+    apps: &[String],
     image: &Path,
     work: &Path,
     mut progress: impl FnMut(u64, u64),
@@ -34,7 +35,7 @@ pub fn provision(
     let vars = work.join("OVMF_VARS.fd");
     fs::copy(&vars_template, &vars).map_err(|e| Error::io("copying the firmware variables", e))?;
     let serial_log = work.join("provision-serial.log");
-    let seed = Seed::start(entry.script()?.to_owned())?;
+    let seed = Seed::start(entry.script(apps)?)?;
     let qemu_log = File::create(work.join("provision-qemu.err"))
         .map_err(|e| Error::io("creating the QEMU log", e))?;
 

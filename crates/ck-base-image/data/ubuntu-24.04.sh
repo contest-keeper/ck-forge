@@ -15,6 +15,8 @@ provision() {
   export DEBIAN_FRONTEND=noninteractive
 
   apt-get update
+  # The admin's extra apps, filled in by the program from its own list.
+  EXTRA_APPS=()
   # The Keeper patch uses Squid with TLS support, nftables and FFmpeg.
   apt-get install -y --no-install-recommends \
     xubuntu-core lightdm lightdm-gtk-greeter \
@@ -28,6 +30,18 @@ provision() {
   printf 'Package: *\nPin: release o=LP-PPA-mozillateam\nPin-Priority: 1001\n' \
     >/etc/apt/preferences.d/mozilla-firefox
   apt-get install -y firefox
+
+  # After the Mozilla pin above, so choosing firefox cannot bring in Ubuntu's snap.
+  if [[ ${#EXTRA_APPS[@]} -gt 0 ]]; then
+    # apt-get reads a name with a dot or plus as a pattern when no package has that exact name, so check first.
+    # The list is read into a variable first: with `grep -q` in a pipe, apt-cache can die of SIGPIPE and
+    # pipefail would then report a package that exists as missing.
+    names=$(apt-cache pkgnames)
+    for app in "${EXTRA_APPS[@]}"; do
+      grep -qFx -- "$app" <<<"$names" || { echo "no package called $app"; exit 1; }
+    done
+    apt-get install -y --no-install-recommends "${EXTRA_APPS[@]}"
+  fi
 
   # Match the pinned releases used in the Keeper OS image. Ubuntu has no equivalent packages.
   downloads=$(mktemp -d)
