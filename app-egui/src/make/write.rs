@@ -466,7 +466,9 @@ impl Screen {
     }
 
     fn can_write(&self, locked: bool) -> bool {
-        self.ready() && !self.must_sign_in() && self.job.is_none() && !locked
+        // A write started while this PC is asked for its password would go without it.
+        let waiting = self.asking_host;
+        self.ready() && !self.must_sign_in() && self.job.is_none() && !locked && !waiting
     }
 
     /// Whether the admin typed the confirmation for exactly the disks that are ticked.
@@ -658,7 +660,8 @@ impl Screen {
                 Some("Written to the sticks and kept encrypted in the Hub for this profile; never shown again. Leave empty to use the saved one."),
                 None,
                 |ui, label| {
-                    ui.add_enabled_ui(idle, |ui| {
+                    // Not while this PC is asked: its answer would replace what is typed.
+                    ui.add_enabled_ui(idle && !self.asking_host, |ui| {
                         let input = Input::new(&mut self.wifi_password)
                             .password()
                             .placeholder("Leave empty to use the saved password")
@@ -1072,6 +1075,12 @@ pub(super) mod tests {
         assert_eq!(screen.wifi_password, "");
         screen.take_host_wifi(on("venue"));
         assert_eq!(screen.wifi_password, "correct horse");
+
+        screen.base = Some(PathBuf::from("base.img"));
+        screen.profile = Some(PathBuf::from("profile.json"));
+        assert!(screen.can_write(false));
+        screen.asking_host = true;
+        assert!(!screen.can_write(false), "the answer is still on its way");
     }
 
     pub(crate) fn disk(number: u32, name: &str, serial: &str, size: u64, bus: &str) -> Disk {

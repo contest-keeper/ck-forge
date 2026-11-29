@@ -504,6 +504,8 @@ pub fn connectivity(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
             limit(&mut typed.ssid, 32);
             settings.wifi = wifi_for(&typed.ssid);
             typed.host_note.clear();
+            // An answer still on its way would replace what was just typed.
+            typed.host = None;
         }
         if cfg!(windows) {
             host_wifi_ui(ui, settings, typed);
