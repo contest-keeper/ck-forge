@@ -134,10 +134,7 @@ fn run(command: Command) -> Result<String, Error> {
             ))
         }
         Command::Image(ImageCommand::Catalog) => image_catalog(),
-        Command::Image(ImageCommand::Apps) => Ok(ck_admin_core::apps()
-            .iter()
-            .map(|a| format!("{}\t{}\t{}\n", a.id, a.label, a.licence))
-            .collect()),
+        Command::Image(ImageCommand::Apps) => Ok(image_apps()),
         Command::Image(ImageCommand::Detect { image }) => {
             Ok(format!("{}\n", detect_image(&image)?))
         }
@@ -172,4 +169,14 @@ fn run(command: Command) -> Result<String, Error> {
         }) => registry_push(&hub, &user, &registry.registry),
         Command::Stick(command) => run_stick(command),
     }
+}
+
+/// One line per optional app: id, name, licence.
+fn image_apps() -> String {
+    use std::fmt::Write as _;
+    let mut text = String::new();
+    for a in ck_admin_core::apps() {
+        let _ = writeln!(text, "{}	{}	{}", a.id, a.label, a.licence);
+    }
+    text
 }
