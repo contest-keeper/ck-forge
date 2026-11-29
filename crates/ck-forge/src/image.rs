@@ -210,6 +210,15 @@ pub(crate) fn describe_config(
             "not blocked"
         }
     );
+    let _ = writeln!(
+        text,
+        "Other Wi-Fi networks: {}",
+        if s.allow_other_wifi {
+            "allowed"
+        } else {
+            "not allowed"
+        }
+    );
     // Only the network name: the password stays on the stick.
     if let Some(wifi) = &s.wifi {
         let _ = writeln!(

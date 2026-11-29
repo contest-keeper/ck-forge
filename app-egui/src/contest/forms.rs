@@ -1,7 +1,9 @@
 //! The cards with the settings: `ContestForm`, `BrandingForm` and `NetworkForm` of the earlier
 //! web window, and the limit of the stick key from `ContestPage`.
 
-use ck_admin_core::Profile;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+
+use ck_admin_core::{HostWifi, Profile};
 use ck_protocol::{Bookmark, Contest, Platform, RecordingMode, Settings, UploadMode, Wifi};
 use eframe::egui::{self, Align, Layout, Ui, vec2};
 
@@ -15,6 +17,9 @@ pub struct Typed {
     domains: String,
     /// The password is not here: it is typed at the write and kept encrypted in the Hub.
     ssid: String,
+    /// The answer about this PC's Wi-Fi, while it is awaited.
+    host: Option<Receiver<Result<HostWifi, String>>>,
+    host_note: String,
 }
 
 impl Typed {
@@ -31,6 +36,8 @@ impl Typed {
                 .as_ref()
                 .map(|wifi| wifi.ssid.clone())
                 .unwrap_or_default(),
+            host: None,
+            host_note: String::new(),
         }
     }
 }
@@ -55,6 +62,54 @@ fn wifi_for(ssid: &str) -> Option<Wifi> {
         ssid,
         password: None,
     })
+}
+
+/// Puts this PC's network in the profile, never its password.
+fn take_host_wifi(settings: &mut Settings, typed: &mut Typed, found: Result<HostWifi, String>) {
+    typed.host_note = match found {
+        Ok(wifi) => {
+            typed.ssid.clone_from(&wifi.ssid);
+            settings.wifi = Some(Wifi {
+                ssid: wifi.ssid,
+                password: None,
+            });
+            if wifi.hidden {
+                "This network is hidden, and sticks do not find hidden networks yet.".to_owned()
+            } else {
+                "Name taken. The password can be taken at the Write step.".to_owned()
+            }
+        }
+        Err(why) => why,
+    };
+}
+
+/// The button that takes the network this PC is on, and what came of it.
+fn host_wifi_ui(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
+    if let Some(answer) = &typed.host {
+        match answer.try_recv() {
+            Ok(found) => {
+                typed.host = None;
+                take_host_wifi(settings, typed, found);
+            }
+            Err(TryRecvError::Empty) => {}
+            Err(TryRecvError::Disconnected) => typed.host = None,
+        }
+    }
+    let button = Btn::new("Use the Wi-Fi this PC is on").small();
+    if button.enabled(typed.host.is_none()).show(ui).clicked() {
+        let (sender, receiver) = channel();
+        let ctx = ui.ctx().clone();
+        std::thread::spawn(move || {
+            // The page may be gone by now; then nobody needs the answer.
+            let _ = sender.send(ck_admin_core::host_wifi());
+            ctx.request_repaint();
+        });
+        typed.host = Some(receiver);
+        typed.host_note.clear();
+    }
+    if !typed.host_note.is_empty() {
+        widgets::hint(ui, &typed.host_note);
+    }
 }
 
 /// A required number: a whole number of at least `min`, otherwise `min`.
@@ -443,11 +498,26 @@ pub fn connectivity(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
     });
     widgets::card(ui, |ui| {
         widgets::title(ui, "Wi-Fi");
-        let hint = "WPA2 or open only. Password asked when writing.";
+        let hint = "WPA2 or open only. Password asked when writing. Use a name no other network \
+                    at the venue has.";
         if text_field(ui, "Network name (SSID)", Some(hint), &mut typed.ssid).changed() {
             limit(&mut typed.ssid, 32);
             settings.wifi = wifi_for(&typed.ssid);
+            typed.host_note.clear();
         }
+        if cfg!(windows) {
+            host_wifi_ui(ui, settings, typed);
+        }
+        widgets::check(
+            ui,
+            &mut settings.allow_other_wifi,
+            "Allow contestants to add other Wi-Fi networks",
+        );
+        widgets::hint(
+            ui,
+            "Off: contestants cannot add or edit networks. On: they can add and edit network \
+             connections, including DNS. Needs a Keeper OS image that knows this setting.",
+        );
     });
     widgets::card(ui, |ui| {
         widgets::title(ui, "Devices");

@@ -184,6 +184,7 @@ fn summary(profile: &Profile) -> Vec<(&'static str, String)> {
                 .as_ref()
                 .map_or_else(|| "none".to_owned(), |w| w.ssid.clone()),
         ),
+        ("Other Wi-Fi networks", yes(s.allow_other_wifi)),
         ("Screen recording", format!("{:?}", s.recording.mode)),
         ("Allowed sites", s.network.allowed_domains.len().to_string()),
         ("Bookmarks", or_dash(&bookmarks.join(", "))),
