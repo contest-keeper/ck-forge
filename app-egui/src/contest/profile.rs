@@ -147,6 +147,8 @@ struct Entry {
     file: Option<PathBuf>,
     /// The id the Hub knows it by.
     hub_id: Option<String>,
+    /// The contests the Hub starts from this profile.
+    default_for: Vec<String>,
 }
 
 /// One entry for each profile: the ones saved here and on the Hub are the same profile when the Hub
@@ -163,6 +165,7 @@ fn merged(local: &[Local], hub: Option<&[ProfileSummary]>) -> Vec<Entry> {
                 .clone()
                 // Without the Hub's answer an id cannot be told wrong, so it stays.
                 .filter(|id| hub.is_none() || known.iter().any(|on_hub| &on_hub.id == id)),
+            default_for: Vec::new(),
         })
         .collect();
     for summary in known {
@@ -174,7 +177,13 @@ fn merged(local: &[Local], hub: Option<&[ProfileSummary]>) -> Vec<Entry> {
                 name: summary.name.clone(),
                 file: None,
                 hub_id: Some(summary.id.clone()),
+                default_for: Vec::new(),
             });
+        }
+    }
+    for entry in &mut entries {
+        if let Some(on_hub) = known.iter().find(|s| Some(&s.id) == entry.hub_id.as_ref()) {
+            entry.default_for.clone_from(&on_hub.default_for);
         }
     }
     entries.sort_by_key(|entry| entry.name.to_lowercase());
@@ -249,7 +258,13 @@ fn profile_row(ui: &mut Ui, entry: &Entry, open: bool, confirming: bool) -> Opti
         (None, _) => "On the Hub only",
     };
     let mut action = None;
-    widgets::path_row(ui, &entry.name, &[kept], |ui| {
+    let default_for = format!("Default for {}", entry.default_for.join(", "));
+    let tags: &[&str] = if entry.default_for.is_empty() {
+        &[kept]
+    } else {
+        &[kept, &default_for]
+    };
+    widgets::path_row(ui, &entry.name, tags, |ui| {
         if confirming {
             if Btn::new("Delete").danger().small().show(ui).clicked() {
                 action = Some(RowAction::ConfirmDelete);
@@ -948,6 +963,22 @@ mod tests {
     }
 
     #[test]
+    fn a_profile_says_which_contests_start_from_it() {
+        let local = Local {
+            name: "beta".to_owned(),
+            path: PathBuf::from("beta.json"),
+            hub_id: Some("b1".to_owned()),
+        };
+        let on_hub = ProfileSummary {
+            id: "b1".to_owned(),
+            name: "Beta".to_owned(),
+            default_for: vec!["RCPC".to_owned()],
+        };
+        let entries = merged(&[local], Some(&[on_hub]));
+        assert_eq!(entries[0].default_for, ["RCPC"]);
+    }
+
+    #[test]
     fn a_profile_kept_here_and_on_the_hub_is_listed_once() {
         let local = |name: &str, hub_id: Option<&str>| Local {
             name: name.to_owned(),
@@ -957,6 +988,7 @@ mod tests {
         let hub = |id: &str, name: &str| ProfileSummary {
             id: id.to_owned(),
             name: name.to_owned(),
+            default_for: Vec::new(),
         };
         let entries = merged(
             &[

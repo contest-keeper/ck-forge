@@ -726,6 +726,9 @@ pub fn retire_stick_credential(hub: &str, session: &HubSession, id: &str) -> Res
 pub struct ProfileSummary {
     pub id: String,
     pub name: String,
+    /// The contests that start from this profile, as the Hub says; an older Hub says none.
+    #[serde(default)]
+    pub default_for: Vec<String>,
 }
 
 /// A profile as the Hub keeps it: the settings and the wallpaper picture, if any.
