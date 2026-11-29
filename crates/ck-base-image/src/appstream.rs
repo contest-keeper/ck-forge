@@ -1,4 +1,4 @@
-//! The list of desktop apps an admin can search, from Ubuntu's AppStream data (the data behind its
+//! The list of desktop apps an admin can search, from Ubuntu's `AppStream` data (the data behind its
 //! software centre), read from the same dated snapshot the images use. It only fills the search
 //! window: the packages themselves are installed, and checked, by apt inside the image.
 
@@ -171,7 +171,9 @@ pub fn load(cache: &Path, mut step: impl FnMut(&str)) -> Result<Vec<CatalogApp>,
 
 /// Icon names become file names on the admin's PC, so only plain ones are used.
 pub fn safe_icon_name(name: &str) -> bool {
-    name.ends_with(".png")
+    Path::new(name)
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("png"))
         && name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || "._+-".contains(c))

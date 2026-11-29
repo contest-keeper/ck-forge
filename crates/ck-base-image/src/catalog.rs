@@ -117,7 +117,7 @@ mod tests {
     #[test]
     fn chosen_apps_are_added_to_the_script() {
         let entry = find("ubuntu-24.04").unwrap();
-        assert!(!apps().is_empty());
+        assert!(apps().len() > 3);
         let plain = entry.script(&[]).unwrap();
         assert!(plain.contains("EXTRA_APPS=()"));
         let script = entry.script(&["emacs".into(), "thonny".into()]).unwrap();
