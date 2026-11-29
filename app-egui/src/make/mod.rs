@@ -86,7 +86,6 @@ impl Page {
         let dev = state.dev_tools();
         widgets::card(ui, |ui| self.write.sticks_ui(ui, network, locked, dev));
         widgets::card(ui, |ui| self.write.erase_ui(ui, name, locked));
-        widgets::note(ui, Tone::Error, &self.sticks.old_failure);
         self.write.dialog_ui(ui.ctx());
         // Where the window cannot write sticks, this is the only write from the saved profile.
         if dev || !write::CAN_WRITE {
@@ -97,6 +96,20 @@ impl Page {
             };
             widgets::details(ui, title, |ui| self.write.file_ui(ui, locked));
         }
+    }
+
+    /// What the make pages report, for the notice strip.
+    pub fn notices(&self, retire: bool) -> Vec<(Tone, &str)> {
+        let old = (Tone::Error, self.sticks.old_failure.as_str());
+        if retire {
+            return vec![(Tone::Error, self.sticks.failure()), old];
+        }
+        vec![
+            (Tone::Error, self.images.failure()),
+            (Tone::Error, self.write.failure.as_str()),
+            old,
+            (Tone::Ok, self.write.success.as_str()),
+        ]
     }
 
     /// Clears transient state when leaving the Retire sticks page.
@@ -110,7 +123,6 @@ impl Page {
             widgets::note(ui, Tone::Error, "Sign in to the Hub to retire old sticks.");
             return;
         }
-        widgets::note(ui, Tone::Error, &self.sticks.old_failure);
         widgets::card(ui, |ui| self.sticks.show(ui, self.locked()));
     }
 }

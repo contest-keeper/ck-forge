@@ -112,6 +112,10 @@ fn throttled(sender: Sender<Event>, ctx: Context) -> impl FnMut(&'static str, u6
 }
 
 impl Screen {
+    pub fn failure(&self) -> &str {
+        &self.failure
+    }
+
     /// Whether a download or an import runs, which the other steps wait for.
     pub fn busy(&self) -> bool {
         self.importing
@@ -192,7 +196,6 @@ impl Screen {
         if self.importing {
             self.bar.show(ui);
         }
-        widgets::note(ui, Tone::Error, &self.failure);
     }
 
     fn chosen_ui(&mut self, ui: &mut Ui, base: &Path, locked: bool) {

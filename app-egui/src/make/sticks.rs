@@ -155,6 +155,10 @@ impl Screen {
         self.retiring_old
     }
 
+    pub fn failure(&self) -> &str {
+        &self.failure
+    }
+
     pub fn busy(&self) -> bool {
         self.retiring_old || self.working.is_some()
     }
@@ -382,7 +386,6 @@ impl Screen {
                 retire = self.other_ui(ui, idle).or(retire.take());
             },
         );
-        widgets::note(ui, Tone::Error, &self.failure);
         // A write may have started since the question was opened.
         if let Some(id) = retire
             && idle

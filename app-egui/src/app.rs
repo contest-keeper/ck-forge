@@ -402,10 +402,45 @@ impl Forge {
         }
     }
 
+    /// Every result and failure of the page, in this one place above it, so none is lost below the fold.
+    fn notice_strip(&self, ui: &mut Ui, t: &Tokens) {
+        // A sync that failed after Continue is told on the way, so the profile's come first.
+        let mut notices = self.contest.notices();
+        match self.step {
+            MAKE => notices.extend(self.make.notices(false)),
+            RETIRE => notices.extend(self.make.notices(true)),
+            _ => {}
+        }
+        if notices.iter().all(|(_, text)| text.is_empty()) {
+            return;
+        }
+        Frame::new()
+            .inner_margin(Margin {
+                bottom: 0,
+                ..t.s.body_pad
+            })
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.spacing_mut().item_spacing.y = t.s.gap;
+                // Bounded, so a long list of failed keys cannot push the page out of the window.
+                ScrollArea::vertical()
+                    .id_salt("notices")
+                    .max_height(ui.ctx().content_rect().height() * 0.3)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = t.s.gap;
+                        for (tone, text) in notices {
+                            widgets::note(ui, tone, text);
+                        }
+                    });
+            });
+    }
+
     fn body(&mut self, ui: &mut Ui, t: &Tokens) {
         egui::CentralPanel::default()
             .frame(Frame::new().fill(t.c.bg))
             .show(ui, |ui| {
+                self.notice_strip(ui, t);
                 // One scroll position for each page.
                 ScrollArea::vertical()
                     .id_salt(("page", self.step))
@@ -421,8 +456,6 @@ impl Forge {
                                 }
                                 RECORDING => self.contest.show_recording(ui, &mut self.state),
                                 MAKE => {
-                                    // A sync that failed after Continue is told on the way.
-                                    widgets::note(ui, Tone::Error, self.contest.failure());
                                     self.make.show(ui, &mut self.state);
                                 }
                                 _ => self.make.show_retire(ui, &self.state),
