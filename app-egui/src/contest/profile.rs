@@ -216,6 +216,7 @@ fn summary(profile: &Profile) -> Vec<(&'static str, String)> {
                 .as_ref()
                 .map_or_else(|| "none".to_owned(), |w| w.ssid.clone()),
         ),
+        ("Other Wi-Fi networks", yes(!s.allow_other_wifi)),
         ("Screen recording", format!("{:?}", s.recording.mode)),
         ("Allowed sites", s.network.allowed_domains.len().to_string()),
         ("Bookmarks", or_dash(&bookmarks.join(", "))),
@@ -916,6 +917,7 @@ mod tests {
         assert_eq!(get("Screen recording"), Some("Off"));
         assert_eq!(get("Platform"), Some("Other"));
         assert_eq!(get("Wi-Fi"), Some("none"));
+        assert_eq!(get("Other Wi-Fi networks"), Some("Blocked"));
     }
 
     fn picture(path: &Path, shade: u8) {
