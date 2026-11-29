@@ -7,11 +7,13 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ck_admin_core::{
-    HUB_URL, HubImage, HubImageStep, download_hub_image, import_image, list_hub_images,
+    CreateOptions, CreateStep, HUB_URL, HubImage, HubImageStep, create_base_image,
+    download_hub_image, find_catalog_entry, import_image, list_hub_images,
     prepare_hub_image_download, vault,
 };
 use eframe::egui::{Context, Ui};
 
+use crate::make::apps_picker::Picker;
 use crate::make::format;
 use crate::make::progress::Bar;
 use crate::make::stick_job::Progress;
@@ -21,6 +23,7 @@ use crate::widgets::{self, Btn, Input, Tone};
 pub(super) enum Method {
     Hub,
     File,
+    Build,
 }
 
 /// What a worker thread reports.
@@ -47,6 +50,9 @@ pub struct Screen {
     account: u64,
     /// A download or an import is running.
     importing: bool,
+    /// The apps to add when building here, and the Keeper OS patch to apply.
+    picker: Picker,
+    patch: Option<PathBuf>,
     bar: Bar,
     failure: String,
     /// An image that is to be the base from now on, until the page takes it.
@@ -67,6 +73,8 @@ impl Default for Screen {
             loading: false,
             account: 0,
             importing: false,
+            picker: Picker::new(default_cache()),
+            patch: None,
             bar: Bar::default(),
             failure: String::new(),
             new_base: None,
@@ -74,6 +82,19 @@ impl Default for Screen {
             sender,
         }
     }
+}
+
+/// Where downloads are kept, the same place `ck-forge image create` uses.
+fn default_cache() -> PathBuf {
+    if let Some(base) = std::env::var_os("LOCALAPPDATA") {
+        return PathBuf::from(base).join("ck-forge").join("cache");
+    }
+    if cfg!(target_os = "macos")
+        && let Some(home) = std::env::var_os("HOME")
+    {
+        return PathBuf::from(home).join("Library/Caches/ck-forge");
+    }
+    PathBuf::from("ck-forge-cache")
 }
 
 /// Whether `text` can be a SHA-256: 64 hex digits.
@@ -223,6 +244,11 @@ impl Screen {
                 "Use a file from this PC",
                 "An image you already have.",
             ),
+            (
+                Method::Build,
+                "Build one here",
+                "Install Ubuntu in a virtual machine, with the apps you choose.",
+            ),
         ];
         // Two equal columns, or one on a narrow window.
         let across = ui.available_width() + 10.0;
@@ -249,6 +275,7 @@ impl Screen {
         match self.method {
             Some(Method::Hub) => widgets::inner(ui, |ui| self.hub_ui(ui, signed_in, locked)),
             Some(Method::File) => widgets::inner(ui, |ui| self.file_ui(ui, locked)),
+            Some(Method::Build) => widgets::inner(ui, |ui| self.build_ui(ui, locked)),
             None => {}
         }
         if let Some(base) = base
@@ -309,6 +336,80 @@ impl Screen {
         {
             self.import(archive, out, ui.ctx().clone());
         }
+    }
+
+    fn build_ui(&mut self, ui: &mut Ui, locked: bool) {
+        self.picker.show(ui, locked);
+        let name = self.patch.as_deref().map_or_else(
+            || "No Keeper OS patch (a plain desktop)".to_owned(),
+            format::file_name,
+        );
+        let full = self.patch.as_ref().map(|path| path.display().to_string());
+        let below: Vec<&str> = full.iter().map(String::as_str).collect();
+        let clicked = widgets::path_row(ui, &name, &below, |ui| {
+            Btn::new("Choose Keeper OS patch\u{2026}")
+                .small()
+                .enabled(!locked)
+                .show(ui)
+                .clicked()
+        });
+        if clicked
+            && let Some(path) = rfd::FileDialog::new()
+                .add_filter("Keeper OS patch", &["gz"])
+                .pick_file()
+        {
+            self.patch = Some(path);
+        }
+        widgets::hint(
+            ui,
+            "Needs QEMU, 30 GB free and 15 to 40 minutes. The Keeper OS patch is the release's              ck-os-patch.tar.gz; applying it needs WSL, so it works on Windows only.",
+        );
+        let button = Btn::new("Build the image\u{2026}").primary().small();
+        if button.enabled(!locked).show(ui).clicked()
+            && let Some(out) = choose_base_to_save()
+        {
+            self.build(out, ui.ctx().clone());
+        }
+    }
+
+    fn build(&mut self, out: PathBuf, ctx: Context) {
+        self.start();
+        let apps = self.picker.selected();
+        let patch = self.patch.clone();
+        let sender = self.sender.clone();
+        thread::spawn(move || {
+            let mut report = throttled(sender.clone(), ctx.clone());
+            let result = find_catalog_entry("ubuntu-24.04")
+                .and_then(|entry| {
+                    create_base_image(
+                        &CreateOptions {
+                            entry,
+                            out: out.clone(),
+                            cache: default_cache(),
+                            qemu_dir: None,
+                            accel: if cfg!(windows) { "whpx" } else { "kvm" }.to_owned(),
+                            memory_mb: 4096,
+                            timeout: Duration::from_secs(90 * 60),
+                            patch,
+                            apps,
+                        },
+                        |step, done, total| {
+                            let phase = match step {
+                                CreateStep::Download => "downloading",
+                                CreateStep::Convert => "converting",
+                                CreateStep::Provision => "installing",
+                                CreateStep::Patch => "patching",
+                                CreateStep::Hash => "checking",
+                            };
+                            report(phase, done, total);
+                        },
+                    )
+                })
+                .map(|_| out)
+                .map_err(|e| e.to_string());
+            let _ = sender.send(Event::Finished(result));
+            ctx.request_repaint();
+        });
     }
 
     fn hub_ui(&mut self, ui: &mut Ui, signed_in: bool, locked: bool) {
