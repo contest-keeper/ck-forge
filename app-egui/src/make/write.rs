@@ -586,7 +586,9 @@ impl Screen {
             if find.enabled(enabled).show(ui).clicked() {
                 self.list(ui.ctx().clone());
             }
-            // Only on a development machine, switched on by hand in `window.json`.
+            // Switched off again, it must not go on allowing what its box allowed.
+            self.allow_virtual &= dev;
+            // Only with the developer tools of the settings.
             if dev {
                 ui.add_enabled_ui(idle, |ui| {
                     widgets::check(
@@ -810,8 +812,6 @@ impl Screen {
             self.lookup_ui(ui);
         }
         self.job_ui(ui);
-        widgets::note(ui, Tone::Error, &self.failure);
-        widgets::note(ui, Tone::Ok, &self.success);
     }
 
     /// The ticked disk numbers, as "1, 2".

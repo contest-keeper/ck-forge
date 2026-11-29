@@ -50,12 +50,44 @@ pub struct Screen {
     /// What is typed in the search box over the saved profiles, and how many rows are shown.
     search: String,
     rows_shown: usize,
+    /// Whether the pop-up with every saved profile is open, and its filter on where they are kept.
+    viewing_all: bool,
+    kept: Kept,
     /// The profile whose details are open in the pop-up.
     preview: Option<Preview>,
 }
 
 /// Rows of saved profiles shown at first, and added by each "Show more".
 const PAGE: usize = 8;
+
+/// Rows shown in the card before "View all".
+const COMPACT: usize = 3;
+
+/// Which saved profiles the pop-up lists, by where they are kept.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Kept {
+    #[default]
+    Any,
+    Computer,
+    Hub,
+    Both,
+    ComputerOnly,
+    HubOnly,
+}
+
+impl Kept {
+    fn allows(self, entry: &Entry) -> bool {
+        let (here, hub) = (entry.file.is_some(), entry.hub_id.is_some());
+        match self {
+            Self::Any => true,
+            Self::Computer => here,
+            Self::Hub => hub,
+            Self::Both => here && hub,
+            Self::ComputerOnly => here && !hub,
+            Self::HubOnly => !here && hub,
+        }
+    }
+}
 
 /// A saved profile's settings in words, for the pop-up.
 struct Preview {
@@ -342,7 +374,6 @@ impl Screen {
         }
         self.toolbar(ui, state);
         self.profiles_card(ui, state);
-        self.status_notes(ui);
         // An action above may have taken another profile in.
         self.follow(ui.ctx(), state);
         let Some(profile) = &mut state.profile else {
@@ -366,7 +397,6 @@ impl Screen {
         if self.hub.busy() {
             ui.disable();
         }
-        self.status_notes(ui);
         self.follow(ui.ctx(), state);
         if let Some(profile) = &mut state.profile {
             forms::connectivity(ui, &mut profile.settings, &mut self.typed);
@@ -378,20 +408,14 @@ impl Screen {
         if self.hub.busy() {
             ui.disable();
         }
-        self.status_notes(ui);
         if let Some(profile) = &mut state.profile {
             forms::recording_page(ui, &mut profile.settings);
         }
     }
 
-    /// Why the last save or Hub request failed, for pages that do not show the notes themselves.
-    pub fn failure(&self) -> &str {
-        &self.failure
-    }
-
-    fn status_notes(&self, ui: &mut Ui) {
-        widgets::note(ui, Tone::Ok, &self.status);
-        widgets::note(ui, Tone::Error, &self.failure);
+    /// The result and the failure of the last save or Hub request, for the notice strip.
+    pub fn notices(&self) -> Vec<(Tone, &str)> {
+        vec![(Tone::Error, &self.failure), (Tone::Ok, &self.status)]
     }
 
     fn toolbar(&mut self, ui: &mut Ui, state: &mut AppState) {
@@ -498,60 +522,100 @@ impl Screen {
         }
     }
 
-    /// The search box, the rows that match it and the "Show more" button. Says which row's button
-    /// was pressed: its place in `entries`, whether it is the open profile, and the button.
-    fn profile_rows(
-        &mut self,
+    /// One saved-profile row. Says the row's place in `entries`, whether it is the open profile, and
+    /// the button pressed.
+    fn row(
+        &self,
         ui: &mut Ui,
+        state: &AppState,
+        entries: &[Entry],
+        at: usize,
+    ) -> Option<(usize, bool, RowAction)> {
+        let entry = &entries[at];
+        let here = match &entry.file {
+            Some(file) => state.profile_path.as_ref() == Some(file),
+            None => state.profile.as_ref().and_then(|p| p.hub_id.as_ref()) == entry.hub_id.as_ref(),
+        };
+        let key = (entry.file.clone(), entry.hub_id.clone());
+        let confirming = self.confirm_delete.as_ref() == Some(&key);
+        let action = ui
+            .push_id(("saved", at), |ui| profile_row(ui, entry, here, confirming))
+            .inner;
+        action.map(|action| (at, here, action))
+    }
+
+    /// The pop-up with every saved profile: a search box, a filter on where it is kept, and the rows.
+    fn all_profiles(
+        &mut self,
+        ctx: &egui::Context,
         state: &AppState,
         entries: &[Entry],
     ) -> Option<(usize, bool, RowAction)> {
         let mut picked = None;
-        let searching = !self.search.trim().is_empty();
-        if entries.len() > PAGE {
-            let before = self.search.clone();
+        let busy = self.hub.busy();
+        let (close, dismissed) = widgets::dialog(ctx, "all-profiles", 640.0, |ui| {
+            widgets::title(ui, &format!("Saved profiles ({})", entries.len()));
+            let before = (self.search.clone(), self.kept);
             widgets::Input::new(&mut self.search)
                 .placeholder("Search profiles by name")
                 .show(ui);
-            if self.search != before {
+            widgets::select(
+                ui,
+                "kept-filter",
+                &mut self.kept,
+                &[
+                    (Kept::Any, "Kept anywhere"),
+                    (Kept::Computer, "On this computer"),
+                    (Kept::Hub, "On the Hub"),
+                    (Kept::Both, "On this computer & Hub"),
+                    (Kept::ComputerOnly, "On this computer only"),
+                    (Kept::HubOnly, "On the Hub only"),
+                ],
+            );
+            if before != (self.search.clone(), self.kept) {
                 self.rows_shown = PAGE;
             }
-        }
-        let needle = self.search.trim().to_lowercase();
-        let matching: Vec<usize> = (0..entries.len())
-            .filter(|&at| needle.is_empty() || entries[at].name.to_lowercase().contains(&needle))
-            .collect();
-        let limit = self.rows_shown.max(PAGE);
-        for &at in matching.iter().take(limit) {
-            let entry = &entries[at];
-            let here = match &entry.file {
-                Some(file) => state.profile_path.as_ref() == Some(file),
-                None => {
-                    state.profile.as_ref().and_then(|p| p.hub_id.as_ref()) == entry.hub_id.as_ref()
+            let needle = self.search.trim().to_lowercase();
+            let matching: Vec<usize> = (0..entries.len())
+                .filter(|&at| {
+                    self.kept.allows(&entries[at])
+                        && (needle.is_empty() || entries[at].name.to_lowercase().contains(&needle))
+                })
+                .collect();
+            let limit = self.rows_shown.max(PAGE);
+            egui::ScrollArea::vertical()
+                .id_salt("all-profiles")
+                .max_height(ctx.content_rect().height() * 0.55)
+                .show(ui, |ui| {
+                    // A Hub request runs: a second one would overlap it, as on the page itself.
+                    if busy {
+                        ui.disable();
+                    }
+                    for &at in matching.iter().take(limit) {
+                        if let Some(row) = self.row(ui, state, entries, at) {
+                            picked = Some(row);
+                        }
+                    }
+                    if matching.is_empty() {
+                        widgets::hint(ui, "No profile matches.");
+                    }
+                });
+            if matching.len() > limit {
+                widgets::hint(ui, &format!("Showing {limit} of {}.", matching.len()));
+                if Btn::new(&format!("Show {} more", PAGE.min(matching.len() - limit)))
+                    .small()
+                    .show(ui)
+                    .clicked()
+                {
+                    self.rows_shown = limit + PAGE;
                 }
-            };
-            let key = (entry.file.clone(), entry.hub_id.clone());
-            let confirming = self.confirm_delete.as_ref() == Some(&key);
-            let action = ui
-                .push_id(("saved", at), |ui| profile_row(ui, entry, here, confirming))
-                .inner;
-            if let Some(action) = action {
-                picked = Some((at, here, action));
+            } else if !matching.is_empty() {
+                widgets::hint(ui, &format!("{} shown.", matching.len()));
             }
-        }
-        if matching.is_empty() {
-            widgets::hint(ui, "No profile has that name.");
-        } else if matching.len() > limit {
-            widgets::hint(ui, &format!("Showing {limit} of {}.", matching.len()));
-            if Btn::new(&format!("Show {} more", PAGE.min(matching.len() - limit)))
-                .small()
-                .show(ui)
-                .clicked()
-            {
-                self.rows_shown = limit + PAGE;
-            }
-        } else if searching {
-            widgets::hint(ui, &format!("{} found.", matching.len()));
+            Btn::new("Close").show(ui).clicked()
+        });
+        if close || dismissed {
+            self.viewing_all = false;
         }
         picked
     }
@@ -560,13 +624,31 @@ impl Screen {
         let entries = merged(&self.local, self.hub_profiles.as_deref());
         if entries.is_empty() {
             self.confirm_delete = None;
+            self.viewing_all = false;
             return;
         }
         let mut picked = None;
-        widgets::card(ui, |ui| {
-            widgets::title(ui, &format!("Saved profiles ({})", entries.len()));
-            picked = self.profile_rows(ui, state, &entries);
+        // Closed until opened, and only the first few rows inside: the list can be long.
+        widgets::details(ui, &format!("Saved profiles ({})", entries.len()), |ui| {
+            for at in 0..entries.len().min(COMPACT) {
+                if let Some(row) = self.row(ui, state, &entries, at) {
+                    picked = Some(row);
+                }
+            }
+            if entries.len() > COMPACT
+                && Btn::new(&format!("View all {}\u{2026}", entries.len()))
+                    .small()
+                    .show(ui)
+                    .clicked()
+            {
+                self.viewing_all = true;
+            }
         });
+        if self.viewing_all
+            && let Some(row) = self.all_profiles(ui.ctx(), state, &entries)
+        {
+            picked = Some(row);
+        }
         self.preview_dialog(ui.ctx(), state);
         let Some((at, here, action)) = picked else {
             return;
