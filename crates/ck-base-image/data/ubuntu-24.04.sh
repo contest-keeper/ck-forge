@@ -25,19 +25,23 @@ provision() {
     squid-openssl nftables ffmpeg libnotify-bin network-manager \
     curl ca-certificates software-properties-common unzip
 
-  if [[ ${#EXTRA_APPS[@]} -gt 0 ]]; then
-    # apt-get reads a name with a dot or plus as a pattern when no package has that exact name, so check first.
-    for app in "${EXTRA_APPS[@]}"; do
-      apt-cache pkgnames | grep -qFx -- "$app" || { echo "no package called $app"; exit 1; }
-    done
-    apt-get install -y --no-install-recommends "${EXTRA_APPS[@]}"
-  fi
-
   # Ubuntu's Firefox is a snap, which needs the snap store; the Mozilla team's deb does not.
   add-apt-repository -y ppa:mozillateam/ppa
   printf 'Package: *\nPin: release o=LP-PPA-mozillateam\nPin-Priority: 1001\n' \
     >/etc/apt/preferences.d/mozilla-firefox
   apt-get install -y firefox
+
+  # After the Mozilla pin above, so choosing firefox cannot bring in Ubuntu's snap.
+  if [[ ${#EXTRA_APPS[@]} -gt 0 ]]; then
+    # apt-get reads a name with a dot or plus as a pattern when no package has that exact name, so check first.
+    # The list is read into a variable first: with `grep -q` in a pipe, apt-cache can die of SIGPIPE and
+    # pipefail would then report a package that exists as missing.
+    names=$(apt-cache pkgnames)
+    for app in "${EXTRA_APPS[@]}"; do
+      grep -qFx -- "$app" <<<"$names" || { echo "no package called $app"; exit 1; }
+    done
+    apt-get install -y --no-install-recommends "${EXTRA_APPS[@]}"
+  fi
 
   # Match the pinned releases used in the Keeper OS image. Ubuntu has no equivalent packages.
   downloads=$(mktemp -d)
