@@ -122,6 +122,7 @@ mod tests {
         assert!(plain.contains("EXTRA_APPS=()"));
         let script = entry.script(&["emacs".into(), "thonny".into()]).unwrap();
         assert!(script.contains("EXTRA_APPS=(emacs-gtk thonny)"));
+        assert!(script.contains("apt-cache pkgnames"));
         assert!(
             entry
                 .script(&["htop".into()])

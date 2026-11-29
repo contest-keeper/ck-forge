@@ -4,7 +4,7 @@
 
 use std::collections::HashSet;
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -151,11 +151,12 @@ pub fn load(cache: &Path, mut step: impl FnMut(&str)) -> Result<Vec<CatalogApp>,
                 .take(300 << 20)
                 .read_to_string(&mut text)
                 .map_err(|e| Error::io("unpacking the app list", e))?;
-            // Written aside and renamed, so a failed write never leaves a half list that is taken for a whole one.
-            let part = list.with_extension("part");
-            fs::write(&part, text)
-                .and_then(|()| fs::rename(&part, &list))
-                .map_err(|e| Error::io("saving the app list", e))?;
+            // Written to a file of its own and renamed, so a failed write, or a second loader using the same
+            // cache, never leaves a half list that is taken for a whole one.
+            let save = |e| Error::io("saving the app list", e);
+            let mut part = tempfile::NamedTempFile::new_in(&dir).map_err(save)?;
+            part.write_all(text.as_bytes()).map_err(save)?;
+            part.persist(&list).map_err(|e| save(e.error))?;
         }
         let done = dir.join(format!("{component}.icons-done"));
         if !done.exists() {

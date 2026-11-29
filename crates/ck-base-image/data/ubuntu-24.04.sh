@@ -26,6 +26,10 @@ provision() {
     curl ca-certificates software-properties-common unzip
 
   if [[ ${#EXTRA_APPS[@]} -gt 0 ]]; then
+    # apt-get reads a name with a dot or plus as a pattern when no package has that exact name, so check first.
+    for app in "${EXTRA_APPS[@]}"; do
+      apt-cache pkgnames | grep -qFx -- "$app" || { echo "no package called $app"; exit 1; }
+    done
     apt-get install -y --no-install-recommends "${EXTRA_APPS[@]}"
   fi
 
