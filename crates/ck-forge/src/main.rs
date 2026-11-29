@@ -134,6 +134,10 @@ fn run(command: Command) -> Result<String, Error> {
             ))
         }
         Command::Image(ImageCommand::Catalog) => image_catalog(),
+        Command::Image(ImageCommand::Apps) => Ok(ck_admin_core::apps()
+            .iter()
+            .map(|a| format!("{}\t{}\t{}\n", a.id, a.label, a.licence))
+            .collect()),
         Command::Image(ImageCommand::Detect { image }) => {
             Ok(format!("{}\n", detect_image(&image)?))
         }
@@ -144,6 +148,7 @@ fn run(command: Command) -> Result<String, Error> {
             cache,
             qemu,
             accel,
+            apps,
             timeout_minutes,
         }) => image_create(&CreateOptions {
             entry: ck_admin_core::find_catalog_entry(&distro)?,
@@ -154,6 +159,7 @@ fn run(command: Command) -> Result<String, Error> {
             memory_mb: 4096,
             timeout: Duration::from_secs(timeout_minutes * 60),
             patch,
+            apps,
         }),
         Command::Image(ImageCommand::Support { base }) => show_support(&base),
         Command::Image(ImageCommand::Show { image }) => show_config(&image),

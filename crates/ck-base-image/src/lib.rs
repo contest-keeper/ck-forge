@@ -22,7 +22,7 @@ use std::time::Duration;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-pub use catalog::{Entry, catalog, find};
+pub use catalog::{App, Entry, apps, catalog, find};
 pub use detect::{
     DetectedImage, detect_image, requires_signed_settings, supports_enrolment_schema,
 };
@@ -55,6 +55,8 @@ pub struct Options {
     pub timeout: Duration,
     /// The release's `ck-os-patch.tar.gz`. Without it the image is not a Keeper OS image yet.
     pub patch: Option<PathBuf>,
+    /// Ids of the optional apps to add (see `apps()`).
+    pub apps: Vec<String>,
 }
 
 /// What a base image was made from, written next to it as `<image>.base.json`.
@@ -148,9 +150,16 @@ fn build(
     for attempt in 1..=ATTEMPTS {
         progress(Step::Convert, 0, 0);
         qemu.make_raw(source, image, options.entry.disk_gb)?;
-        let result = provision::provision(&machine, &options.entry, image, work, |done, total| {
-            progress(Step::Provision, done, total);
-        });
+        let result = provision::provision(
+            &machine,
+            &options.entry,
+            &options.apps,
+            image,
+            work,
+            |done, total| {
+                progress(Step::Provision, done, total);
+            },
+        );
         match result {
             Err(Error::MachineStopped(_)) if attempt < ATTEMPTS => {
                 fs::remove_file(image).map_err(|e| Error::io("removing the failed disk", e))?;
@@ -171,7 +180,7 @@ fn build(
     let size_bytes = fs::metadata(image)
         .map_err(|e| Error::io("reading the image size", e))?
         .len();
-    let script_hash = Sha256::digest(options.entry.script()?.as_bytes());
+    let script_hash = Sha256::digest(options.entry.script(&options.apps)?.as_bytes());
     Ok(Record {
         distro: options.entry.id.clone(),
         source_url: options.entry.url.clone(),

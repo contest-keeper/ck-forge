@@ -15,6 +15,8 @@ provision() {
   export DEBIAN_FRONTEND=noninteractive
 
   apt-get update
+  # The admin's extra apps, filled in by the program from its own list.
+  EXTRA_APPS=()
   # The Keeper patch uses Squid with TLS support, nftables and FFmpeg.
   apt-get install -y --no-install-recommends \
     xubuntu-core lightdm lightdm-gtk-greeter \
@@ -22,6 +24,10 @@ provision() {
     codeblocks geany vim nano \
     squid-openssl nftables ffmpeg libnotify-bin network-manager \
     curl ca-certificates software-properties-common unzip
+
+  if [[ ${#EXTRA_APPS[@]} -gt 0 ]]; then
+    apt-get install -y --no-install-recommends "${EXTRA_APPS[@]}"
+  fi
 
   # Ubuntu's Firefox is a snap, which needs the snap store; the Mozilla team's deb does not.
   add-apt-repository -y ppa:mozillateam/ppa
