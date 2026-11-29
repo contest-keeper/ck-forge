@@ -360,9 +360,18 @@ impl Screen {
         {
             self.patch = Some(path);
         }
+        if self.patch.is_some()
+            && Btn::new("Remove the patch")
+                .small()
+                .enabled(!locked)
+                .show(ui)
+                .clicked()
+        {
+            self.patch = None;
+        }
         widgets::hint(
             ui,
-            "Needs QEMU, 30 GB free and 15 to 40 minutes. The Keeper OS patch is the release's              ck-os-patch.tar.gz; applying it needs WSL, so it works on Windows only.",
+            "Needs QEMU, 30 GB free and 15 to 40 minutes. The Keeper OS patch is the release's ck-os-patch.tar.gz; applying it needs WSL, so it works on Windows only.",
         );
         let button = Btn::new("Build the image\u{2026}").primary().small();
         if button.enabled(!locked).show(ui).clicked()
@@ -387,7 +396,14 @@ impl Screen {
                             out: out.clone(),
                             cache: default_cache(),
                             qemu_dir: None,
-                            accel: if cfg!(windows) { "whpx" } else { "kvm" }.to_owned(),
+                            accel: if cfg!(windows) {
+                                "whpx"
+                            } else if cfg!(target_os = "macos") {
+                                "hvf"
+                            } else {
+                                "kvm"
+                            }
+                            .to_owned(),
                             memory_mb: 4096,
                             timeout: Duration::from_secs(90 * 60),
                             patch,

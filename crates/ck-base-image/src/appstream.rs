@@ -151,7 +151,11 @@ pub fn load(cache: &Path, mut step: impl FnMut(&str)) -> Result<Vec<CatalogApp>,
                 .take(300 << 20)
                 .read_to_string(&mut text)
                 .map_err(|e| Error::io("unpacking the app list", e))?;
-            fs::write(&list, text).map_err(|e| Error::io("saving the app list", e))?;
+            // Written aside and renamed, so a failed write never leaves a half list that is taken for a whole one.
+            let part = list.with_extension("part");
+            fs::write(&part, text)
+                .and_then(|()| fs::rename(&part, &list))
+                .map_err(|e| Error::io("saving the app list", e))?;
         }
         let done = dir.join(format!("{component}.icons-done"));
         if !done.exists() {

@@ -173,6 +173,7 @@ impl Picker {
             self.selected
                 .iter()
                 .filter(|p| !known.contains(p.as_str()))
+                .filter(|p| needle.is_empty() || p.contains(&needle))
                 .cloned()
                 .collect()
         } else {
@@ -226,7 +227,13 @@ impl Picker {
                 for package in extra {
                     ui.horizontal(|ui| {
                         widgets::strong(ui, &package);
-                        if Btn::new("Selected").small().primary().show(ui).clicked() {
+                        if Btn::new("Selected")
+                            .small()
+                            .primary()
+                            .enabled(!locked)
+                            .show(ui)
+                            .clicked()
+                        {
                             self.selected.remove(&package);
                         }
                     });
