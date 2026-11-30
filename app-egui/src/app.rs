@@ -120,6 +120,9 @@ impl Forge {
     /// Retiring needs the Hub only, so a broken profile does not stand in its way.
     fn go(&mut self, target: usize, ctx: &egui::Context) {
         self.leave_failure.clear();
+        if target != self.step {
+            self.contest.clear_messages();
+        }
         let saves =
             target != RETIRE && (target > self.step || (target == MAKE && self.step != MAKE));
         if saves {
@@ -447,7 +450,8 @@ impl Forge {
                     .auto_shrink(false)
                     .show(ui, |ui| {
                         Frame::new().inner_margin(t.s.body_pad).show(ui, |ui| {
-                            ui.set_width(ui.available_width());
+                            // Wide cards on a big display leave empty space and tiny text.
+                            ui.set_width(ui.available_width().min(1100.0));
                             ui.spacing_mut().item_spacing.y = t.s.gap;
                             match self.step {
                                 CONTEST => self.contest.show(ui, &mut self.state),

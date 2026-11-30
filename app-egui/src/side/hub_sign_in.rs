@@ -222,8 +222,22 @@ impl Screen {
                         );
                     }
                     small(ui, &email);
-                    if Btn::new("Sign out").small().show(ui).clicked() {
-                        self.sign_out();
+                    // One stray Space press must not end the session: ask first.
+                    let ask = ui.scope_id().with("confirm-sign-out");
+                    let asking = ui.data(|d| d.get_temp::<bool>(ask)).unwrap_or(false);
+                    if asking {
+                        small(ui, "Sign out of the Hub?");
+                        ui.horizontal(|ui| {
+                            if Btn::new("Sign out").small().danger().show(ui).clicked() {
+                                ui.data_mut(|d| d.insert_temp(ask, false));
+                                self.sign_out();
+                            }
+                            if Btn::new("Cancel").small().show(ui).clicked() {
+                                ui.data_mut(|d| d.insert_temp(ask, false));
+                            }
+                        });
+                    } else if Btn::new("Sign out").small().show(ui).clicked() {
+                        ui.data_mut(|d| d.insert_temp(ask, true));
                     }
                     if let Some(registry) = &self.registry {
                         status(ui, &format!("Registry: {registry}"), false);

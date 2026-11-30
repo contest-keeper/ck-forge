@@ -117,9 +117,10 @@ fn whole_number(text: &str, min: u64) -> u64 {
     text.parse().ok().filter(|n| *n >= min).unwrap_or(min)
 }
 
-/// An optional number: none when blank, zero or too large.
-fn optional_count<N: std::str::FromStr + Default + PartialEq>(text: &str) -> Option<N> {
-    text.parse().ok().filter(|n| *n != N::default())
+/// An optional number: none when blank or too large. A typed zero is kept, so the profile's check
+/// can say "at least 1" instead of the field emptying itself.
+fn optional_count<N: std::str::FromStr>(text: &str) -> Option<N> {
+    text.parse().ok()
 }
 
 /// Cuts typed text to `characters` (the `maxlength` of the earlier window).
@@ -657,7 +658,7 @@ mod tests {
         assert_eq!(whole_number("", 1), 1);
         assert_eq!(whole_number("0", 1), 1);
         assert_eq!(whole_number("90", 1), 90);
-        assert_eq!(optional_count::<u32>("0"), None);
+        assert_eq!(optional_count::<u32>("0"), Some(0));
         assert_eq!(optional_count::<u32>("7"), Some(7));
         let mut label = "\u{103}".repeat(12);
         limit(&mut label, 11);
