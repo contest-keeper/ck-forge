@@ -120,9 +120,6 @@ impl Forge {
     /// Retiring needs the Hub only, so a broken profile does not stand in its way.
     fn go(&mut self, target: usize, ctx: &egui::Context) {
         self.leave_failure.clear();
-        if target != self.step {
-            self.contest.clear_messages();
-        }
         let saves =
             target != RETIRE && (target > self.step || (target == MAKE && self.step != MAKE));
         if saves {
@@ -147,6 +144,10 @@ impl Forge {
             }
         } else {
             self.before_retire = None;
+        }
+        // Only a move that goes ahead drops the old page's notices; a refused one keeps them.
+        if target != self.step {
+            self.contest.clear_messages();
         }
         self.step = target;
     }

@@ -718,8 +718,24 @@ impl Screen {
             RowAction::UseHub => {
                 self.confirm_delete = None;
                 self.clear_messages();
-                match (entry.hub_id, state.data()) {
-                    (Some(id), Some(data)) => self.hub.load(ui.ctx(), id, data.join("profiles")),
+                let target = state
+                    .data()
+                    .zip(entry.hub_id.as_ref())
+                    .map(|(data, id)| data.join("profiles").join(id));
+                match (entry.hub_id, state.data(), entry.file) {
+                    // The download replaces the profile being edited: the discard rule of Open applies.
+                    _ if here && state.is_unsaved() => {
+                        "Save your changes first: the Hub version would replace them."
+                            .clone_into(&mut self.failure);
+                    }
+                    // The download goes to the Hub id's own folder; any other file would stay as a stale copy.
+                    (Some(_), Some(_), Some(file))
+                        if target.as_deref() != Some(folder_of(&file)) =>
+                    {
+                        "This profile's file is outside the Forge folder. Delete it or open the Hub-only copy."
+                            .clone_into(&mut self.failure);
+                    }
+                    (Some(id), Some(data), _) => self.hub.load(ui.ctx(), id, data.join("profiles")),
                     _ => "Could not find the Forge folder".clone_into(&mut self.failure),
                 }
             }
