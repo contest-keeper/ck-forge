@@ -396,7 +396,12 @@ impl Forge {
             let label = widgets::paragraph(ui, &text, Weight::Regular, t.s.hint, t.c.muted, 1.35);
             // The tick has no words, so the word "Saved" and the file are on hover.
             if let Some(path) = &self.state.profile_path {
-                label.on_hover_text(format!("Saved \u{b7} {}", path.display()));
+                let saved = if self.state.is_unsaved() {
+                    ""
+                } else {
+                    "Saved \u{b7} "
+                };
+                label.on_hover_text(format!("{saved}{}", path.display()));
             }
         }
     }

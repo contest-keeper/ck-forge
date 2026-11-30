@@ -71,7 +71,13 @@ pub fn info(ui: &mut Ui, text: &str) -> Response {
     .sense(Sense::focusable_noninteractive());
     let response = ui.add(label);
     response.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("Information: {text}")));
-    response.on_hover_text(text)
+    // egui shows a tooltip on pointer hover only, so keyboard focus asks for it itself.
+    if response.has_focus() {
+        response.show_tooltip_text(text);
+        response
+    } else {
+        response.on_hover_text(text)
+    }
 }
 
 /// A card's title (`.card h2`).
