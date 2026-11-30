@@ -503,10 +503,14 @@ fn name_for_readers(ui: &Ui, response: &egui::Response, name: &str) {
 /// The page "Connectivity": the sites, Wi-Fi, Bluetooth and USB storage.
 pub fn connectivity(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
     widgets::card(ui, |ui| {
-        widgets::title(ui, "Allowed sites");
-        let hint =
-            "One site per line, e.g. .kilonova.ro. The leading dot lets its subdomains through.";
-        field(ui, "Sites", Some(hint), None, |ui, id| {
+        ui.horizontal(|ui| {
+            widgets::title(ui, "Allowed sites");
+            widgets::info(
+                ui,
+                "One site per line, e.g. .kilonova.ro. The leading dot lets its subdomains through.",
+            );
+        });
+        field(ui, "Sites", None, None, |ui, id| {
             let sites = Input::new(&mut typed.domains)
                 .multiline(4)
                 .show(ui)
@@ -560,16 +564,17 @@ pub fn connectivity(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
         if cfg!(windows) {
             host_wifi_ui(ui, settings, typed);
         }
-        widgets::check(
-            ui,
-            &mut settings.allow_other_wifi,
-            "Allow contestants to add other Wi-Fi networks",
-        );
-        widgets::hint(
-            ui,
-            "Off: contestants cannot add or edit networks. On: they can add and edit network \
-             connections, including DNS. Needs a Keeper OS image that knows this setting.",
-        );
+        ui.horizontal(|ui| {
+            widgets::check(
+                ui,
+                &mut settings.allow_other_wifi,
+                "Allow contestants to add other Wi-Fi networks",
+            );
+            widgets::info(
+                ui,
+                "Off: contestants cannot add or edit networks. On: they can add and edit network                  connections, including DNS. Needs a Keeper OS image that knows this setting.",
+            );
+        });
     });
     widgets::card(ui, |ui| {
         widgets::title(ui, "Devices");
