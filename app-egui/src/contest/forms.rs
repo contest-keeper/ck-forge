@@ -58,9 +58,19 @@ fn parse_domains(text: &str) -> Vec<String> {
 /// dot so the site and its subdomains match. Empty when blank.
 fn normalize_site(text: &str) -> String {
     let text = text.trim().to_lowercase();
+    // A scheme counts only at the very start, never inside a query string.
     let host = text
         .split_once("://")
-        .map_or(text.as_str(), |(_, rest)| rest);
+        .map_or(text.as_str(), |(scheme, rest)| {
+            if scheme
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"+-.".contains(&b))
+            {
+                rest
+            } else {
+                text.as_str()
+            }
+        });
     let host = host.split(['/', '?', '#']).next().unwrap_or_default();
     // Drop `user@` so pasted credentials never reach the list.
     let host = host.rsplit_once('@').map_or(host, |(_, rest)| rest);
@@ -689,6 +699,10 @@ mod tests {
         assert_eq!(normalize_site(".codeforces.com"), ".codeforces.com");
         assert_eq!(normalize_site("https://user@example.org/p"), ".example.org");
         assert_eq!(normalize_site("  "), "");
+        assert_eq!(
+            normalize_site("example.org/path?next=https://other.example"),
+            ".example.org"
+        );
     }
 
     #[test]
