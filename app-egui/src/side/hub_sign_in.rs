@@ -65,8 +65,8 @@ impl Ended {
 /// What a worker thread reports.
 #[derive(Debug)]
 pub enum Event {
-    /// The code to show while the admin agrees in the browser.
-    Code(String),
+    /// The code to show and the Hub page to type it on.
+    Code(String, String),
     /// The admin's email and what happened to the registry that was sent right after.
     SignedIn(String, Option<String>),
     Ended(Ended),
@@ -94,8 +94,8 @@ impl State {
 
 pub struct Screen {
     pub state: State,
-    /// The pairing code of the sign-in in progress and when it arrived.
-    code: Option<(String, Instant)>,
+    /// The pairing code of the sign-in in progress, the Hub page for it and when it arrived.
+    code: Option<(String, String, Instant)>,
     /// What happened to the registry sent after signing in.
     registry: Option<String>,
     /// The organization of the signed-in account, once the Hub has said; asked once per sign-in.
@@ -144,7 +144,11 @@ impl Screen {
     #[cfg(test)]
     pub fn pairing(code: &str) -> Self {
         let mut screen = Self::new(State::SigningIn);
-        screen.code = Some((code.to_owned(), Instant::now()));
+        screen.code = Some((
+            code.to_owned(),
+            "https://hub.example.org/code".to_owned(),
+            Instant::now(),
+        ));
         screen
     }
 
@@ -176,7 +180,7 @@ impl Screen {
     /// Applies a worker's answer and returns what is left to do with the saved session.
     fn take(&mut self, event: Event) -> Option<Saved> {
         match &event {
-            Event::Code(code) => self.code = Some((code.clone(), Instant::now())),
+            Event::Code(code, url) => self.code = Some((code.clone(), url.clone(), Instant::now())),
             // Cancel was pressed after the worker last looked.
             Event::SignedIn(..) if self.cancel.load(Ordering::Relaxed) => {
                 return Some(Saved::Revoke);
@@ -275,12 +279,17 @@ impl Screen {
             None => {
                 small(ui, "Asking the Hub for a code\u{2026}");
             }
-            Some((code, since)) => {
-                small(
-                    ui,
-                    "Forge opened the Hub in your browser. Check that it shows this code, then choose \"Yes, connect Forge\".",
-                );
+            Some((code, url, since)) => {
+                small(ui, &instructions(url));
                 code_box(ui, code);
+                ui.horizontal(|ui| {
+                    if Btn::new("Open page").small().show(ui).clicked() {
+                        let _ = open::that(url);
+                    }
+                    if Btn::new("Copy code").small().show(ui).clicked() {
+                        ui.ctx().copy_text(code.clone());
+                    }
+                });
                 // Rounded up, so the countdown starts at 10:00.
                 let left = SIGN_IN_WAIT.saturating_sub(since.elapsed());
                 let left = left.as_millis().div_ceil(1000);
@@ -299,7 +308,11 @@ impl Screen {
         {
             self.cancel.store(true, Ordering::Relaxed);
         }
-        status(ui, "Waiting for you to agree in the browser\u{2026}", false);
+        status(
+            ui,
+            "Waiting for you to enter the code and agree on the Hub page\u{2026}",
+            false,
+        );
     }
 
     fn start_sign_in(&mut self, ctx: Context, profile: Option<PathBuf>) {
@@ -398,9 +411,10 @@ fn sign_in(
     if cancel.load(Ordering::Relaxed) {
         return Event::Ended(Ended::Cancelled);
     }
-    let _ = sender.send(Event::Code(pairing.code.clone()));
+    let _ = sender.send(Event::Code(pairing.code.clone(), pairing.url.clone()));
     ctx.request_repaint();
-    // The code is on screen too, so a browser that does not open is not the end of it.
+    // The page address and the code are on screen too, so a browser that does not open is not the
+    // end of it.
     let _ = open::that(&pairing.url);
     let started = Instant::now();
     match ck_admin_core::watch_pairing(HUB_URL, &pairing, SIGN_IN_WAIT, POLL_EVERY, cancel) {
@@ -444,6 +458,12 @@ fn describe(pushed: &Pushed) -> String {
         );
     }
     text
+}
+
+/// What to do with the code: the page is `<hub>/code`, shown without the scheme.
+fn instructions(url: &str) -> String {
+    let page = url.strip_prefix("https://").unwrap_or(url);
+    format!("Open {page} and enter this code, then choose \"Yes, connect Forge\".")
 }
 
 /// The size of the text at the sidebar's foot (`.side-foot`).
@@ -525,7 +545,10 @@ mod tests {
             waiting.after(Event::Failed("no".into())),
             State::Failed("no".into())
         );
-        assert_eq!(waiting.after(Event::Code("X".into())), waiting);
+        assert_eq!(
+            waiting.after(Event::Code("X".into(), "https://h/code".into())),
+            waiting
+        );
         assert_eq!(signed_in.after(Event::SessionEnded), State::SignedOut);
         // A late answer of the saved session's check leaves a new sign-in alone.
         assert_eq!(waiting.after(Event::SessionEnded), waiting);
@@ -555,6 +578,14 @@ mod tests {
         let late = Event::SignedIn("a@b.c".into(), None);
         assert_eq!(screen.take(late), Some(Saved::Revoke));
         assert_eq!(screen.state, State::SigningIn);
+    }
+
+    #[test]
+    fn the_screen_names_the_page_to_type_the_code_on() {
+        assert_eq!(
+            instructions("https://hub.dev.contestkeeper.com/code"),
+            "Open hub.dev.contestkeeper.com/code and enter this code, then choose \"Yes, connect Forge\"."
+        );
     }
 
     #[test]

@@ -276,10 +276,10 @@ pub(crate) fn checked_base(hub: &str) -> Result<&str, Error> {
 
 /// A sign-in waiting for the admin to agree in the browser.
 pub struct Pairing {
-    /// The code to show the admin. The Hub page shows the same one, so the admin can see that the
-    /// page answers this Forge and not someone else's.
+    /// The code to show the admin, who types it on the Hub page so the page answers this Forge and
+    /// not someone else's.
     pub code: String,
-    /// The Hub page to open in the browser.
+    /// The Hub page where the admin types the code (`<hub>/code`).
     pub url: String,
     // What this Forge asks about the answer with. Only the Hub and this Forge know it.
     poll_key: String,
@@ -348,7 +348,7 @@ pub fn start_pairing(hub: &str) -> Result<Pairing, Error> {
         ));
     }
     Ok(Pairing {
-        url: format!("{base}/forge/connect?code={}", started.code),
+        url: format!("{base}/code"),
         code: started.code,
         poll_key: started.poll_key,
     })

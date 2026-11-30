@@ -538,11 +538,11 @@ mod signed_in {
     }
 
     #[test]
-    fn the_hub_gives_a_code_and_the_page_that_shows_the_same_code() {
+    fn the_hub_gives_a_code_and_the_page_to_type_it_on() {
         let (hub, handle) = fake_hub(vec![start_reply()]);
         let pairing = start_pairing(&hub).expect("pairing");
         assert_eq!(pairing.code, "K7QM-42XP");
-        assert_eq!(pairing.url, format!("{hub}/forge/connect?code=K7QM-42XP"));
+        assert_eq!(pairing.url, format!("{hub}/code"));
         // The secret Forge asks with never shows in what can be printed.
         assert!(!format!("{pairing:?}").contains("secret-poll-key"));
         assert!(handle.join().expect("hub")[0].starts_with("POST /api/v1/forge/pairings"));
