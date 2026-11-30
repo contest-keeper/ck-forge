@@ -60,6 +60,26 @@ pub fn hint(ui: &mut Ui, text: &str) -> Response {
     paragraph(ui, text, Weight::Regular, t.s.hint, t.c.muted, 1.35)
 }
 
+/// A small "(i)" that shows a long explanation on hover or keyboard focus, so the page stays short.
+pub fn info(ui: &mut Ui, text: &str) -> Response {
+    let t = tokens(ui.ctx());
+    let label = egui::Label::new(
+        RichText::new("(i)")
+            .font(font(Weight::Bold, t.s.hint))
+            .color(t.c.muted),
+    )
+    .sense(Sense::focusable_noninteractive());
+    let response = ui.add(label);
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("Information: {text}")));
+    // egui shows a tooltip on pointer hover only, so keyboard focus asks for it itself.
+    if response.has_focus() {
+        response.show_tooltip_text(text);
+        response
+    } else {
+        response.on_hover_text(text)
+    }
+}
+
 /// A card's title (`.card h2`).
 pub fn title(ui: &mut Ui, text: &str) -> Response {
     let t = tokens(ui.ctx());

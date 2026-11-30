@@ -2,8 +2,9 @@
 //! (`Settings.svelte`).
 
 use eframe::egui::{
-    Align, Area, Color32, CursorIcon, Frame, Id, Key, Layout, Order, Rect, Response, Role, Sense,
-    Shadow, Shape, Stroke, StrokeKind, TextFormat, Ui, WidgetInfo, pos2, text::LayoutJob, vec2,
+    Align, Area, Color32, CursorIcon, Event, Frame, Id, Key, Layout, Order, Rect, Response, Role,
+    Sense, Shadow, Shape, Stroke, StrokeKind, TextFormat, Ui, WidgetInfo, pos2, text::LayoutJob,
+    vec2,
 };
 
 use crate::state::AppState;
@@ -42,9 +43,17 @@ impl Panel {
             .order(Order::Middle)
             .pivot(eframe::egui::Align2::LEFT_BOTTOM)
             .fixed_pos(button.rect.left_top() - vec2(0.0, 8.0))
-            .show(ui.ctx(), |ui| self.panel(ui, &t, state, take_focus))
-            .inner;
-        if done || ui.input(|input| input.key_pressed(Key::Escape)) {
+            .show(ui.ctx(), |ui| self.panel(ui, &t, state, take_focus));
+        let (done, panel) = (done.inner, done.response.rect);
+        // A press anywhere else closes the panel; the Settings button toggles it by itself.
+        // The press events carry the position even when the release came in the same frame.
+        let outside = ui.input(|input| {
+            input.events.iter().any(|event| {
+                matches!(event, Event::PointerButton { pos, pressed: true, .. }
+                    if !panel.contains(*pos) && !button.rect.contains(*pos))
+            })
+        });
+        if done || outside || ui.input(|input| input.key_pressed(Key::Escape)) {
             self.open = false;
             button.request_focus();
         }
