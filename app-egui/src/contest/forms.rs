@@ -15,6 +15,8 @@ use crate::widgets::{self, Btn, Input, field};
 pub struct Typed {
     /// One site name per line.
     domains: String,
+    /// An address typed to be added to the sites, before it is normalized.
+    new_site: String,
     /// The password is not here: it is typed at the write and kept encrypted in the Hub.
     ssid: String,
     /// The answer about this PC's Wi-Fi, while it is awaited.
@@ -31,6 +33,7 @@ impl Typed {
                 "
 ",
             ),
+            new_site: String::new(),
             ssid: settings
                 .wifi
                 .as_ref()
@@ -49,6 +52,30 @@ fn parse_domains(text: &str) -> Vec<String> {
         .filter(|line| !line.is_empty())
         .map(str::to_owned)
         .collect()
+}
+
+/// A typed site as the list stores it: lower case, no scheme, `www.`, port or path, with a leading
+/// dot so the site and its subdomains match. Empty when blank.
+fn normalize_site(text: &str) -> String {
+    let text = text.trim().to_lowercase();
+    let host = text
+        .split_once("://")
+        .map_or(text.as_str(), |(_, rest)| rest);
+    let host = host.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = host.rsplit_once(':').map_or(host, |(name, port)| {
+        if port.bytes().all(|b| b.is_ascii_digit()) {
+            name
+        } else {
+            host
+        }
+    });
+    let host = host.trim_start_matches('.');
+    let host = host.strip_prefix("www.").unwrap_or(host);
+    if host.is_empty() {
+        String::new()
+    } else {
+        format!(".{host}")
+    }
 }
 
 fn optional_text(text: &str) -> Option<String> {
@@ -137,7 +164,6 @@ enum RecordingField {
     StartDelay,
     SnapshotInterval,
     Upload,
-    Retention,
 }
 
 fn recording_fields(mode: RecordingMode) -> Vec<RecordingField> {
@@ -145,18 +171,18 @@ fn recording_fields(mode: RecordingMode) -> Vec<RecordingField> {
     match mode {
         RecordingMode::Off => vec![],
         RecordingMode::Snapshots => {
-            vec![F::StartDelay, F::SnapshotInterval, F::Upload, F::Retention]
+            vec![F::StartDelay, F::SnapshotInterval, F::Upload]
         }
-        _ => vec![F::StartDelay, F::Upload, F::Retention],
+        _ => vec![F::StartDelay, F::Upload],
     }
 }
 
 fn mode_name(mode: RecordingMode) -> &'static str {
     match mode {
         RecordingMode::Off => "Off",
-        RecordingMode::Snapshots => "Snapshots",
-        RecordingMode::Low => "Low",
-        RecordingMode::Standard => "Standard",
+        RecordingMode::Snapshots => "Screenshots",
+        RecordingMode::Low => "Video (low quality)",
+        RecordingMode::Standard => "Video (standard quality)",
     }
 }
 
@@ -476,7 +502,8 @@ fn name_for_readers(ui: &Ui, response: &egui::Response, name: &str) {
 pub fn connectivity(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
     widgets::card(ui, |ui| {
         widgets::title(ui, "Allowed sites");
-        let hint = "One domain per line, e.g. kilonova.ro.";
+        let hint =
+            "One site per line, e.g. .kilonova.ro. The leading dot lets its subdomains through.";
         field(ui, "Sites", Some(hint), None, |ui, id| {
             let sites = Input::new(&mut typed.domains)
                 .multiline(4)
@@ -484,6 +511,26 @@ pub fn connectivity(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
                 .labelled_by(id);
             if sites.changed() {
                 settings.network.allowed_domains = parse_domains(&typed.domains);
+            }
+        });
+        ui.horizontal(|ui| {
+            let site = Input::new(&mut typed.new_site)
+                .placeholder("Paste an address, e.g. https://www.kilonova.ro/problems")
+                .show(ui);
+            name_for_readers(ui, &site, "Site to add");
+            let site_name = normalize_site(&typed.new_site);
+            let add = ui.add_enabled_ui(!site_name.is_empty(), |ui| {
+                Btn::new("Add a site").small().show(ui).clicked()
+            });
+            if add.inner {
+                if !settings.network.allowed_domains.contains(&site_name) {
+                    settings.network.allowed_domains.push(site_name);
+                    typed.domains = settings.network.allowed_domains.join(
+                        "
+",
+                    );
+                }
+                typed.new_site.clear();
             }
         });
         // What a stick gets on top of the list: the sites of the bookmarks, and the ones judges
@@ -538,9 +585,8 @@ pub fn recording_page(ui: &mut Ui, settings: &mut Settings) {
     widgets::card(ui, |ui| {
         widgets::title(ui, "Screen recording");
         mode_cards(ui, &mut settings.recording.mode);
-        if settings.recording.mode == RecordingMode::Off {
-            widgets::hint(ui, "Nothing is recorded, so there is nothing else to set.");
-        }
+        // Recordings always stay on the stick: drop any retention an older profile saved.
+        settings.recording.retention_days = None;
     });
     // The mode cards never move: what a mode adds appears in its own card below them.
     if !recording_fields(settings.recording.mode).is_empty() {
@@ -595,9 +641,8 @@ fn recording(ui: &mut Ui, settings: &mut Settings) {
             });
         }
         RecordingField::SnapshotInterval => {
-            let held = recording.snapshot_interval_s.map(|n| n.to_string());
-            let held = held.unwrap_or_default();
-            let hint = "Empty uses 10.";
+            let held = recording.snapshot_interval_s.unwrap_or(10).to_string();
+            let hint = "Seconds between pictures.";
             number_field(ui, "Snapshot every (seconds)", hint, held, |text| {
                 recording.snapshot_interval_s = optional_count(text);
             });
@@ -611,14 +656,6 @@ fn recording(ui: &mut Ui, settings: &mut Settings) {
             field(ui, "Recording upload", None, None, |ui, id| {
                 widgets::select(ui, "recording-upload", &mut recording.upload, &options)
                     .labelled_by(id);
-            });
-        }
-        RecordingField::Retention => {
-            let held = recording.retention_days.map(|n| n.to_string());
-            let held = held.unwrap_or_default();
-            let hint = "Empty keeps recordings on the stick.";
-            number_field(ui, "Keep on the stick (days)", hint, held, |text| {
-                recording.retention_days = optional_count(text);
             });
         }
     });
@@ -637,12 +674,22 @@ mod tests {
     }
 
     #[test]
+    fn a_typed_site_is_stored_with_a_leading_dot_and_nothing_else() {
+        assert_eq!(
+            normalize_site(" https://WWW.Kilonova.ro:443/problems?x=1 "),
+            ".kilonova.ro"
+        );
+        assert_eq!(normalize_site(".codeforces.com"), ".codeforces.com");
+        assert_eq!(normalize_site("  "), "");
+    }
+
+    #[test]
     fn only_the_recording_settings_of_the_mode_are_shown() {
         assert!(recording_fields(RecordingMode::Off).is_empty());
         let snapshot = RecordingField::SnapshotInterval;
         assert!(recording_fields(RecordingMode::Snapshots).contains(&snapshot));
         let low = recording_fields(RecordingMode::Low);
-        assert!(low.len() == 3 && !low.contains(&snapshot));
+        assert!(low.len() == 2 && !low.contains(&snapshot));
     }
 
     #[test]
