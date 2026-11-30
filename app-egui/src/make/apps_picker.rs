@@ -124,9 +124,12 @@ impl Picker {
             }
             return;
         }
+        // The boxes leave room for the control beside them, so it never leaves the window.
+        let room = ui.available_width();
         ui.horizontal(|ui| {
             Input::new(&mut self.search)
                 .placeholder("Search apps, for example editor, python, ide")
+                .width((room - 190.0).max(120.0))
                 .show(ui);
             let label = format!("Selected ({})", self.selected.len());
             widgets::check(ui, &mut self.only_selected, &label);
@@ -136,6 +139,7 @@ impl Picker {
             Input::new(&mut self.typed)
                 .placeholder("Or type an exact package name, for example htop")
                 .invalid(invalid)
+                .width((room - 140.0).max(120.0))
                 .show(ui);
             let name = self.typed.trim().to_owned();
             if Btn::new("Add package")

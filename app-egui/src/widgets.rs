@@ -846,10 +846,13 @@ pub fn note(ui: &mut Ui, tone: Tone, text: &str) {
 /// The problems and the warnings of a profile as two lists (`Messages.svelte`).
 pub fn messages(ui: &mut Ui, problems: &[String], warnings: &[String]) {
     if !problems.is_empty() {
-        let lines: Vec<String> = problems
-            .iter()
-            .map(|p| format!("  \u{2022}  {p}"))
-            .collect();
+        // The count first, so a long list says how much there is to fix.
+        let count = problems.len();
+        let mut lines = vec![format!(
+            "{count} {} to fix:",
+            if count == 1 { "problem" } else { "problems" }
+        )];
+        lines.extend(problems.iter().map(|p| format!("  \u{2022}  {p}")));
         note(ui, Tone::Error, &lines.join("\n"));
     }
     if !warnings.is_empty() {

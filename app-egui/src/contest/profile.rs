@@ -209,13 +209,16 @@ fn summary(profile: &Profile) -> Vec<(&'static str, String)> {
         .collect();
     vec![
         ("Contest", or_dash(&s.contest.name)),
-        ("Platform", format!("{:?}", s.contest.platform)),
+        (
+            "Platform",
+            format!("{:?}", s.contest.platform).replace("Vjudge", "VJudge"),
+        ),
         ("Contest ID", or_dash(&s.contest.contest_id)),
         (
             "Ends",
             s.contest
                 .end
-                .map_or_else(|| "\u{2014}".to_owned(), |end| end.to_string()),
+                .map_or_else(|| "Not set".to_owned(), |end| end.to_string()),
         ),
         ("Team", or_dash(&s.team)),
         ("Site", or_dash(&s.site)),
@@ -234,7 +237,7 @@ fn summary(profile: &Profile) -> Vec<(&'static str, String)> {
         (
             "Stick key",
             profile.stick_key_window.as_ref().map_or_else(
-                || "works until retired".to_owned(),
+                || "No expiry (valid until you retire it)".to_owned(),
                 |w| format!("{} to {}", w.valid_from, w.valid_until),
             ),
         ),
@@ -245,6 +248,8 @@ fn summary(profile: &Profile) -> Vec<(&'static str, String)> {
 enum RowAction {
     Preview,
     Open,
+    /// Replaces the local copy with the Hub's version (a profile edited in the Hub).
+    UseHub,
     AskDelete,
     ConfirmDelete,
     CancelDelete,
@@ -286,6 +291,12 @@ fn profile_row(ui: &mut Ui, entry: &Entry, open: bool, confirming: bool) -> Opti
                 action = Some(RowAction::Open);
             }
         }
+        if entry.file.is_some()
+            && entry.hub_id.is_some()
+            && Btn::new("Use Hub version").small().show(ui).clicked()
+        {
+            action = Some(RowAction::UseHub);
+        }
         if Btn::new("Preview").small().show(ui).clicked() {
             action = Some(RowAction::Preview);
         }
@@ -324,7 +335,11 @@ impl Screen {
 
     fn take(&mut self, ctx: &egui::Context, outcome: Outcome, state: &mut AppState) {
         match outcome {
-            Outcome::Listed(profiles) => self.hub_profiles = Some(profiles),
+            Outcome::Listed(profiles) => {
+                self.hub_profiles = Some(profiles);
+                // The Hub answers: an earlier "sign in again" or 503 is no longer true.
+                self.failure.clear();
+            }
             Outcome::Loaded(loaded) => {
                 self.status = format!("Loaded {} from the Hub", loaded.profile.name);
                 state.use_profile(loaded.profile, Some(loaded.path));
@@ -700,6 +715,30 @@ impl Screen {
                     }
                 }
             }
+            RowAction::UseHub => {
+                self.confirm_delete = None;
+                self.clear_messages();
+                let target = state
+                    .data()
+                    .zip(entry.hub_id.as_ref())
+                    .map(|(data, id)| data.join("profiles").join(id));
+                match (entry.hub_id, state.data(), entry.file) {
+                    // The download replaces the profile being edited: the discard rule of Open applies.
+                    _ if here && state.is_unsaved() => {
+                        "Save your changes first: the Hub version would replace them."
+                            .clone_into(&mut self.failure);
+                    }
+                    // The download goes to the Hub id's own folder; any other file would stay as a stale copy.
+                    (Some(_), Some(_), Some(file))
+                        if target.as_deref() != Some(folder_of(&file)) =>
+                    {
+                        "This profile's file is outside the Forge folder. Delete it or open the Hub-only copy."
+                            .clone_into(&mut self.failure);
+                    }
+                    (Some(id), Some(data), _) => self.hub.load(ui.ctx(), id, data.join("profiles")),
+                    _ => "Could not find the Forge folder".clone_into(&mut self.failure),
+                }
+            }
             RowAction::Open => {
                 self.confirm_delete = None;
                 match (entry.file, entry.hub_id) {
@@ -766,7 +805,8 @@ impl Screen {
         });
     }
 
-    fn clear_messages(&mut self) {
+    /// Drops the last result and failure; a page left behind must not keep its notices.
+    pub fn clear_messages(&mut self) {
         self.status.clear();
         self.failure.clear();
     }
@@ -782,6 +822,11 @@ impl Screen {
         match Profile::load(&path) {
             Ok(profile) => {
                 self.status = format!("Opened {}", path.display());
+                if profile.hub_id.is_some() {
+                    // Saving sends this copy to the Hub, over any edit made there since.
+                    self.status
+                        .push_str(". Edited it on the Hub? Use \"Use Hub version\" first");
+                }
                 state.use_profile(profile, Some(path));
             }
             Err(error) => self.failure = crate::state::message(&error),

@@ -103,6 +103,23 @@ fn is_sha256(text: &str) -> bool {
     text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// Whether the chosen image is still there, looked at once a second: a file on a hung mount must not
+/// stall every frame.
+fn base_exists(ui: &Ui, base: &Path) -> bool {
+    let id = ui.scope_id().with(("base-exists", base));
+    let now = ui.input(|input| input.time);
+    if let Some((at, found)) = ui.data(|data| data.get_temp::<(f64, bool)>(id))
+        && now - at < 1.0
+    {
+        ui.ctx().request_repaint_after(Duration::from_secs(1));
+        return found;
+    }
+    let found = base.is_file();
+    ui.data_mut(|data| data.insert_temp(id, (now, found)));
+    ui.ctx().request_repaint_after(Duration::from_secs(1));
+    found
+}
+
 /// Where a new base image goes, asked with the system's dialog.
 fn choose_base_to_save() -> Option<PathBuf> {
     rfd::FileDialog::new()
@@ -177,7 +194,11 @@ impl Screen {
                     self.importing = false;
                     self.bar.clear();
                     match result {
-                        Ok(out) => self.adopt(out),
+                        Ok(out) => {
+                            // An earlier failed try (a wrong hash) is over once one succeeds.
+                            self.failure.clear();
+                            self.adopt(out);
+                        }
                         Err(why) => self.failure = why,
                     }
                 }
@@ -227,7 +248,12 @@ impl Screen {
             if other.enabled(!locked).show(ui).clicked() {
                 self.method = Some(Method::Hub);
             }
-            widgets::pill(ui, Tone::Ok, "Ready");
+            // A file deleted or moved since it was chosen is not ready.
+            if base_exists(ui, base) {
+                widgets::pill(ui, Tone::Ok, "Ready");
+            } else {
+                widgets::pill(ui, Tone::Error, "File not found");
+            }
         });
     }
 

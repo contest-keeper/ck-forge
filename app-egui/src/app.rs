@@ -145,6 +145,10 @@ impl Forge {
         } else {
             self.before_retire = None;
         }
+        // Only a move that goes ahead drops the old page's notices; a refused one keeps them.
+        if target != self.step {
+            self.contest.clear_messages();
+        }
         self.step = target;
     }
 
@@ -447,7 +451,8 @@ impl Forge {
                     .auto_shrink(false)
                     .show(ui, |ui| {
                         Frame::new().inner_margin(t.s.body_pad).show(ui, |ui| {
-                            ui.set_width(ui.available_width());
+                            // Wide cards on a big display leave empty space and tiny text.
+                            ui.set_width(ui.available_width().min(1100.0));
                             ui.spacing_mut().item_spacing.y = t.s.gap;
                             match self.step {
                                 CONTEST => self.contest.show(ui, &mut self.state),
