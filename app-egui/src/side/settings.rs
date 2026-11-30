@@ -42,9 +42,17 @@ impl Panel {
             .order(Order::Middle)
             .pivot(eframe::egui::Align2::LEFT_BOTTOM)
             .fixed_pos(button.rect.left_top() - vec2(0.0, 8.0))
-            .show(ui.ctx(), |ui| self.panel(ui, &t, state, take_focus))
-            .inner;
-        if done || ui.input(|input| input.key_pressed(Key::Escape)) {
+            .show(ui.ctx(), |ui| self.panel(ui, &t, state, take_focus));
+        let (done, panel) = (done.inner, done.response.rect);
+        // A press anywhere else closes the panel; the Settings button toggles it by itself.
+        let outside = ui.input(|input| {
+            input.pointer.any_pressed()
+                && input
+                    .pointer
+                    .press_origin()
+                    .is_some_and(|at| !panel.contains(at) && !button.rect.contains(at))
+        });
+        if done || outside || ui.input(|input| input.key_pressed(Key::Escape)) {
             self.open = false;
             button.request_focus();
         }

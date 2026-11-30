@@ -11,7 +11,7 @@ use ck_admin_core::{
     download_hub_image, find_catalog_entry, import_image, list_hub_images,
     prepare_hub_image_download, vault,
 };
-use eframe::egui::{Context, Ui};
+use eframe::egui::{Context, Role, Ui, WidgetInfo};
 
 use crate::make::apps_picker::Picker;
 use crate::make::format;
@@ -308,19 +308,23 @@ impl Screen {
             && self.method.is_some()
         {
             let keep = format!("Keep {}", format::file_name(base));
-            if Btn::new(&keep).small().enabled(!locked).show(ui).clicked() {
+            let close = Btn::new("\u{d7}").small().enabled(!locked).show(ui);
+            close.widget_info(|| WidgetInfo::labeled(Role::Button, true, keep.as_str()));
+            if close.on_hover_text(&keep).clicked() {
                 self.method = None;
             }
         }
     }
 
     fn file_ui(&mut self, ui: &mut Ui, locked: bool) {
-        widgets::hint(
-            ui,
-            "Choose a raw disk image (.img), or the compressed download from Keeper Hub \
-             (.img.zst). A download is checked against its SHA-256 and unpacked into a raw image \
-             first.",
-        );
+        ui.horizontal(|ui| {
+            widgets::hint(ui, "Choose a disk image (.img or .img.zst).");
+            widgets::info(
+                ui,
+                "A raw disk image (.img), or the compressed download from Keeper Hub (.img.zst). \
+                 A download is checked against its SHA-256 and unpacked into a raw image first.",
+            );
+        });
         let name = self
             .archive
             .as_deref()
@@ -395,10 +399,7 @@ impl Screen {
         {
             self.patch = None;
         }
-        widgets::hint(
-            ui,
-            "Needs QEMU, 30 GB free and 15 to 40 minutes. The Keeper OS patch is the release's ck-os-patch.tar.gz; applying it needs WSL, so it works on Windows only.",
-        );
+        widgets::hint(ui, "Needs 30 GB free and 15 to 40 minutes.");
         let button = Btn::new("Build the image\u{2026}").primary().small();
         if button.enabled(!locked).show(ui).clicked()
             && let Some(out) = choose_base_to_save()

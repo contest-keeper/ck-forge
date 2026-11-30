@@ -12,7 +12,7 @@ pub enum Error {
     UnknownDistro(String),
     #[error("there is no app called {0} (see `ck-forge image apps`)")]
     UnknownApp(String),
-    #[error("downloading {url}: {detail}")]
+    #[error("could not download the image: {detail}")]
     Download { url: String, detail: String },
     #[error("the download's SHA-256 does not match: expected {expected}, got {actual}")]
     Checksum { expected: String, actual: String },

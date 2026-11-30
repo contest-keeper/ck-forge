@@ -391,17 +391,12 @@ impl Forge {
                 Some(_) if self.state.is_unsaved() => {
                     "Unsaved changes. Continue saves them.".to_owned()
                 }
-                Some(path) => {
-                    let name = path
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .unwrap_or("profile");
-                    format!("Saved · {name}")
-                }
+                Some(_) => "\u{2713}".to_owned(),
             };
             let label = widgets::paragraph(ui, &text, Weight::Regular, t.s.hint, t.c.muted, 1.35);
+            // The tick has no words, so the word "Saved" and the file are on hover.
             if let Some(path) = &self.state.profile_path {
-                label.on_hover_text(path.display().to_string());
+                label.on_hover_text(format!("Saved \u{b7} {}", path.display()));
             }
         }
     }

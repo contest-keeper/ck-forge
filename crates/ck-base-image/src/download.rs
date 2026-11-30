@@ -47,6 +47,49 @@ fn agent(read: Duration) -> ureq::Agent {
         .into()
 }
 
+const ATTEMPTS: u32 = 3;
+
+/// A mirror that answers 5xx or drops the connection is usually back within seconds, so these are
+/// tried again; a 4xx is a real refusal and is not.
+fn transient(error: &ureq::Error) -> bool {
+    match error {
+        ureq::Error::StatusCode(code) => *code >= 500,
+        ureq::Error::Io(_) | ureq::Error::Timeout(_) | ureq::Error::ConnectionFailed => true,
+        _ => false,
+    }
+}
+
+/// What the admin reads: no raw "http status" and no long address.
+fn friendly(error: &ureq::Error) -> String {
+    match error {
+        ureq::Error::StatusCode(code) if *code >= 500 => format!(
+            "the download server is not answering (error {code}). Try again in a few minutes"
+        ),
+        ureq::Error::StatusCode(code) => {
+            format!("the download server refused the request (error {code})")
+        }
+        other if transient(other) => {
+            "the download server could not be reached. Check the internet connection and try again"
+                .to_string()
+        }
+        other => other.to_string(),
+    }
+}
+
+fn get_with_retry(url: &str) -> Result<ureq::http::Response<ureq::Body>, String> {
+    let mut attempt = 1;
+    loop {
+        match agent(READ_TIMEOUT).get(url).call() {
+            Ok(response) => return Ok(response),
+            Err(error) if transient(&error) && attempt < ATTEMPTS => {
+                std::thread::sleep(Duration::from_secs(u64::from(attempt) * 3));
+                attempt += 1;
+            }
+            Err(error) => return Err(friendly(&error)),
+        }
+    }
+}
+
 /// Returns the downloaded image in `cache`, fetching it when it is not there yet. A cached file
 /// is checked again, so a damaged cache is replaced. `progress` gets the bytes done and the total.
 pub fn fetch(
@@ -64,10 +107,7 @@ pub fn fetch(
         url: entry.url.clone(),
         detail,
     };
-    let response = agent(READ_TIMEOUT)
-        .get(&entry.url)
-        .call()
-        .map_err(|e| download_error(e.to_string()))?;
+    let response = get_with_retry(&entry.url).map_err(download_error)?;
     let total = response.body().content_length().unwrap_or(0);
     let mut reader = response.into_body().into_reader();
 
@@ -106,6 +146,14 @@ pub fn fetch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn server_errors_are_retried_and_worded_plainly() {
+        assert!(transient(&ureq::Error::StatusCode(503)));
+        assert!(!transient(&ureq::Error::StatusCode(404)));
+        let text = friendly(&ureq::Error::StatusCode(503));
+        assert!(text.contains("not answering") && !text.contains("http status"));
+    }
 
     #[test]
     fn a_server_that_never_answers_ends_the_request() {
