@@ -91,7 +91,7 @@ impl Page {
         // Where the window cannot write sticks, this is the only write from the saved profile.
         if dev || !write::CAN_WRITE {
             let title = if dev {
-                "Development: test the write into a file"
+                "Test run: write into a file"
             } else {
                 "Write into an image file"
             };

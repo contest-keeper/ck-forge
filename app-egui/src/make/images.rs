@@ -177,7 +177,11 @@ impl Screen {
                     self.importing = false;
                     self.bar.clear();
                     match result {
-                        Ok(out) => self.adopt(out),
+                        Ok(out) => {
+                            // An earlier failed try (a wrong hash) is over once one succeeds.
+                            self.failure.clear();
+                            self.adopt(out);
+                        }
                         Err(why) => self.failure = why,
                     }
                 }
@@ -227,7 +231,12 @@ impl Screen {
             if other.enabled(!locked).show(ui).clicked() {
                 self.method = Some(Method::Hub);
             }
-            widgets::pill(ui, Tone::Ok, "Ready");
+            // A file deleted or moved since it was chosen is not ready.
+            if base.is_file() {
+                widgets::pill(ui, Tone::Ok, "Ready");
+            } else {
+                widgets::pill(ui, Tone::Error, "File not found");
+            }
         });
     }
 
