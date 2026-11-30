@@ -70,7 +70,8 @@ On Windows, with the toolchain in `ck-os/docs/dev-setup.md`:
 ```powershell
 cargo build -p ck-forge                      # the helper that writes the stick
 cargo run --manifest-path app-egui/Cargo.toml
-cargo test
+cargo test                                   # the crates
+cargo test --manifest-path app-egui/Cargo.toml   # the window, a separate workspace
 ```
 
 To try the writer without a stick, see [docs/testing-the-writer.md](docs/testing-the-writer.md).
