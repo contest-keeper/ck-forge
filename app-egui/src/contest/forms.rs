@@ -62,6 +62,8 @@ fn normalize_site(text: &str) -> String {
         .split_once("://")
         .map_or(text.as_str(), |(_, rest)| rest);
     let host = host.split(['/', '?', '#']).next().unwrap_or_default();
+    // Drop `user@` so pasted credentials never reach the list.
+    let host = host.rsplit_once('@').map_or(host, |(_, rest)| rest);
     let host = host.rsplit_once(':').map_or(host, |(name, port)| {
         if port.bytes().all(|b| b.is_ascii_digit()) {
             name
@@ -680,6 +682,7 @@ mod tests {
             ".kilonova.ro"
         );
         assert_eq!(normalize_site(".codeforces.com"), ".codeforces.com");
+        assert_eq!(normalize_site("https://user@example.org/p"), ".example.org");
         assert_eq!(normalize_site("  "), "");
     }
 
