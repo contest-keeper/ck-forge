@@ -2,14 +2,131 @@ name: PR
 
 on:
   pull_request:
-    types: [opened, edited, synchronize, reopened]
+    types: [opened, synchronize, reopened]
 
 permissions:
   contents: read
   pull-requests: read
 
+concurrency:
+  group: pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
-  title:
-    uses: contest-keeper/.github/.github/workflows/pr-title.yml@main
   common:
     uses: contest-keeper/.github/.github/workflows/common-ci.yml@main
+  rust:
+    uses: contest-keeper/.github/.github/workflows/rust-ci.yml@main
+  windows-test:
+    runs-on: windows-latest
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the pinned GNU toolchain
+        run: |
+          rustup toolchain install 1.99.1-x86_64-pc-windows-gnu --profile minimal
+          echo "RUSTUP_TOOLCHAIN=1.99.1-x86_64-pc-windows-gnu" >> "$GITHUB_ENV"
+        shell: bash
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: forge-windows-test
+      - run: cargo test --locked --workspace
+  macos-test:
+    # The disk code for macOS reads recorded diskutil plists, so it is tested here without a disk.
+    # Off until the repository variable CK_MACOS_CI is `true`: on 2026-11-24 GitHub refused to start
+    # macOS runners for this organization ("configuration macos-14-arm64-us-default is not supported").
+    if: vars.CK_MACOS_CI == 'true'
+    runs-on: macos-latest
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: forge-macos-test
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
+  egui:
+    runs-on: windows-latest
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@v7
+      # The installer is two optimized builds and takes about five minutes, so it is only built when
+      # the pull request changes how it is packaged. Source-only changes are covered by clippy and the tests;
+      # the preview installer and the release-profile build then wait for the build after the merge. The checkout is the pull request merged into its base, so
+      # the difference with the base is exactly what the pull request changes. Releases still build it.
+      - name: Check whether the installer can change
+        id: installer
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE"
+          if git diff --name-only --no-renames FETCH_HEAD HEAD | grep -qE '^(app-egui/installer/|tools/|about\.(toml|hbs)$|app-egui/(about\.toml|Cargo\.(toml|lock))$|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/(pr|release)\.yml$)'; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          fi
+        shell: bash
+      - name: Install the pinned GNU toolchain
+        run: |
+          rustup toolchain install 1.99.1-x86_64-pc-windows-gnu --profile minimal --component clippy,rustfmt
+          echo "RUSTUP_TOOLCHAIN=1.99.1-x86_64-pc-windows-gnu" >> "$GITHUB_ENV"
+        shell: bash
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: forge-egui
+          workspaces: |
+            .
+            app-egui
+            tools/update-signer
+      # The window and the tool that signs updates are their own workspaces, so the root checks do not
+      # reach them.
+      - run: cargo fmt --check
+        working-directory: app-egui
+      - run: cargo fmt --check
+        working-directory: tools/update-signer
+      - run: cargo clippy --locked --all-targets -- -D warnings
+        working-directory: app-egui
+      - run: cargo test --locked
+        working-directory: app-egui
+      - run: cargo clippy --locked --all-targets -- -D warnings
+        working-directory: tools/update-signer
+      - run: cargo test --locked
+        working-directory: tools/update-signer
+      - run: tools/test-update-manifest.sh
+        shell: bash
+      - uses: taiki-e/install-action@v2
+        if: steps.installer.outputs.build == 'true'
+        with:
+          tool: cargo-about
+      - name: Install NSIS
+        if: steps.installer.outputs.build == 'true'
+        run: |
+          # Only NSIS 3 in its own folder counts: this compiler builds the installer that gets signed.
+          nsis="/c/Program Files (x86)/NSIS/makensis.exe"
+          if ! "$nsis" -VERSION 2>/dev/null | grep -q '^v3\.'; then
+            choco install nsis --no-progress -y
+          fi
+          "$nsis" -VERSION | grep '^v3\.'
+          echo "MAKENSIS=$nsis" >> "$GITHUB_ENV"
+        shell: bash
+      # The same steps as the published builds, so a broken installer or a licence that is not allowed
+      # (app-egui/about.toml) stops the pull request and not the build after the merge.
+      - name: Build the installer
+        if: steps.installer.outputs.build == 'true'
+        run: |
+          cargo build --release --locked -p ck-forge --target-dir target
+          cargo build --release --locked --manifest-path app-egui/Cargo.toml --target-dir app-egui/target
+          mkdir -p egui-out
+          tools/make-egui-licences.sh egui-out/THIRD-PARTY-LICENSES.txt
+          tools/make-egui-installer.sh 0.0.0 egui-out/THIRD-PARTY-LICENSES.txt egui-out/keeper-forge-setup-x64.exe
+        shell: bash
+      # For a person to try the upgrade on a real PC before merging.
+      - uses: actions/upload-artifact@v4
+        if: steps.installer.outputs.build == 'true'
+        with:
+          name: forge-installer-preview
+          path: egui-out/keeper-forge-setup-x64.exe
+          if-no-files-found: error

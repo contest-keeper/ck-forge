@@ -1,0 +1,874 @@
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::thread;
+
+use ck_admin_core::{Error, push_registry};
+use tempfile::TempDir;
+
+/// Answers one request per canned reply, and hands back what it was sent.
+fn fake_hub<T: AsRef<[u8]> + Send + 'static>(
+    replies: Vec<T>,
+) -> (String, thread::JoinHandle<Vec<String>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let address = format!("http://{}", listener.local_addr().expect("address"));
+    let handle = thread::spawn(move || {
+        let mut seen = Vec::new();
+        for reply in replies {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut buffer = vec![0_u8; 65536];
+            let mut got = 0;
+            // Read until the whole request (headers and body) has arrived.
+            loop {
+                got += stream.read(&mut buffer[got..]).expect("read");
+                let text = String::from_utf8_lossy(&buffer[..got]).into_owned();
+                if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                    let length = head
+                        .lines()
+                        .find_map(|l| {
+                            l.to_lowercase()
+                                .strip_prefix("content-length: ")
+                                .map(str::to_owned)
+                        })
+                        .and_then(|n| n.trim().parse::<usize>().ok())
+                        .unwrap_or(0);
+                    if body.len() >= length {
+                        seen.push(text);
+                        break;
+                    }
+                }
+            }
+            stream.write_all(reply.as_ref()).expect("reply");
+        }
+        seen
+    });
+    (address, handle)
+}
+
+fn reply(status: &str, headers: &str, body: &str) -> String {
+    format!(
+        "HTTP/1.1 {status}\r\n{headers}content-length: {}\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+/// The Hub's answer about an account that belongs to one organization, `acm`.
+fn start_reply() -> String {
+    reply(
+        "200 OK",
+        "",
+        r#"{"code":"K7QM-42XP","poll_key":"secret-poll-key","expires_in":600}"#,
+    )
+}
+
+fn approved(token: &str, email: &str) -> String {
+    reply(
+        "200 OK",
+        "",
+        &format!(r#"{{"status":"approved","token":"{token}","email":"{email}"}}"#),
+    )
+}
+
+/// A session got the way Forge gets it: a pairing the fake Hub approves at once.
+fn paired(hub: &str) -> ck_admin_core::HubSession {
+    let pairing = ck_admin_core::start_pairing(hub).expect("pairing");
+    ck_admin_core::wait_for_pairing(
+        hub,
+        &pairing,
+        std::time::Duration::from_secs(5),
+        std::time::Duration::from_millis(10),
+    )
+    .expect("session")
+}
+
+fn me() -> String {
+    reply("200 OK", "", r#"{"organizations":[{"slug":"acm"}]}"#)
+}
+
+mod hub_images {
+    use super::{fake_hub, reply};
+    use ck_admin_core::{
+        HubImageStep, HubSession, download_hub_image, list_hub_images, prepare_hub_image_download,
+    };
+    use serde_json::json;
+    use tempfile::TempDir;
+
+    const PATH: &str = "/download/image/keeper-os-fixture";
+    const ARCHIVE: &[u8] = b"\x28\xb5\x2f\xfd\x20\x03\x19\x00\x00abc";
+    const BLOB_PATH: &str = "/fixture.img.zst?sig=fixture-signed-value";
+
+    fn session() -> HubSession {
+        HubSession::restore("fixture-bearer".to_owned(), "admin@example.test".to_owned())
+    }
+
+    fn catalogue(path: &str, size: usize, digest: &str) -> String {
+        reply(
+            "200 OK",
+            "",
+            &json!({"images": [{
+                "id": "keeper-os-fixture", "name": "Keeper OS", "version": "1.0",
+                "url": path, "size": size, "sha256": digest, "family": "ubuntu",
+                "profile": "generic", "source_offer_url": null
+            }]})
+            .to_string(),
+        )
+    }
+
+    fn archive_reply(status: &str, headers: &str) -> Vec<u8> {
+        let mut bytes = format!(
+            "HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n",
+            ARCHIVE.len(),
+        )
+        .into_bytes();
+        bytes.extend_from_slice(ARCHIVE);
+        bytes
+    }
+
+    #[test]
+    fn pulls_a_verified_image_without_forwarding_the_hub_session() {
+        let (blob, blob_requests) = fake_hub(vec![archive_reply("200 OK", "")]);
+        let location = format!("Location: {blob}{BLOB_PATH}\r\n");
+        let list = catalogue(PATH, ARCHIVE.len(), &ck_crypto::sha256_hex(ARCHIVE));
+        let (hub, hub_requests) =
+            fake_hub(vec![list.clone(), list, reply("302 Found", &location, "")]);
+        let items = list_hub_images(&hub, &session()).expect("catalogue");
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].name, "Keeper OS");
+        assert_eq!(items[0].filename, None, "older catalogue without filename");
+
+        let download =
+            prepare_hub_image_download(&hub, &session(), &items[0].id).expect("location");
+        let dir = TempDir::new().expect("dir");
+        let out = dir.path().join("base.img");
+        let mut stages = Vec::new();
+        download_hub_image(download, &out, |step, done, total| {
+            stages.push((step, done, total));
+        })
+        .expect("verified image");
+        assert_eq!(std::fs::read(&out).expect("raw image"), b"abc");
+        assert_eq!(dir.path().read_dir().expect("files").count(), 1);
+        assert!(stages.iter().any(|(step, done, total)| {
+            *step == HubImageStep::Download && *done == *total && *total > 0
+        }));
+        assert!(stages.iter().any(|(step, done, total)| {
+            *step == HubImageStep::Import && *done == *total && *total > 0
+        }));
+        let target = dir.path().join("written.img");
+        let checked = ck_writer::write_image(&out, &target, |_, _, _| {}).expect("write test file");
+        assert_eq!(checked, ck_crypto::sha256_hex(b"abc"));
+        assert!(
+            std::fs::read(target)
+                .expect("written image")
+                .starts_with(b"abc")
+        );
+
+        let seen = hub_requests.join().expect("hub requests");
+        assert!(seen[2].starts_with(&format!("GET {PATH} HTTP/1.1")));
+        for request in seen {
+            assert!(
+                request
+                    .to_ascii_lowercase()
+                    .contains("authorization: bearer fixture-bearer")
+            );
+        }
+        let seen = blob_requests.join().expect("blob requests");
+        assert!(seen[0].starts_with(&format!("GET {BLOB_PATH} HTTP/1.1")));
+        assert!(!seen[0].to_ascii_lowercase().contains("authorization:"));
+        assert!(!seen[0].to_ascii_lowercase().contains("cookie:"));
+    }
+
+    #[test]
+    fn rejects_unsafe_catalogue_paths_and_locations_without_disclosing_them() {
+        let digest = ck_crypto::sha256_hex(ARCHIVE);
+        let unsafe_path = "https://other.example.test/?sig=fixture-signed-value";
+        let (hub, _) = fake_hub(vec![catalogue(unsafe_path, ARCHIVE.len(), &digest)]);
+        let error = list_hub_images(&hub, &session()).unwrap_err();
+        assert!(!error.to_string().contains("fixture-signed-value"));
+        for location in [
+            "http://outside.example.test/image?sig=fixture-signed-value",
+            "https://name:password@outside.example.test/image?sig=fixture-signed-value",
+            "/relative?sig=fixture-signed-value",
+        ] {
+            let (hub, _) = fake_hub(vec![
+                catalogue(PATH, ARCHIVE.len(), &digest),
+                reply("302 Found", &format!("Location: {location}\r\n"), ""),
+            ]);
+            let Err(error) = prepare_hub_image_download(&hub, &session(), "keeper-os-fixture")
+            else {
+                panic!("unsafe location accepted");
+            };
+            assert!(!error.to_string().contains("fixture-signed-value"));
+        }
+    }
+
+    #[test]
+    fn refuses_wrong_sizes_corrupt_archives_and_storage_redirects() {
+        let digest = ck_crypto::sha256_hex(ARCHIVE);
+        let corrupt_digest = "0".repeat(64);
+        for (size, expected, status, headers) in [
+            (ARCHIVE.len() - 1, digest.as_str(), "200 OK", ""),
+            (ARCHIVE.len() + 1, digest.as_str(), "200 OK", ""),
+            (ARCHIVE.len(), corrupt_digest.as_str(), "200 OK", ""),
+            (
+                ARCHIVE.len(),
+                digest.as_str(),
+                "302 Found",
+                "Location: /elsewhere?sig=fixture-signed-value\r\n",
+            ),
+        ] {
+            let (blob, _) = fake_hub(vec![archive_reply(status, headers)]);
+            let (hub, _) = fake_hub(vec![
+                catalogue(PATH, size, expected),
+                reply("302 Found", &format!("Location: {blob}{BLOB_PATH}\r\n"), ""),
+            ]);
+            let download = prepare_hub_image_download(&hub, &session(), "keeper-os-fixture")
+                .expect("location");
+            let dir = TempDir::new().expect("dir");
+            let out = dir.path().join("base.img");
+            let error = download_hub_image(download, &out, |_, _, _| {}).unwrap_err();
+            assert!(!error.to_string().contains("fixture-signed-value"));
+            if status == "302 Found" {
+                assert!(error.to_string().contains("storage returned HTTP 302"));
+            }
+            assert_eq!(dir.path().read_dir().expect("files").count(), 0);
+        }
+    }
+}
+
+mod enrolment {
+    use ck_admin_core::{
+        CredentialScope, HardwareId, HubSession, mint_enrolment_code, push_registry_signed_in,
+        record_config_hash, sign_settings,
+    };
+    use ck_protocol::Settings;
+    use serde_json::{Value, json};
+    use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+
+    use super::{fake_hub, me, reply};
+
+    fn session() -> HubSession {
+        HubSession::restore(
+            "fixture-admin-session".to_owned(),
+            "admin@example.test".to_owned(),
+        )
+    }
+
+    fn utc(text: &str) -> OffsetDateTime {
+        OffsetDateTime::parse(text, &Rfc3339).expect("UTC time")
+    }
+
+    #[test]
+    fn asks_the_hub_to_sign_the_exact_bytes_of_the_settings() {
+        let signature = "ck-settings-signature-v1 0123456789abcdef c2ln\n";
+        let (hub, requests) = fake_hub(vec![
+            me(),
+            reply(
+                "200 OK",
+                "",
+                &json!({"signature": signature, "key_id": "0123456789abcdef"}).to_string(),
+            ),
+        ]);
+        let settings = b"{\"schema\": 3,\n  \"stick_id\": \"03c9f556\"}";
+        let answer = sign_settings(&hub, &session(), settings).expect("signed");
+        assert_eq!(answer, signature);
+        let requests = requests.join().expect("Hub requests");
+        assert!(requests[0].starts_with("GET /api/v1/me HTTP/1.1\r\n"));
+        let (headers, body) = requests[1].split_once("\r\n\r\n").expect("HTTP request");
+        assert!(headers.starts_with("POST /api/v1/orgs/acm/config-signatures HTTP/1.1\r\n"));
+        assert!(
+            headers
+                .to_ascii_lowercase()
+                .contains("authorization: bearer fixture-admin-session")
+        );
+        let sent: Value = serde_json::from_str(body).expect("request");
+        let bytes = base64::Engine::decode(
+            &base64::engine::general_purpose::STANDARD,
+            sent["config"].as_str().expect("base64"),
+        )
+        .expect("base64");
+        assert_eq!(
+            bytes, settings,
+            "the Hub gets exactly the bytes that will be written"
+        );
+    }
+
+    #[test]
+    fn says_why_the_hub_would_not_sign_without_echoing_what_it_answered() {
+        for (status, words) in [
+            ("503 Service Unavailable", "no settings signing key"),
+            ("409 Conflict", "another organization"),
+            ("429 Too Many Requests", "too many"),
+            ("403 Forbidden", "cannot get settings signed"),
+        ] {
+            let (hub, _requests) = fake_hub(vec![me(), reply(status, "", "fixture-secret-body")]);
+            let error = sign_settings(&hub, &session(), b"{}")
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(words), "{status}: {error}");
+            assert!(!error.contains("fixture-secret-body"));
+        }
+    }
+
+    #[test]
+    fn tells_the_hub_the_hash_of_the_settings_it_wrote() {
+        let (hub, requests) = fake_hub(vec![me(), reply("204 No Content", "", "")]);
+        let stick = ck_protocol::StickId::parse("03c9f556").expect("stick id");
+        record_config_hash(&hub, &session(), &stick, &"ab".repeat(32)).expect("recorded");
+        let requests = requests.join().expect("Hub requests");
+        let (headers, body) = requests[1].split_once("\r\n\r\n").expect("HTTP request");
+        assert!(headers.starts_with("POST /api/v1/orgs/acm/config-hashes HTTP/1.1\r\n"));
+        assert!(
+            headers
+                .to_ascii_lowercase()
+                .contains("authorization: bearer fixture-admin-session")
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(body).expect("request"),
+            json!({"stick_id": "03c9f556", "sha256": "ab".repeat(32)}),
+        );
+    }
+
+    #[test]
+    fn mints_one_code_with_the_allocated_machine_and_contest_scope() {
+        let fixture_code = "ABCD-EFGH-JKLM-NPQR-STUV";
+        let (hub, requests) = fake_hub(vec![
+            me(),
+            reply(
+                "201 Created",
+                "Cache-Control: no-store\r\n",
+                &json!({"code": fixture_code, "expires_at": "2026-11-19T23:00:00Z"}).to_string(),
+            ),
+        ]);
+        let settings = Settings {
+            team: "Team A".to_owned(),
+            site: "Lab B".to_owned(),
+            contest: ck_protocol::Contest {
+                name: "Regional Finals".to_owned(),
+                ..ck_protocol::Contest::default()
+            },
+            ..Settings::default()
+        };
+        let scope = CredentialScope {
+            contest_id: "regional-2026".to_owned(),
+            valid_from: utc("2026-11-19T22:00:00Z"),
+            valid_until: utc("2026-11-20T04:00:00Z"),
+        };
+
+        let disk = HardwareId {
+            fingerprint: "ab".repeat(32),
+            serial_hint: "1234".to_owned(),
+        };
+        let stick_id =
+            ck_protocol::StickId::parse("11111111-2222-4333-8444-555555555555").expect("stick id");
+        let minted = mint_enrolment_code(
+            &hub,
+            &session(),
+            &stick_id,
+            &settings,
+            4,
+            Some(&scope),
+            Some(&disk),
+        )
+        .expect("mint enrolment code");
+        assert_eq!(minted.code.expose(), fixture_code);
+        assert_eq!(minted.expires_at, utc("2026-11-19T23:00:00Z"));
+        assert!(!format!("{minted:?}").contains(fixture_code));
+        let requests = requests.join().expect("Hub requests");
+        let (headers, body) = requests[1].split_once("\r\n\r\n").expect("HTTP request");
+        assert!(headers.starts_with("POST /api/v1/orgs/acm/enrolment-codes HTTP/1.1\r\n"));
+        assert!(
+            headers
+                .to_ascii_lowercase()
+                .contains("authorization: bearer fixture-admin-session")
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(body).expect("mint request"),
+            json!({"stick_id": stick_id, "team": "Team A", "site": "Lab B",
+                "contest": "Regional Finals", "machine_number": 4,
+                "credential_scope": scope, "lifetime_minutes": 30 * 24 * 60,
+                "hardware": {"fingerprint": "ab".repeat(32), "serial_hint": "1234"}}),
+        );
+    }
+
+    #[test]
+    fn rejects_a_redirect_and_an_invalid_code_without_exposing_the_hub_body() {
+        let fixture = "fixture-secret-value";
+        for response in [
+            reply(
+                "307 Temporary Redirect",
+                &format!("Location: https://example.test/?secret={fixture}\r\n"),
+                "",
+            ),
+            reply(
+                "201 Created",
+                "",
+                &json!({"code": fixture, "expires_at": "2026-11-19T23:00:00Z"}).to_string(),
+            ),
+        ] {
+            let (hub, _) = fake_hub(vec![response]);
+            let stick_id = ck_protocol::StickId::parse("11111111-2222-4333-8444-555555555555")
+                .expect("stick id");
+            let error = mint_enrolment_code(
+                &hub,
+                &session(),
+                &stick_id,
+                &Settings::default(),
+                1,
+                None,
+                None,
+            )
+            .unwrap_err();
+            assert!(!error.to_string().contains(fixture));
+        }
+    }
+
+    #[test]
+    fn only_registered_legacy_sticks_are_pushed_to_hub() {
+        let folder = tempfile::tempdir().expect("folder");
+        let path = folder.path().join("registry.json");
+        let legacy = json!({"sticks": [{"stick_id": "old", "token": "fixture-legacy-key"}]});
+        let mut local = legacy.clone();
+        local["enrolments"] =
+            json!([{ "stick_id": "new", "contest": "Contest", "machine_number": 2 }]);
+        std::fs::write(&path, local.to_string()).expect("write registry");
+        let (hub, requests) = fake_hub(vec![
+            me(),
+            reply(
+                "200 OK",
+                "",
+                r#"{"added":1,"already_known":0,"conflicts":[]}"#,
+            ),
+        ]);
+        push_registry_signed_in(&hub, &session(), &path).expect("push legacy registry");
+        let requests = requests.join().expect("hub requests");
+        let (_, body) = requests[1].split_once("\r\n\r\n").expect("HTTP request");
+        assert_eq!(
+            serde_json::from_str::<Value>(body).expect("old wire"),
+            legacy
+        );
+    }
+}
+
+fn registry_file(dir: &TempDir) -> std::path::PathBuf {
+    let path = dir.path().join("ck-registry.json");
+    std::fs::write(
+        &path,
+        r#"{"sticks":[{"stick_id":"s1","token":"0123456789abcdef"}]}"#,
+    )
+    .expect("write");
+    path
+}
+
+#[test]
+fn logs_in_then_sends_the_registry_with_the_session() {
+    let dir = TempDir::new().expect("dir");
+    let (hub, handle) = fake_hub(vec![
+        reply(
+            "200 OK",
+            "set-cookie: ck_session=abc123; HttpOnly; Secure\r\n",
+            "{}",
+        ),
+        me(),
+        reply(
+            "200 OK",
+            "",
+            r#"{"added":1,"already_known":0,"conflicts":[]}"#,
+        ),
+    ]);
+    let pushed = push_registry(&hub, "ana", "a-long-password", &registry_file(&dir)).expect("push");
+    assert_eq!((pushed.added, pushed.already_known), (1, 0));
+
+    let seen = handle.join().expect("hub");
+    assert!(seen[0].starts_with("POST /api/v1/login"));
+    assert!(seen[0].contains(r#""email": "ana""#), "{}", seen[0]);
+    assert!(seen[1].starts_with("GET /api/v1/me"));
+    assert!(seen[1].to_lowercase().contains("cookie: ck_session=abc123"));
+    assert!(seen[2].starts_with("POST /api/v1/orgs/acm/sticks"));
+    assert!(seen[2].to_lowercase().contains("cookie: ck_session=abc123"));
+    assert!(seen[2].contains(r#""stick_id":"s1""#));
+}
+
+#[test]
+fn a_wrong_password_is_reported_and_the_registry_is_not_sent() {
+    let dir = TempDir::new().expect("dir");
+    let (hub, handle) = fake_hub(vec![reply("401 Unauthorized", "", "{}")]);
+    let error = push_registry(&hub, "ana", "nope", &registry_file(&dir)).unwrap_err();
+    assert!(error.to_string().contains("refused that name or password"));
+    assert_eq!(handle.join().expect("hub").len(), 1);
+}
+
+#[test]
+fn a_conflict_still_reports_what_was_added() {
+    let dir = TempDir::new().expect("dir");
+    let (hub, _handle) = fake_hub(vec![
+        reply(
+            "200 OK",
+            "set-cookie: ck_session=abc123; HttpOnly\r\n",
+            "{}",
+        ),
+        me(),
+        reply(
+            "409 Conflict",
+            "",
+            r#"{"added":1,"already_known":0,"conflicts":["s2"]}"#,
+        ),
+    ]);
+    let pushed = push_registry(&hub, "ana", "a-long-password", &registry_file(&dir)).expect("push");
+    assert_eq!(pushed.conflicts, ["s2"]);
+}
+
+#[test]
+fn a_password_is_never_sent_over_plain_http_to_another_machine() {
+    let dir = TempDir::new().expect("dir");
+    let error =
+        push_registry("http://hub.example.org", "ana", "pw", &registry_file(&dir)).unwrap_err();
+    assert!(matches!(error, Error::Hub(_)));
+}
+
+mod signed_in {
+    use super::{approved, fake_hub, me, paired, registry_file, reply, start_reply};
+    use std::time::Duration;
+
+    use ck_admin_core::{Error, push_registry_signed_in, start_pairing, wait_for_pairing};
+    use tempfile::TempDir;
+
+    const QUICK: Duration = Duration::from_millis(10);
+
+    fn waiting() -> String {
+        reply("200 OK", "", r#"{"status":"waiting"}"#)
+    }
+
+    #[test]
+    fn the_hub_gives_a_code_and_the_page_to_type_it_on() {
+        let (hub, handle) = fake_hub(vec![start_reply()]);
+        let pairing = start_pairing(&hub).expect("pairing");
+        assert_eq!(pairing.code, "K7QM-42XP");
+        assert_eq!(pairing.url, format!("{hub}/code"));
+        // The secret Forge asks with never shows in what can be printed.
+        assert!(!format!("{pairing:?}").contains("secret-poll-key"));
+        assert!(handle.join().expect("hub")[0].starts_with("POST /api/v1/forge/pairings"));
+        assert!(start_pairing("http://hub.example.org").is_err());
+    }
+
+    #[test]
+    fn a_code_that_cannot_go_into_an_address_is_not_followed() {
+        let (hub, _handle) = fake_hub(vec![reply(
+            "200 OK",
+            "",
+            r#"{"code":"X&evil=1","poll_key":"k","expires_in":600}"#,
+        )]);
+        assert!(start_pairing(&hub).is_err());
+    }
+
+    #[test]
+    fn a_hub_that_has_no_pairing_is_said_to_be_too_old() {
+        let (hub, _handle) = fake_hub(vec![reply("404 Not Found", "", "")]);
+        let error = start_pairing(&hub).unwrap_err();
+        assert!(error.to_string().contains("too old"));
+    }
+
+    #[test]
+    fn it_asks_until_the_admin_agrees_and_then_has_the_session() {
+        let (hub, handle) = fake_hub(vec![
+            start_reply(),
+            waiting(),
+            waiting(),
+            reply(
+                "200 OK",
+                "",
+                r#"{"status":"approved","token":"tok123","email":"ana@example.org","expires_in":43200}"#,
+            ),
+        ]);
+        let pairing = start_pairing(&hub).expect("pairing");
+        let session =
+            wait_for_pairing(&hub, &pairing, Duration::from_secs(5), QUICK).expect("session");
+        assert_eq!(session.email, "ana@example.org");
+        assert!(!format!("{session:?}").contains("tok123"));
+        let seen = handle.join().expect("hub");
+        for poll in &seen[1..] {
+            assert!(poll.starts_with("POST /api/v1/forge/pairings/poll"));
+            assert!(poll.contains(r#""poll_key": "secret-poll-key""#), "{poll}");
+        }
+    }
+
+    #[test]
+    fn a_refused_or_ended_pairing_says_to_try_again() {
+        let (hub, _handle) = fake_hub(vec![start_reply(), reply("410 Gone", "", "{}")]);
+        let pairing = start_pairing(&hub).expect("pairing");
+        let error = wait_for_pairing(&hub, &pairing, Duration::from_secs(5), QUICK).unwrap_err();
+        assert!(error.to_string().contains("refused or ran out of time"));
+    }
+
+    #[test]
+    fn a_pairing_ends_approved_gone_timed_out_or_cancelled() {
+        use ck_admin_core::{PairingEnd, watch_pairing};
+        const LONG: Duration = Duration::from_secs(5);
+        use std::sync::atomic::AtomicBool;
+        let end = |polls: Vec<String>, cancel: bool, wait: Duration| {
+            let mut replies = vec![start_reply()];
+            replies.extend(polls);
+            let (hub, _handle) = fake_hub(replies);
+            let pairing = start_pairing(&hub).expect("pairing");
+            let cancel = AtomicBool::new(cancel);
+            watch_pairing(&hub, &pairing, wait, QUICK, &cancel).expect("end")
+        };
+        assert!(matches!(
+            end(
+                vec![waiting(), approved("tok123", "ana@example.org")],
+                false,
+                LONG
+            ),
+            PairingEnd::Approved(_)
+        ));
+        assert!(matches!(
+            end(vec![waiting(), reply("410 Gone", "", "{}")], false, LONG),
+            PairingEnd::Gone
+        ));
+        assert!(matches!(
+            end(
+                (0..100).map(|_| waiting()).collect(),
+                false,
+                Duration::from_millis(300)
+            ),
+            PairingEnd::TimedOut
+        ));
+        // Cancelled before the first poll: the Hub is not asked at all.
+        assert!(matches!(end(Vec::new(), true, LONG), PairingEnd::Cancelled));
+    }
+
+    #[test]
+    fn it_gives_up_when_the_admin_never_agrees() {
+        let mut replies = vec![start_reply()];
+        replies.extend((0..100).map(|_| waiting()));
+        let (hub, _handle) = fake_hub(replies);
+        let pairing = start_pairing(&hub).expect("pairing");
+        let error =
+            wait_for_pairing(&hub, &pairing, Duration::from_millis(300), QUICK).unwrap_err();
+        assert!(error.to_string().contains("not finished in time"));
+    }
+
+    #[test]
+    fn the_code_gives_a_session_that_sends_the_registry_as_a_bearer() {
+        let dir = TempDir::new().expect("dir");
+        let (hub, handle) = fake_hub(vec![
+            start_reply(),
+            approved("tok123", "ana@example.org"),
+            me(),
+            reply(
+                "200 OK",
+                "",
+                r#"{"added":1,"already_known":0,"conflicts":[]}"#,
+            ),
+        ]);
+        let session = paired(&hub);
+        assert_eq!(session.email, "ana@example.org");
+        assert!(!format!("{session:?}").contains("tok123"));
+        let pushed = push_registry_signed_in(&hub, &session, &registry_file(&dir)).expect("push");
+        assert_eq!(pushed.added, 1);
+
+        let seen = handle.join().expect("hub");
+        assert!(seen[2].starts_with("GET /api/v1/me"));
+        assert!(seen[3].starts_with("POST /api/v1/orgs/acm/sticks"));
+        for request in &seen[2..] {
+            assert!(
+                request
+                    .to_lowercase()
+                    .contains("authorization: bearer tok123")
+            );
+        }
+    }
+
+    #[test]
+    fn an_ended_session_says_to_sign_in_again() {
+        let dir = TempDir::new().expect("dir");
+        let (hub, _handle) = fake_hub(vec![
+            start_reply(),
+            approved("t", "a@b.c"),
+            reply("401 Unauthorized", "", "{}"),
+        ]);
+        let session = paired(&hub);
+        let error = push_registry_signed_in(&hub, &session, &registry_file(&dir)).unwrap_err();
+        assert!(matches!(error, Error::SignedOut(text) if text.contains("sign in again")));
+    }
+}
+
+mod profiles {
+    use ck_admin_core::{
+        Profile, fetch_profile, list_profiles, load_hub_profile, retire_stick_credential,
+        upload_profile,
+    };
+
+    use super::{approved, fake_hub, me, paired, reply, start_reply};
+
+    fn signed_in_replies() -> Vec<String> {
+        vec![start_reply(), approved("tok123", "a@b.c")]
+    }
+
+    #[test]
+    fn lists_loads_and_saves_profiles_as_the_signed_in_admin() {
+        let mut settings = serde_json::to_value(&Profile::template().settings).expect("json");
+        settings["stick_key_window"] = serde_json::json!({
+            "valid_from": "2026-11-19T08:00:00Z", "valid_until": "2026-11-19T13:00:00Z"
+        });
+        let mut replies = signed_in_replies();
+        replies.push(reply(
+            "200 OK",
+            "",
+            r#"[{"id":"p1","name":"Round","updated_at":"now"}]"#,
+        ));
+        replies.push(reply(
+            "200 OK",
+            "",
+            &format!(r#"{{"id":"p1","name":"Round","settings":{settings},"wallpaper":{{"name":"w.png"}}}}"#),
+        ));
+        replies.push(reply("200 OK", "", "PNGBYTES"));
+        replies.push(reply("204 No Content", "", ""));
+        let (hub, handle) = fake_hub(replies);
+
+        let session = paired(&hub);
+        let list = list_profiles(&hub, &session).expect("list");
+        assert_eq!(
+            (list[0].id.as_str(), list[0].name.as_str()),
+            ("p1", "Round")
+        );
+
+        let mut loaded = fetch_profile(&hub, &session, "p1").expect("fetch");
+        assert_eq!(loaded.name, "Round");
+        assert_eq!(
+            loaded
+                .stick_key_window
+                .as_ref()
+                .expect("key window")
+                .valid_from,
+            "2026-11-19T08:00:00Z"
+        );
+        let wallpaper = loaded.wallpaper.as_ref().expect("wallpaper");
+        assert_eq!(
+            (wallpaper.name.as_str(), wallpaper.bytes.as_slice()),
+            ("w.png", &b"PNGBYTES"[..])
+        );
+
+        loaded.settings.wifi = Some(ck_protocol::Wifi {
+            ssid: "venue".to_owned(),
+            password: Some(ck_protocol::WifiPassword::new("hunter2-hunter2")),
+        });
+        upload_profile(&hub, &session, "p1", &loaded).expect("upload");
+        let seen = handle.join().expect("hub");
+        assert!(seen[2].starts_with("GET /api/v1/profiles "));
+        assert!(seen[5].starts_with("PUT /api/v1/profiles/p1"));
+        assert!(
+            seen[5].contains("UE5HQllURVM="),
+            "wallpaper goes as base64: {}",
+            seen[5]
+        );
+        assert!(seen[5].contains("venue"), "the network name is shared");
+        assert!(seen[5].contains("2026-11-19T13:00:00Z"));
+        assert!(
+            seen[5].contains("hunter2-hunter2"),
+            "the Hub keeps the Wi-Fi password encrypted, so it is sent to this PC's Hub"
+        );
+        assert!(
+            seen.iter()
+                .skip(2)
+                .all(|r| r.to_lowercase().contains("authorization: bearer tok123"))
+        );
+    }
+
+    #[test]
+    fn a_profile_of_the_hub_is_saved_beside_its_wallpaper_and_never_outside_its_folder() {
+        let settings = serde_json::to_value(&Profile::template().settings).expect("json");
+        let profile_reply = |name: &str| {
+            reply(
+                "200 OK",
+                "",
+                &format!(
+                    r#"{{"id":"p1","name":"Round","settings":{settings},"wallpaper":{{"name":"{name}"}}}}"#
+                ),
+            )
+        };
+        let dir = tempfile::TempDir::new().expect("dir");
+
+        let mut replies = signed_in_replies();
+        replies.push(profile_reply("w.png"));
+        replies.push(reply("200 OK", "", "PNGBYTES"));
+        replies.push(profile_reply("../w.png"));
+        replies.push(reply("200 OK", "", "PNGBYTES"));
+        let (hub, _handle) = fake_hub(replies);
+        let session = paired(&hub);
+
+        let loaded = load_hub_profile(&hub, &session, "p1", dir.path()).expect("load");
+        assert_eq!(
+            loaded.path,
+            dir.path().join("p1").join("contest-profile.json")
+        );
+        assert_eq!(loaded.profile.hub_id.as_deref(), Some("p1"));
+        assert_eq!(
+            std::fs::read(dir.path().join("p1").join("w.png")).expect("wallpaper"),
+            b"PNGBYTES"
+        );
+        assert_eq!(Profile::load(&loaded.path).expect("saved").name, "Round");
+
+        assert!(load_hub_profile(&hub, &session, "p1", dir.path()).is_err());
+        assert!(!dir.path().join("w.png").exists());
+        assert!(load_hub_profile(&hub, &session, "../p1", dir.path()).is_err());
+    }
+
+    #[test]
+    fn retiring_a_key_uses_the_signed_in_admin_and_the_exact_stick_id() {
+        let mut replies = signed_in_replies();
+        replies.push(me());
+        replies.push(reply("204 No Content", "", ""));
+        let (hub, handle) = fake_hub(replies);
+        let session = paired(&hub);
+        assert!(retire_stick_credential(&hub, &session, "../another-stick").is_err());
+        retire_stick_credential(&hub, &session, "old-stick").expect("retire");
+        let seen = handle.join().expect("hub");
+        assert!(seen[3].starts_with("DELETE /api/v1/orgs/acm/sticks/old-stick/credential "));
+        assert!(
+            seen[3]
+                .to_lowercase()
+                .contains("authorization: bearer tok123")
+        );
+    }
+
+    #[test]
+    fn an_account_with_no_or_several_organizations_is_refused() {
+        for (answer, words) in [
+            (r#"{"organizations":[]}"#, "no organization"),
+            (
+                r#"{"organizations":[{"slug":"a"},{"slug":"b"}]}"#,
+                "several organizations",
+            ),
+            (r#"{"organizations":[{"slug":"../x"}]}"#, "cannot use"),
+        ] {
+            let mut replies = signed_in_replies();
+            replies.push(reply("200 OK", "", answer));
+            let (hub, _handle) = fake_hub(replies);
+            let session = paired(&hub);
+            let error = retire_stick_credential(&hub, &session, "old-stick").unwrap_err();
+            assert!(error.to_string().contains(words), "{answer}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_viewer_or_an_ended_session_gets_a_plain_answer() {
+        let mut replies = signed_in_replies();
+        replies.push(reply("403 Forbidden", "", "{}"));
+        let (hub, _handle) = fake_hub(replies);
+        let session = paired(&hub);
+        let error = list_profiles(&hub, &session).unwrap_err();
+        assert!(error.to_string().contains("not an admin"), "{error}");
+    }
+
+    #[test]
+    fn an_ended_session_is_a_typed_error_not_a_sentence_to_search() {
+        let mut replies = signed_in_replies();
+        replies.push(reply("401 Unauthorized", "", "{}"));
+        let (hub, _handle) = fake_hub(replies);
+        let session = paired(&hub);
+        let error = list_profiles(&hub, &session).unwrap_err();
+        assert!(
+            matches!(error, ck_admin_core::Error::SignedOut(_)),
+            "{error}"
+        );
+    }
+}

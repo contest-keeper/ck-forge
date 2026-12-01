@@ -1,6 +1,100 @@
-# ck-forge
+<p align="center">
+  <img src="docs/brand/logo.svg" width="96" height="96" alt="Contest Keeper logo">
+</p>
 
-Keeper Forge prepares Keeper OS sticks for a contest: settings, branding and writing the image
-to USB drives.
+<h1 align="center">Keeper Forge</h1>
 
-Work in progress.
+<p align="center">
+  Prepare Keeper OS sticks for a contest: settings, branding, and writing the image to USB drives.
+</p>
+
+<p align="center">
+  <img alt="Rust" src="https://img.shields.io/badge/Rust-b7410e?style=flat-square&logo=rust">
+  <img alt="Windows and macOS" src="https://img.shields.io/badge/Windows%20%C2%B7%20macOS-2f7bf5?style=flat-square">
+  <img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-3a3a3a?style=flat-square">
+  <img alt="Status: work in progress" src="https://img.shields.io/badge/status-work%20in%20progress-d69e2e?style=flat-square">
+  <br>
+  <a href="https://github.com/contest-keeper/ck-forge/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/contest-keeper/ck-forge?style=flat-square"></a>
+  <a href="https://coderabbit.ai"><img alt="Reviewed by CodeRabbit" src="https://img.shields.io/coderabbit/prs/github/contest-keeper/ck-forge?style=flat-square&label=Reviewed%20by%20CodeRabbit&logo=coderabbit"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/contest-keeper/ck-forge/releases/latest">Download</a> ·
+  <a href="https://github.com/contest-keeper">Contest Keeper</a> ·
+  <a href="docs/cli.md">Command line</a>
+</p>
+
+<p align="center">
+  <img src="docs/images/forge-window.png" width="720" alt="The Keeper Forge window on the Make sticks step, with sample data">
+  <br>
+  <sub>The window, with sample data.</sub>
+</p>
+
+Keeper Forge is a window and a command line (`ck-forge`) that do the same work through the same code
+(`crates/ck-admin-core`, `crates/ck-writer`). It is a work in progress.
+
+## Download
+
+The newest files are on the [releases page](https://github.com/contest-keeper/ck-forge/releases/latest).
+The names never change, so `.../releases/latest/download/<file>` always gives the newest release:
+
+| File | What it is |
+|---|---|
+| `keeper-forge-setup-x64.exe` | Windows installer (Windows 10 or newer, installs for all users) |
+| `ck-forge-windows-x64.exe` | The command line tool alone |
+| `keeper-forge-macos-universal.dmg` | The window for macOS (Intel and Apple silicon), when the macOS build is on |
+| `SHA256SUMS.txt` | The checksum of every file |
+
+The files are not code-signed yet. Windows SmartScreen may warn ("More info", then "Run anyway"). On
+macOS the app is signed ad hoc and not notarized, so allow it once in System Settings > Privacy &
+Security. Check a download before running it:
+
+```powershell
+(Get-FileHash .\keeper-forge-setup-x64.exe -Algorithm SHA256).Hash   # compare with SHA256SUMS.txt
+gh attestation verify .\keeper-forge-setup-x64.exe --repo contest-keeper/ck-forge
+```
+
+The second command proves the file was built by this repository's release workflow. Preview builds of
+`develop` have the same names under `.../releases/download/dev/`. Installed copies offer new builds
+themselves; see [docs/releasing.md](docs/releasing.md).
+
+## The window
+
+The sidebar walks through the steps: the **contest profile** (name, desktop, bookmarks), **connectivity**
+(sites, Wi-Fi, Bluetooth, USB), **screen recording**, and **make sticks** (pick the base image, choose the
+USB sticks, erase and write). The Hub sign-in and the base images are also in the window. Writing a stick
+opens the Windows permission prompt; the window itself runs without administrator rights.
+
+## The command line
+
+```sh
+ck-forge profile new p.json                  # then edit it, and: ck-forge profile check p.json
+ck-forge image build --base base.img --out stick.img --profile p.json
+ck-forge stick list                          # disks, and which ones may be written
+ck-forge stick write stick.img --disk 3      # administrator terminal (sudo on macOS); erases the stick
+ck-forge registry push --hub https://hub.example.org --user ana
+```
+
+A stick is written, read back and compared by SHA-256. Only USB disks are written, never the disk the
+computer runs from. Making a base image, thin images and writing several sticks at once are in
+[docs/cli.md](docs/cli.md).
+
+## Build and test
+
+On Windows, with the toolchain in `ck-os/docs/dev-setup.md`:
+
+```powershell
+cargo build -p ck-forge                      # the helper that writes the stick
+cargo run --manifest-path app-egui/Cargo.toml
+cargo test                                   # the crates
+cargo test --manifest-path app-egui/Cargo.toml   # the window, a separate workspace
+```
+
+To try the writer without a stick, see [docs/testing-the-writer.md](docs/testing-the-writer.md).
+
+## Links
+
+[Releasing and updates](docs/releasing.md) · [Command line in detail](docs/cli.md) ·
+[Contributing](https://github.com/contest-keeper/.github/blob/main/CONTRIBUTING.md) ·
+[Security policy](https://github.com/contest-keeper/.github/blob/main/SECURITY.md) ·
+[License](LICENSE) (Apache 2.0)
