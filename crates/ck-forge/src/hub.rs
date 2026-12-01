@@ -30,8 +30,8 @@ fn forget_ended<T>(result: Result<T, Error>) -> Result<T, Error> {
 fn hub_sign_in() -> Result<String, Error> {
     let pairing = ck_admin_core::start_pairing(HUB_URL)?;
     eprintln!(
-        "Code {}. Sign in to the Hub in the browser and check that it shows the same code: {}",
-        pairing.code, pairing.url
+        "Open {} in the browser, sign in and enter this code: {}",
+        pairing.url, pairing.code
     );
     // Not being able to open the browser only means the admin opens the address above.
     let _ = open::that(&pairing.url);
