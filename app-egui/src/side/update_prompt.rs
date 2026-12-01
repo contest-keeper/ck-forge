@@ -441,11 +441,11 @@ mod tests {
 
     /// Clicks the second step in the sidebar and presses it from the keyboard.
     fn try_to_leave(harness: &mut Harness<'static, Forge>) {
-        let step = harness.get_by_role_and_label(Role::Button, "Make sticks");
+        let step = harness.get_by_role_and_label(Role::Button, "Base image");
         step.click();
         harness.run_steps(3);
         harness
-            .get_by_role_and_label(Role::Button, "Make sticks")
+            .get_by_role_and_label(Role::Button, "Base image")
             .focus();
         harness.run_steps(2);
         harness.key_press(Key::Enter);
@@ -477,7 +477,7 @@ mod tests {
         let data = tempfile::tempdir().expect("folder");
         let mut harness = window(data.path(), Banner::quiet());
         harness
-            .get_by_role_and_label(Role::Button, "Make sticks")
+            .get_by_role_and_label(Role::Button, "Base image")
             .click();
         harness.state_mut().update = Banner::offering(true);
         harness.run_steps(4);

@@ -64,14 +64,9 @@ impl Page {
         );
     }
 
-    pub fn show(&mut self, ui: &mut Ui, state: &mut AppState) {
-        if state.profile_path.is_none() {
-            widgets::note(
-                ui,
-                Tone::Error,
-                "Go back to the Contest profile step and continue to save the profile.",
-            );
-        }
+    /// The page "Base image".
+    pub fn show_image(&mut self, ui: &mut Ui, state: &mut AppState) {
+        Self::profile_note(ui, state);
         let signed_in = state.hub_email.is_some();
         let locked = self.locked();
         widgets::card(ui, |ui| {
@@ -79,13 +74,34 @@ impl Page {
         });
         // A file chosen just now counts before the next step is drawn.
         self.follow(ui.ctx(), state);
-        let profile = state.profile.as_ref();
-        let network = profile
+        self.write.dialog_ui(ui.ctx());
+    }
+
+    /// The page "Sticks to write".
+    pub fn show_sticks(&mut self, ui: &mut Ui, state: &mut AppState) {
+        Self::profile_note(ui, state);
+        let locked = self.locked();
+        self.follow(ui.ctx(), state);
+        let network = state
+            .profile
+            .as_ref()
             .and_then(|profile| profile.settings.wifi.as_ref())
             .map(|wifi| wifi.ssid.as_str());
-        let name = profile.map_or("", |profile| profile.name.as_str());
         let dev = state.dev_tools();
         widgets::card(ui, |ui| self.write.sticks_ui(ui, network, locked, dev));
+        self.write.dialog_ui(ui.ctx());
+    }
+
+    /// The page "Review and write".
+    pub fn show_write(&mut self, ui: &mut Ui, state: &mut AppState) {
+        Self::profile_note(ui, state);
+        let locked = self.locked();
+        self.follow(ui.ctx(), state);
+        let name = state
+            .profile
+            .as_ref()
+            .map_or("", |profile| profile.name.as_str());
+        let dev = state.dev_tools();
         widgets::card(ui, |ui| self.write.erase_ui(ui, name, locked));
         self.write.dialog_ui(ui.ctx());
         // Where the window cannot write sticks, this is the only write from the saved profile.
@@ -96,6 +112,16 @@ impl Page {
                 "Write into an image file"
             };
             widgets::details(ui, title, |ui| self.write.file_ui(ui, locked));
+        }
+    }
+
+    fn profile_note(ui: &mut Ui, state: &AppState) {
+        if state.profile_path.is_none() {
+            widgets::note(
+                ui,
+                Tone::Error,
+                "Go back to the Contest profile step and continue to save the profile.",
+            );
         }
     }
 
