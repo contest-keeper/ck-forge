@@ -332,7 +332,7 @@ impl Screen {
                 code_box(ui, code);
                 ui.horizontal(|ui| {
                     if Btn::new("Open page").small().show(ui).clicked() {
-                        let _ = open::that(url);
+                        let _ = open::that(prefilled(url, code));
                     }
                     if Btn::new("Copy code").small().show(ui).clicked() {
                         ui.ctx().copy_text(code.clone());
@@ -463,7 +463,7 @@ fn sign_in(
     ctx.request_repaint();
     // The page address and the code are on screen too, so a browser that does not open is not the
     // end of it.
-    let _ = open::that(&pairing.url);
+    let _ = open::that(prefilled(&pairing.url, &pairing.code));
     let started = Instant::now();
     match ck_admin_core::watch_pairing(HUB_URL, &pairing, SIGN_IN_WAIT, POLL_EVERY, cancel) {
         Ok(PairingEnd::Approved(session)) => {
@@ -511,7 +511,14 @@ fn describe(pushed: &Pushed) -> String {
 /// What to do with the code: the page is `<hub>/code`, shown without the scheme.
 fn instructions(url: &str) -> String {
     let page = url.strip_prefix("https://").unwrap_or(url);
-    format!("Open {page} and enter this code, then choose \"Yes, connect Forge\".")
+    format!(
+        "Your browser opens {page} with this code filled in. Check that it is the code shown here,          then choose Yes. If nothing opens, go to {page} yourself, type the code below and choose Yes."
+    )
+}
+
+/// The Hub page for the code, with the code already in it, so the admin only has to confirm it.
+fn prefilled(url: &str, code: &str) -> String {
+    format!("{url}?code={code}")
 }
 
 /// The size of the text at the sidebar's foot (`.side-foot`).
@@ -629,10 +636,17 @@ mod tests {
     }
 
     #[test]
-    fn the_screen_names_the_page_to_type_the_code_on() {
+    fn the_screen_names_the_page_and_the_page_opens_with_the_code_in_it() {
+        let text = instructions("https://hub.dev.contestkeeper.com/code");
+        // Names the page to go to by hand when the browser does not open.
+        assert!(
+            text.contains("hub.dev.contestkeeper.com/code yourself"),
+            "{text}"
+        );
+        assert!(text.contains("filled in"), "{text}");
         assert_eq!(
-            instructions("https://hub.dev.contestkeeper.com/code"),
-            "Open hub.dev.contestkeeper.com/code and enter this code, then choose \"Yes, connect Forge\"."
+            prefilled("https://hub.dev.contestkeeper.com/code", "K7QM-42XP"),
+            "https://hub.dev.contestkeeper.com/code?code=K7QM-42XP"
         );
     }
 
