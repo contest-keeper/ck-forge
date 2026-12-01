@@ -141,56 +141,37 @@ const fn hex(rgb: u32) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 
-/// A CSS `rgba()` colour.
-fn rgba(rgb: u32, alpha: f32) -> Color32 {
-    let [_, r, g, b] = rgb.to_be_bytes();
-    // From 0 to 255 by construction.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let alpha = (alpha * 255.0).round() as u8;
-    Color32::from_rgba_unmultiplied(r, g, b, alpha)
-}
-
-/// A translucent colour on an opaque one: the sidebar and the bottom bar of modern, which the web
-/// window also blurred.
-fn over(top: Color32, bottom: Color32) -> Color32 {
-    bottom.blend(top)
-}
-
 fn modern(mode: Mode) -> Colors {
     let dark = mode == Mode::Dark;
     let pick = |light: u32, night: u32| hex(if dark { night } else { light });
-    let bg = pick(0x00f5_f9f9, 0x000c_1216);
-    let danger_text = pick(0x00c4_221b, 0x00ff_9d96);
+    let bg = pick(0x00f6_f7f9, 0x0014_161b);
+    let danger_text = pick(0x00a5_1f1e, 0x00ff_9f9c);
     Colors {
         bg,
-        side_bg: over(rgba(if dark { 0x0013_1b21 } else { 0x00ff_ffff }, 0.72), bg),
-        panel: pick(0x00ff_ffff, 0x0013_1b21),
-        foot_bg: bg,
-        soft: pick(0x00e6_efef, 0x001b_262e),
-        pushed: pick(0x00e6_efef, 0x001b_262e),
-        text: pick(0x000f_1f2e, 0x00f2_f6f8),
-        muted: pick(0x005b_6b78, 0x00a9_b7c1),
-        disabled: pick(0x005b_6b78, 0x00a9_b7c1),
-        line: pick(0x00e1_ecec, 0x0022_303a),
-        line_strong: pick(0x00b9_cccc, 0x003a_4c58),
-        accent: pick(0x0008_6a68, 0x006f_d6d2),
-        accent_soft: if dark {
-            rgba(0x006f_d6d2, 0.16)
-        } else {
-            rgba(0x0008_6a68, 0.14)
-        },
-        accent_text: pick(0x00ff_ffff, 0x0006_222a),
-        ok: pick(0x001a_6b36, 0x007f_dca1),
-        ok_bg: pick(0x00e3_f4e8, 0x0017_3826),
-        warn: pick(0x008a_5200, 0x00f2_c56b),
-        warn_bg: pick(0x00ff_f3d1, 0x003a_2d10),
+        side_bg: pick(0x00ff_ffff, 0x0018_1b20),
+        panel: pick(0x00ff_ffff, 0x001d_2026),
+        foot_bg: pick(0x00ff_ffff, 0x001d_2026),
+        soft: pick(0x00f3_f4f7, 0x0026_2930),
+        pushed: pick(0x00e4_e6eb, 0x0031_363d),
+        text: pick(0x001a_2b49, 0x00da_dee6),
+        muted: pick(0x0050_5f74, 0x00a0_a8b5),
+        disabled: pick(0x0083_8d9c, 0x007b_8189),
+        line: pick(0x00dd_e0e4, 0x0035_3941),
+        line_strong: pick(0x0089_93a2, 0x006e_7581),
+        accent: pick(0x0005_726f, 0x0055_cac4),
+        accent_soft: pick(0x00d5_f4f2, 0x0012_3736),
+        accent_text: pick(0x00ff_ffff, 0x0000_1616),
+        ok: pick(0x0008_5c34, 0x0073_dea4),
+        ok_bg: pick(0x00d4_f7e3, 0x0011_3425),
+        warn: pick(0x0073_4212, 0x00f0_c876),
+        warn_bg: pick(0x00ff_edb9, 0x003e_2d10),
         danger_text,
-        danger_bg: pick(0x00fd_ecea, 0x003d_1a1a),
+        danger_bg: pick(0x00ff_e6e3, 0x0047_2020),
         danger_line: danger_text,
-        danger_solid: hex(0x00c4_221b),
-        input_bg: pick(0x00f5_f9f9, 0x000c_1216),
-        selected: pick(0x00ff_ffff, 0x0013_1b21),
-        selected_text: pick(0x000f_1f2e, 0x00f2_f6f8),
+        danger_solid: pick(0x00b3_2322, 0x00f8_7e79),
+        input_bg: pick(0x00ff_ffff, 0x0014_161b),
+        selected: pick(0x00d5_f4f2, 0x0012_3736),
+        selected_text: pick(0x0000_504e, 0x008f_e7e2),
         edge_hi: Color32::TRANSPARENT,
         edge_lo: Color32::TRANSPARENT,
         inner_hi: Color32::TRANSPARENT,
@@ -247,27 +228,27 @@ pub fn tokens_for(look: Look) -> Tokens {
         Theme::Modern => (
             modern(look.mode),
             Sizes {
-                rem: 16.0,
-                radius: 12,
-                radius_lg: 20,
-                gap: 14.0,
+                rem: 14.0,
+                radius: 4,
+                radius_lg: 6,
+                gap: 16.0,
                 card_gap: 12.0,
-                card_pad: margin(22, 22, 18, 18),
-                button: 44.0,
-                button_small: 44.0,
-                input: 44.0,
-                check_row: 44.0,
+                card_pad: margin(20, 20, 20, 20),
+                button: 32.0,
+                button_small: 26.0,
+                input: 32.0,
+                check_row: 36.0,
                 hint: 12.8,
                 step_title: 14.1,
                 step_hint: 12.5,
                 step_height: 52.0,
                 dot: 28.0,
-                h1: 32.0,
-                h2: 15.2,
-                pill: 12.5,
-                head_pad: margin(32, 32, 32, 14),
-                body_pad: margin(32, 32, 0, 24),
-                foot_pad: margin(32, 32, 12, 12),
+                h1: 24.0,
+                h2: 16.0,
+                pill: 11.0,
+                head_pad: margin(24, 24, 16, 12),
+                body_pad: margin(24, 24, 0, 24),
+                foot_pad: margin(24, 24, 12, 12),
             },
         ),
         Theme::Classic => (

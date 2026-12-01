@@ -497,7 +497,7 @@ fn header(ui: &mut Ui, t: &Tokens, step: &Step) {
             let (weight, spacing, height) = if t.classic() {
                 (Weight::Regular, 0.0, 1.35)
             } else {
-                (Weight::Semibold, -0.03, 1.1)
+                (Weight::Semibold, -0.01, 1.25)
             };
             let format = TextFormat {
                 font_id: font(weight, t.s.h1),
