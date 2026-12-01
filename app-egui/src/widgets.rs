@@ -804,6 +804,15 @@ pub enum Tone {
 }
 
 /// A short state beside a row (`.pill`).
+/// Lozenges are upper case in the Modern look, as in the design.
+fn label_case(t: &Tokens, text: &str) -> String {
+    if t.classic() {
+        text.to_owned()
+    } else {
+        text.to_uppercase()
+    }
+}
+
 pub fn pill(ui: &mut Ui, tone: Tone, text: &str) -> Response {
     let t = tokens(ui.ctx());
     let (fill, ink) = match tone {
@@ -817,7 +826,7 @@ pub fn pill(ui: &mut Ui, tone: Tone, text: &str) -> Response {
     };
     let galley =
         ui.painter()
-            .layout_no_wrap(text.to_owned(), font(Weight::Semibold, t.s.pill), ink);
+            .layout_no_wrap(label_case(&t, text), font(Weight::Bold, t.s.pill), ink);
     let pad = if t.classic() {
         vec2(7.0, 2.0)
     } else {
@@ -825,11 +834,8 @@ pub fn pill(ui: &mut Ui, tone: Tone, text: &str) -> Response {
     };
     let (rect, response) = ui.allocate_exact_size(galley.size() + 2.0 * pad, Sense::hover());
     response.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
-    let radius = if t.classic() {
-        0.0
-    } else {
-        rect.height() / 2.0
-    };
+    // The design's lozenge: square with a slight round, not a pill.
+    let radius = if t.classic() { 0 } else { 3 };
     ui.painter().rect_filled(rect, radius, fill);
     if t.classic() && matches!(tone, Tone::Off | Tone::Error) {
         bevel(ui, rect, Bevel::Thin);
