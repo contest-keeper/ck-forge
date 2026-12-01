@@ -3,7 +3,7 @@
 
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
-use ck_admin_core::{HostWifi, Profile};
+use ck_admin_core::{HostWifi, HubContest, Profile};
 use ck_protocol::{Bookmark, Contest, Platform, RecordingMode, Settings, UploadMode, Wifi};
 use eframe::egui::{self, Align, Layout, Ui, vec2};
 
@@ -264,30 +264,93 @@ fn number_field(ui: &mut Ui, label: &str, hint: &str, held: String, apply: impl 
 }
 
 /// The card "Contest".
-pub fn contest(ui: &mut Ui, profile: &mut Profile) {
+pub fn contest(ui: &mut Ui, profile: &mut Profile, hub: Option<&[HubContest]>) {
     let was = (
         profile.settings.contest.platform,
         profile.settings.contest.contest_id.clone(),
     );
     widgets::title(ui, "Contest");
-    grid(ui, &[0, 1, 2, 3], |ui, at| match at {
+    // Signed in with contests on the Hub: choose one, and its judge and number follow from it.
+    let listed = hub.filter(|contests| !contests.is_empty());
+    grid(ui, &[0, 1], |ui, at| match at {
         0 => {
             text_field(ui, "Profile name", Some("Only for you."), &mut profile.name);
         }
-        1 => {
-            let hint = "Shown on the stick. Empty uses profile name.";
-            text_field(
-                ui,
-                "Contest name",
-                Some(hint),
-                &mut profile.settings.contest.name,
-            );
+        _ => {
+            if let Some(contests) = listed {
+                hub_contest_field(ui, &mut profile.settings.contest, contests);
+            } else {
+                let hint = if hub.is_some() {
+                    "No contests on the Hub yet. Add one on the Hub's Contests page."
+                } else {
+                    "Sign in to the Hub to choose one of its contests."
+                };
+                text_field(
+                    ui,
+                    "Contest",
+                    Some(hint),
+                    &mut profile.settings.contest.name,
+                );
+            }
         }
-        2 => platform_field(ui, &mut profile.settings.contest),
-        _ => contest_id(ui, &mut profile.settings.contest),
     });
+    if listed.is_none() {
+        // Without the Hub the judge and the number are typed, as before.
+        grid(ui, &[0, 1], |ui, at| match at {
+            0 => platform_field(ui, &mut profile.settings.contest),
+            _ => contest_id(ui, &mut profile.settings.contest),
+        });
+    }
     // The contest's page joins the bookmarks and becomes the home page, for the admin to change.
     ck_admin_core::follow_contest(profile, was.0, &was.1);
+}
+
+/// The contests of the Hub as a list to choose from. Choosing one sets the name, the judge and the
+/// contest number of the profile from the contest's first round.
+fn hub_contest_field(ui: &mut Ui, contest: &mut Contest, contests: &[HubContest]) {
+    let current = contests.iter().position(|c| c.name == contest.name);
+    let mut chosen = current.unwrap_or(usize::MAX);
+    let mut options: Vec<(usize, &str)> = contests
+        .iter()
+        .enumerate()
+        .map(|(at, c)| (at, c.name.as_str()))
+        .collect();
+    if current.is_none() {
+        options.insert(0, (usize::MAX, "Choose a contest"));
+    }
+    let hint = match current.and_then(|at| contests[at].rounds.first()) {
+        Some(round) => format!("{}, contest {}.", judge_name(&round.judge), round.round_id),
+        None => "From the Hub. Its judge and number come with it.".to_owned(),
+    };
+    field(ui, "Contest", Some(&hint), None, |ui, id| {
+        widgets::select(ui, "hub-contest", &mut chosen, &options).labelled_by(id);
+    });
+    if current != Some(chosen).filter(|at| *at != usize::MAX) && chosen != usize::MAX {
+        let picked = &contests[chosen];
+        contest.name.clone_from(&picked.name);
+        match picked.rounds.first() {
+            Some(round) if round.judge == "vjudge" => {
+                contest.platform = Platform::Vjudge;
+                contest.contest_id = round.round_id.to_string();
+            }
+            Some(round) => {
+                contest.platform = Platform::Codeforces;
+                contest.contest_id = round.round_id.to_string();
+            }
+            None => {
+                contest.platform = Platform::Other;
+                contest.contest_id.clear();
+            }
+        }
+    }
+}
+
+fn judge_name(judge: &str) -> &'static str {
+    if judge == "vjudge" {
+        "VJudge"
+    } else {
+        "Codeforces"
+    }
 }
 
 /// The judge the contest is on. A platform an older profile has is kept in the list.

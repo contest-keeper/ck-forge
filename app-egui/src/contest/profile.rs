@@ -34,6 +34,8 @@ pub struct Screen {
     /// The profiles on the Hub, listed when the admin signs in and after every save.
     /// None until the Hub has answered, so a failed request is not read as an empty list.
     pub(super) hub_profiles: Option<Vec<ProfileSummary>>,
+    /// The contests of the organization on the Hub, to choose from; none while signed out.
+    pub(super) hub_contests: Option<Vec<ck_admin_core::HubContest>>,
     /// The profiles in the Forge folder, read again when the open profile or its file changes.
     local: Vec<Local>,
     local_key: Option<(u64, Option<PathBuf>, bool)>,
@@ -322,6 +324,7 @@ impl Screen {
         if self.listed_for != state.hub_email && !self.hub.busy() {
             self.listed_for.clone_from(&state.hub_email);
             self.hub_profiles = None;
+            self.hub_contests = None;
             if state.hub_email.is_some() {
                 self.hub.list(ctx);
             }
@@ -339,7 +342,10 @@ impl Screen {
                 self.hub_profiles = Some(profiles);
                 // The Hub answers: an earlier "sign in again" or 503 is no longer true.
                 self.failure.clear();
+                // The contests come next, for the contest field.
+                self.hub.contests(ctx);
             }
+            Outcome::Contests(contests) => self.hub_contests = Some(contests),
             Outcome::Loaded(loaded) => {
                 self.status = format!("Loaded {} from the Hub", loaded.profile.name);
                 state.use_profile(loaded.profile, Some(loaded.path));
@@ -416,7 +422,7 @@ impl Screen {
         let ready = problems.is_empty();
         widgets::card(ui, |ui| {
             if let Some(profile) = &mut state.profile {
-                forms::contest(ui, profile);
+                forms::contest(ui, profile, self.hub_contests.as_deref());
             }
             self.contest_buttons(ui, state, ready);
         });

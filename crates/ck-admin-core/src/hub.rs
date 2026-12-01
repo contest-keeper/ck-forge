@@ -584,6 +584,46 @@ pub struct HubStickDisk {
     pub write_count: u32,
 }
 
+/// One round of a judge a Hub contest follows.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct HubRound {
+    /// `codeforces` or `vjudge`.
+    pub judge: String,
+    pub round_id: u64,
+}
+
+/// A contest of the organization, as the Hub lists it. The profile takes its name, judge and
+/// contest number from the first round.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct HubContest {
+    pub name: String,
+    #[serde(default)]
+    pub rounds: Vec<HubRound>,
+}
+
+/// The contests of the organization the admin is signed in to.
+pub fn list_contests(hub: &str, session: &HubSession) -> Result<Vec<HubContest>, Error> {
+    let base = checked_base(hub)?;
+    let mut answer = agent()
+        .get(session.org_url(base, "/contests")?)
+        .header(AUTHORIZATION, session.authorization()?)
+        .call()
+        .map_err(|e| unreachable_hub(base, &e))?;
+    match answer.status().as_u16() {
+        200 => answer
+            .body_mut()
+            .with_config()
+            .limit(1024 * 1024)
+            .read_json()
+            .map_err(|e| Error::Hub(format!("unreadable answer from the Hub: {e}"))),
+        401 => Err(Error::SignedOut("sign in again to see the contests".into())),
+        403 => Err(Error::Hub("this account cannot see the contests".into())),
+        status => Err(Error::Hub(format!(
+            "the Hub answered {status} while listing the contests"
+        ))),
+    }
+}
+
 /// Every stick of the organization the admin is signed in to.
 pub fn list_sticks(hub: &str, session: &HubSession) -> Result<Vec<HubStick>, Error> {
     let base = checked_base(hub)?;
