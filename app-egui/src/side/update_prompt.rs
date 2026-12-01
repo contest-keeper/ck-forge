@@ -190,9 +190,25 @@ impl Banner {
         let first = !std::mem::replace(&mut self.shown, true);
         // Read before the dialog, which takes the key away. A click beside it does nothing.
         let escape = ctx.input(|input| input.key_pressed(Key::Escape));
-        let (act, _) = widgets::dialog(ctx, "update", 460.0, |ui| {
-            self.contents(ui, &update, app.busy, first)
-        });
+        let t = tokens(ctx);
+        let act = if t.classic() {
+            widgets::dialog(ctx, "update", 460.0, |ui| {
+                self.contents(ui, &update, app.busy, first)
+            })
+            .0
+        } else {
+            let (body, foot, closed, _) = widgets::dialog_parts(
+                ctx,
+                "update",
+                460.0,
+                "Update Keeper Forge",
+                |ui| self.body(ui, &update, app.busy, first),
+                |ui| self.footer(ui, &update, app.busy),
+            );
+            // The close button does what Later does, and a mandatory update has none.
+            body.or(foot)
+                .or((closed && !update.mandatory).then_some(Act::Later))
+        };
         // A page's own dialog that opens later must not end up over a mandatory update.
         ctx.move_to_top(LayerId::new(Order::Foreground, Id::unique("update")));
         let can_put_off = !matches!(self.state, State::Downloading(..));
@@ -254,19 +270,36 @@ impl Banner {
     }
 
     fn contents(&self, ui: &mut Ui, update: &Available, busy: bool, first: bool) -> Option<Act> {
+        let body = self.body(ui, update, busy, first);
+        ui.add_space(6.0);
+        body.or(self.footer(ui, update, busy))
+    }
+
+    fn body(&self, ui: &mut Ui, update: &Available, busy: bool, first: bool) -> Option<Act> {
         let t = tokens(ui.ctx());
         let mut act = None;
         let words = |ui: &mut Ui, text: &str| {
             widgets::paragraph(ui, text, Weight::Regular, t.s.rem, t.c.text, 1.45);
         };
-        widgets::paragraph(
-            ui,
-            &format!("Keeper Forge {} is available", update.version),
-            Weight::Bold,
-            t.rem(1.05),
-            t.c.text,
-            1.35,
-        );
+        if t.classic() {
+            widgets::paragraph(
+                ui,
+                &format!("Keeper Forge {} is available", update.version),
+                Weight::Bold,
+                t.rem(1.05),
+                t.c.text,
+                1.35,
+            );
+        } else {
+            words(
+                ui,
+                &format!(
+                    "Keeper Forge {} is available. You have {}.",
+                    update.version,
+                    update::VERSION
+                ),
+            );
+        }
         if matches!(self.state, State::Opened) {
             words(
                 ui,
@@ -277,6 +310,8 @@ impl Banner {
                 ui,
                 "This version is no longer supported. Update to continue.",
             );
+        } else if !t.classic() {
+            // The title bar and the buttons already say what to do.
         } else if cfg!(target_os = "macos") {
             words(
                 ui,
@@ -315,7 +350,12 @@ impl Banner {
                 widgets::progress_bar(ui, done as f32 / total as f32);
             }
         }
-        ui.add_space(6.0);
+        act
+    }
+
+    /// The skip link at the left and the buttons at the right.
+    fn footer(&self, ui: &mut Ui, update: &Available, busy: bool) -> Option<Act> {
+        let mut act = None;
         ui.horizontal(|ui| {
             // The skip link sits at the left, the buttons of the earlier window at the right.
             if matches!(self.state, State::Offer)

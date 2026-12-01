@@ -1300,6 +1300,97 @@ pub fn dialog<R>(
     (shown.inner, dismissed)
 }
 
+/// The dialog of the design: a title bar with a close button, the body, and a grey bar of buttons.
+/// Returns what the body and the footer drew and whether the close button was pressed.
+pub fn dialog_parts<A, B>(
+    ctx: &egui::Context,
+    id: &str,
+    width: f32,
+    title: &str,
+    body: impl FnOnce(&mut Ui) -> A,
+    footer: impl FnOnce(&mut Ui) -> B,
+) -> (A, B, bool, bool) {
+    let t = tokens(ctx);
+    let width = width.min(ctx.content_rect().width() - 32.0);
+    let shown = egui::Modal::new(Id::unique(id))
+        .frame(Frame::NONE)
+        .backdrop_color(Color32::from_black_alpha(115))
+        .show(ctx, |ui| {
+            let mut closed = false;
+            let framed = Frame::new()
+                .fill(t.c.panel)
+                .stroke(Stroke::new(1.0, t.c.line_strong))
+                .corner_radius(t.s.radius_lg)
+                .show(ui, |ui| {
+                    ui.set_width(width);
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    Frame::new()
+                        .inner_margin(egui::Margin::symmetric(16, 10))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(rich(title, Weight::Semibold, 14.0, t.c.text));
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    let (rect, close) =
+                                        ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
+                                    close.widget_info(|| {
+                                        WidgetInfo::labeled(Role::Button, true, "Close dialog")
+                                    });
+                                    let c = rect.center();
+                                    let stroke = Stroke::new(1.5, t.c.text);
+                                    ui.painter().line_segment(
+                                        [c + vec2(-4.5, -4.5), c + vec2(4.5, 4.5)],
+                                        stroke,
+                                    );
+                                    ui.painter().line_segment(
+                                        [c + vec2(-4.5, 4.5), c + vec2(4.5, -4.5)],
+                                        stroke,
+                                    );
+                                    if close.has_focus() {
+                                        ui.painter().rect_stroke(
+                                            rect,
+                                            t.s.radius,
+                                            Stroke::new(2.0, t.c.accent),
+                                            StrokeKind::Inside,
+                                        );
+                                    }
+                                    closed = close.clicked();
+                                });
+                            });
+                        });
+                    let (line, _) =
+                        ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+                    ui.painter().rect_filled(line, 0.0, t.c.line);
+                    let a = Frame::new()
+                        .inner_margin(egui::Margin::symmetric(16, 14))
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 10.0;
+                            body(ui)
+                        })
+                        .inner;
+                    let b = Frame::new()
+                        .fill(t.c.soft)
+                        .corner_radius(egui::CornerRadius {
+                            nw: 0,
+                            ne: 0,
+                            sw: t.s.radius_lg,
+                            se: t.s.radius_lg,
+                        })
+                        .inner_margin(egui::Margin::symmetric(16, 12))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            footer(ui)
+                        })
+                        .inner;
+                    (a, b)
+                });
+            let (a, b) = framed.inner;
+            (a, b, closed)
+        });
+    let dismissed = shown.should_close();
+    let (a, b, closed) = shown.inner;
+    (a, b, closed, dismissed)
+}
+
 #[cfg(test)]
 mod tests {
     use egui_kittest::kittest::Queryable;
