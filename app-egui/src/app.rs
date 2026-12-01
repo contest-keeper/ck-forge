@@ -569,22 +569,6 @@ fn header(ui: &mut Ui, t: &Tokens, at: usize) {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 4.0;
-            if !t.classic() {
-                // Where this is, as in the design: Keeper Forge > Create sticks > the step.
-                let place = if at == RETIRE {
-                    "Manage"
-                } else {
-                    "Create sticks"
-                };
-                widgets::paragraph(
-                    ui,
-                    &format!("Keeper Forge  \u{203a}  {place}  \u{203a}  {}", step.title),
-                    Weight::Regular,
-                    t.s.hint,
-                    t.c.muted,
-                    1.35,
-                );
-            }
             let (weight, spacing, height) = if t.classic() {
                 (Weight::Regular, 0.0, 1.35)
             } else {

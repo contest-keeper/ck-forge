@@ -269,24 +269,22 @@ pub fn contest(ui: &mut Ui, profile: &mut Profile) {
         profile.settings.contest.platform,
         profile.settings.contest.contest_id.clone(),
     );
-    widgets::card(ui, |ui| {
-        widgets::title(ui, "Contest");
-        grid(ui, &[0, 1, 2, 3], |ui, at| match at {
-            0 => {
-                text_field(ui, "Profile name", Some("Only for you."), &mut profile.name);
-            }
-            1 => {
-                let hint = "Shown on the stick. Empty uses profile name.";
-                text_field(
-                    ui,
-                    "Contest name",
-                    Some(hint),
-                    &mut profile.settings.contest.name,
-                );
-            }
-            2 => platform_field(ui, &mut profile.settings.contest),
-            _ => contest_id(ui, &mut profile.settings.contest),
-        });
+    widgets::title(ui, "Contest");
+    grid(ui, &[0, 1, 2, 3], |ui, at| match at {
+        0 => {
+            text_field(ui, "Profile name", Some("Only for you."), &mut profile.name);
+        }
+        1 => {
+            let hint = "Shown on the stick. Empty uses profile name.";
+            text_field(
+                ui,
+                "Contest name",
+                Some(hint),
+                &mut profile.settings.contest.name,
+            );
+        }
+        2 => platform_field(ui, &mut profile.settings.contest),
+        _ => contest_id(ui, &mut profile.settings.contest),
     });
     // The contest's page joins the bookmarks and becomes the home page, for the admin to change.
     ck_admin_core::follow_contest(profile, was.0, &was.1);

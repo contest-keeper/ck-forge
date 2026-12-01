@@ -402,7 +402,6 @@ impl Screen {
         if self.hub.busy() {
             ui.disable();
         }
-        self.toolbar(ui, state);
         self.profiles_card(ui, state);
         // An action above may have taken another profile in.
         self.follow(ui.ctx(), state);
@@ -414,7 +413,13 @@ impl Screen {
         };
         let (problems, warnings) = checked(profile);
         widgets::messages(ui, &problems, &warnings);
-        forms::contest(ui, profile);
+        let ready = problems.is_empty();
+        widgets::card(ui, |ui| {
+            if let Some(profile) = &mut state.profile {
+                forms::contest(ui, profile);
+            }
+            self.contest_buttons(ui, state, ready);
+        });
         if let Some(profile) = &mut state.profile {
             forms::team_and_site(ui, &mut profile.settings);
         }
@@ -458,32 +463,40 @@ impl Screen {
         vec![(Tone::Error, &self.failure), (Tone::Ok, &self.status)]
     }
 
-    fn toolbar(&mut self, ui: &mut Ui, state: &mut AppState) {
+    /// Start over with an empty profile, asking first when there are edits to lose.
+    fn new_profile(&mut self, state: &mut AppState) {
+        if state.is_unsaved() {
+            self.pending_discard = Some(PendingDiscard::New);
+        } else {
+            self.create(state);
+        }
+    }
+
+    /// Under the contest fields, as in the design: Open, Save and Check profile.
+    fn contest_buttons(&mut self, ui: &mut Ui, state: &mut AppState, ready: bool) {
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = tokens(ui.ctx()).s.gap;
-            let ready = state.profile.is_some();
-            if Btn::new("Save").primary().enabled(ready).show(ui).clicked() {
-                self.pending_discard = None;
-                self.save(ui.ctx(), state);
-            }
-            if state.hub_email.is_some() && Btn::new("Refresh Hub list").show(ui).clicked() {
-                self.clear_messages();
-                self.hub.list(ui.ctx());
-            }
-            if Btn::new("New profile").show(ui).clicked() {
-                if state.is_unsaved() {
-                    self.pending_discard = Some(PendingDiscard::New);
-                } else {
-                    self.create(state);
-                }
-            }
-            if Btn::new("Open a file\u{2026}").show(ui).clicked()
+            ui.spacing_mut().item_spacing.x = 8.0;
+            if Btn::new("Open\u{2026}").show(ui).clicked()
                 && let Some(path) = profile_files().pick_file()
             {
                 if state.is_unsaved() {
                     self.pending_discard = Some(PendingDiscard::Open(path));
                 } else {
                     self.open(state, path);
+                }
+            }
+            let has = state.profile.is_some();
+            if Btn::new("Save").enabled(has).show(ui).clicked() {
+                self.pending_discard = None;
+                self.save(ui.ctx(), state);
+            }
+            if Btn::new("Check profile").enabled(has).show(ui).clicked() {
+                self.clear_messages();
+                if ready {
+                    "The profile is complete and ready to write.".clone_into(&mut self.status);
+                } else {
+                    "The profile needs attention. The list above says what."
+                        .clone_into(&mut self.failure);
                 }
             }
         });
@@ -675,7 +688,18 @@ impl Screen {
             } else {
                 format!("Profiles ({})", entries.len())
             };
-            widgets::title(ui, &title);
+            ui.horizontal(|ui| {
+                widgets::title(ui, &title);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if Btn::new("New profile").small().show(ui).clicked() {
+                        self.new_profile(state);
+                    }
+                    if state.hub_email.is_some() && Btn::new("Refresh").small().show(ui).clicked() {
+                        self.clear_messages();
+                        self.hub.list(ui.ctx());
+                    }
+                });
+            });
             widgets::hint(ui, "Open a saved profile, preview it, or delete it.");
             if entries.is_empty() {
                 let text = if state.hub_email.is_some() {

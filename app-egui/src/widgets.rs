@@ -270,7 +270,7 @@ impl<'a> Btn<'a> {
         if !ui.is_rect_visible(rect) {
             return response;
         }
-        let radius = if t.classic() { 0 } else { u8::MAX };
+        let radius = if t.classic() { 0 } else { t.s.radius };
         let ink = paint_button(ui, &t, &response, self.kind, enabled);
         let x = if self.full_width {
             rect.left() + pad
@@ -323,7 +323,11 @@ fn paint_button(ui: &Ui, t: &Tokens, response: &Response, kind: Kind, enabled: b
     }
     let hovered = enabled && response.hovered();
     let (mut fill, mut ink, edge) = match kind {
-        Kind::Normal => (if hovered { c.line } else { c.soft }, c.text, c.line),
+        Kind::Normal => (
+            if hovered { c.soft } else { c.panel },
+            c.text,
+            if hovered { c.text } else { c.line_strong },
+        ),
         Kind::Primary => (c.accent, c.accent_text, Color32::TRANSPARENT),
         Kind::Danger => (c.danger_solid, c.on_danger, Color32::TRANSPARENT),
     };
@@ -334,7 +338,7 @@ fn paint_button(ui: &Ui, t: &Tokens, response: &Response, kind: Kind, enabled: b
         fill = fill.gamma_multiply(0.5);
         ink = ink.gamma_multiply(0.5);
     }
-    let radius = rect.height() / 2.0;
+    let radius = t.s.radius;
     painter.rect(
         rect,
         radius,
