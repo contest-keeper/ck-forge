@@ -856,6 +856,14 @@ fn retire_row(ui: &mut Ui, on: bool, signed_in: bool) -> egui::Response {
         ),
         ink,
     );
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            rect,
+            t.s.radius,
+            Stroke::new(2.0, t.c.accent),
+            StrokeKind::Inside,
+        );
+    }
     let response = if signed_in {
         response
     } else {
