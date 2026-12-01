@@ -114,6 +114,19 @@ impl Banner {
         }
     }
 
+    /// An update was found and is not on screen now: the account menu can bring it back.
+    pub fn waiting_offer(&self) -> bool {
+        self.pending.is_some() && matches!(self.state, State::Quiet)
+    }
+
+    /// Puts the dialog of the update that was found back on screen.
+    pub fn reopen(&mut self) {
+        if self.pending.is_some() {
+            self.state = State::Offer;
+            self.put_off = None;
+        }
+    }
+
     /// Whether a mandatory update is about to be on screen for the first time.
     pub fn appearing(&self) -> bool {
         !self.shown

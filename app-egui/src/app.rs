@@ -328,6 +328,17 @@ impl Forge {
     /// Sign-in, the profile's name and the settings (`.side-foot`).
     fn side_foot(&mut self, ui: &mut Ui, t: &Tokens) {
         ui.set_width(ui.available_width());
+        if !t.classic() {
+            crate::side::account::show(
+                ui,
+                t,
+                &mut self.hub,
+                &mut self.settings,
+                &mut self.update,
+                &mut self.state,
+            );
+            return;
+        }
         ui.spacing_mut().item_spacing.y = 10.0;
         self.hub.show(ui, &self.state);
         let name = self
@@ -537,9 +548,14 @@ impl eframe::App for Forge {
 }
 
 fn side_foot_frame(t: &Tokens) -> Frame {
-    let fill = if t.classic() { t.c.input_bg } else { t.c.soft };
+    if !t.classic() {
+        // The design's footer: no box, only the account button with a line above it.
+        return Frame::new()
+            .stroke(Stroke::NONE)
+            .inner_margin(Margin::symmetric(0, 6));
+    }
     Frame::new()
-        .fill(fill)
+        .fill(t.c.input_bg)
         .corner_radius(t.s.radius)
         .inner_margin(12)
 }
@@ -583,9 +599,6 @@ fn header(ui: &mut Ui, t: &Tokens, at: usize) {
             };
             ui.horizontal(|ui| {
                 ui.label(LayoutJob::single_section(step.title.to_owned(), format));
-                if !t.classic() && at < RETIRE {
-                    step_badge(ui, t, &format!("STEP {} OF {}", at + 1, RETIRE));
-                }
             });
             if !step.blurb.is_empty() {
                 ui.scope(|ui| {
@@ -600,25 +613,6 @@ fn header(ui: &mut Ui, t: &Tokens, at: usize) {
                 ui.painter().rect_filled(rect, 0.0, t.c.line);
             }
         });
-}
-
-/// The grey "STEP 1 OF 7" label beside the title.
-fn step_badge(ui: &mut Ui, t: &Tokens, text: &str) {
-    let job = LayoutJob::single_section(
-        text.to_owned(),
-        TextFormat {
-            font_id: font(Weight::Bold, 11.0),
-            color: t.c.muted,
-            extra_letter_spacing: 0.33,
-            ..TextFormat::default()
-        },
-    );
-    let galley = ui.painter().layout_job(job);
-    let size = galley.size() + vec2(16.0, 6.0);
-    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-    ui.painter().rect_filled(rect, 3.0, t.c.pushed);
-    ui.painter()
-        .galley(rect.min + vec2(8.0, 3.0), galley, t.c.muted);
 }
 
 /// One step in the sidebar: its number, or a tick when done, its title and a hint.

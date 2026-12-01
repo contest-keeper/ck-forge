@@ -660,23 +660,38 @@ impl Screen {
         picked
     }
 
-    fn profiles_card(&mut self, ui: &mut Ui, state: &mut AppState) {
-        let entries = merged(&self.local, self.hub_profiles.as_deref());
-        if entries.is_empty() {
-            self.confirm_delete = None;
-            self.viewing_all = false;
-            return;
-        }
+    /// The card of saved profiles: always on the page, with the first few rows and "See more".
+    fn profiles_list(
+        &mut self,
+        ui: &mut Ui,
+        state: &mut AppState,
+        entries: &[Entry],
+    ) -> Option<(usize, bool, RowAction)> {
         let mut picked = None;
-        // Closed until opened, and only the first few rows inside: the list can be long.
-        widgets::details(ui, &format!("Saved profiles ({})", entries.len()), |ui| {
+        // Always on the page, with the first few rows; the rest are behind "See more".
+        widgets::card(ui, |ui| {
+            let title = if entries.is_empty() {
+                "Profiles".to_owned()
+            } else {
+                format!("Profiles ({})", entries.len())
+            };
+            widgets::title(ui, &title);
+            widgets::hint(ui, "Open a saved profile, preview it, or delete it.");
+            if entries.is_empty() {
+                let text = if state.hub_email.is_some() {
+                    "No saved profiles yet. Save this one and it is listed here."
+                } else {
+                    "No saved profiles yet. Sign in to see the ones on the Hub; you can still make and save profiles on this computer."
+                };
+                widgets::hint(ui, text);
+            }
             for at in 0..entries.len().min(COMPACT) {
-                if let Some(row) = self.row(ui, state, &entries, at) {
+                if let Some(row) = self.row(ui, state, entries, at) {
                     picked = Some(row);
                 }
             }
             if entries.len() > COMPACT
-                && Btn::new(&format!("View all {}\u{2026}", entries.len()))
+                && Btn::new(&format!("See more ({})\u{2026}", entries.len() - COMPACT))
                     .small()
                     .show(ui)
                     .clicked()
@@ -684,6 +699,16 @@ impl Screen {
                 self.viewing_all = true;
             }
         });
+        picked
+    }
+
+    fn profiles_card(&mut self, ui: &mut Ui, state: &mut AppState) {
+        let entries = merged(&self.local, self.hub_profiles.as_deref());
+        if entries.is_empty() {
+            self.confirm_delete = None;
+            self.viewing_all = false;
+        }
+        let mut picked = self.profiles_list(ui, state, &entries);
         if self.viewing_all
             && let Some(row) = self.all_profiles(ui.ctx(), state, &entries)
         {

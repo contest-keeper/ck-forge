@@ -92,6 +92,14 @@ impl State {
     }
 }
 
+/// What the account button shows.
+pub struct Account {
+    pub initials: String,
+    pub title: String,
+    pub subtitle: String,
+    pub signed_in: bool,
+}
+
 pub struct Screen {
     pub state: State,
     /// The pairing code of the sign-in in progress, the Hub page for it and when it arrived.
@@ -272,6 +280,46 @@ impl Screen {
                 }
             }
         });
+    }
+
+    /// What the account button of the Modern sidebar shows.
+    pub fn account(&self) -> Account {
+        match &self.state {
+            State::SignedIn(email) => Account {
+                initials: email.chars().take(2).collect::<String>().to_uppercase(),
+                title: self.organization.clone().unwrap_or_else(|| email.clone()),
+                subtitle: email.clone(),
+                signed_in: true,
+            },
+            _ => Account {
+                initials: "?".to_owned(),
+                title: "Not signed in".to_owned(),
+                subtitle: "Sign in to the Hub".to_owned(),
+                signed_in: false,
+            },
+        }
+    }
+
+    /// Starts the browser sign-in, unless one is already waiting.
+    pub fn begin_sign_in(&mut self, ctx: &Context, app: &AppState) {
+        if !matches!(self.state, State::SigningIn) {
+            self.start_sign_in(ctx.clone(), app.profile_path.clone());
+        }
+    }
+
+    /// Ends the Hub session.
+    pub fn end_session(&mut self) {
+        self.sign_out();
+    }
+
+    /// The code and the answers of a sign-in, shown above the account button while there are any.
+    pub fn activity(&mut self, ui: &mut Ui) {
+        match self.state.clone() {
+            State::SigningIn => self.waiting(ui),
+            State::Ended(ended) => status(ui, ended.text(), ended != Ended::Cancelled),
+            State::Failed(why) => status(ui, &why, true),
+            _ => {}
+        }
     }
 
     fn waiting(&mut self, ui: &mut Ui) {
