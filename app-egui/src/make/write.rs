@@ -624,6 +624,13 @@ impl Screen {
         }
     }
 
+    /// What every page that offers a write must do first: drop a password typed for another
+    /// network, and withdraw the virtual-disk allowance when the developer tools are off.
+    pub fn rebind(&mut self, network: Option<&str>, dev: bool) {
+        self.bind_password(network);
+        self.allow_virtual &= dev;
+    }
+
     /// While the old keys are not known: that the Hub is asked, or why it could not be.
     fn lookup_ui(&mut self, ui: &mut Ui) {
         match &self.lookup {
@@ -1059,6 +1066,16 @@ impl Screen {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+
+    #[test]
+    fn a_write_page_reached_directly_drops_a_stale_password_and_virtual_allowance() {
+        let mut screen = Screen::default();
+        screen.rebind(Some("venue"), true);
+        "secret".clone_into(&mut screen.wifi_password);
+        screen.allow_virtual = true;
+        screen.rebind(Some("other"), false);
+        assert!(screen.wifi_password.is_empty() && !screen.allow_virtual);
+    }
 
     #[test]
     fn this_pcs_password_is_taken_only_for_the_profiles_network() {

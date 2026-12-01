@@ -415,11 +415,21 @@ impl Screen {
         let (problems, warnings) = checked(profile);
         widgets::messages(ui, &problems, &warnings);
         forms::contest(ui, profile);
-        widgets::card(ui, |ui| self.desktop(ui, state));
         if let Some(profile) = &mut state.profile {
             forms::team_and_site(ui, &mut profile.settings);
         }
         self.other_places(ui, state);
+    }
+
+    /// The page "Branding".
+    pub fn show_branding(&mut self, ui: &mut Ui, state: &mut AppState) {
+        if self.hub.busy() {
+            ui.disable();
+        }
+        self.follow(ui.ctx(), state);
+        if state.profile.is_some() {
+            widgets::card(ui, |ui| self.desktop(ui, state));
+        }
     }
 
     /// The page "Connectivity".

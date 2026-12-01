@@ -20,10 +20,15 @@ struct Step {
     blurb: &'static str,
 }
 
-const STEPS: [Step; 5] = [
+const STEPS: [Step; 8] = [
     Step {
         title: "Contest profile",
         hint: "Name, desktop, bookmarks",
+        blurb: "",
+    },
+    Step {
+        title: "Branding",
+        hint: "Desktop picture, welcome text, bookmarks",
         blurb: "",
     },
     Step {
@@ -37,8 +42,18 @@ const STEPS: [Step; 5] = [
         blurb: "",
     },
     Step {
-        title: "Make sticks",
-        hint: "Base image, erase and write USB",
+        title: "Base image",
+        hint: "The Keeper OS image to write",
+        blurb: "",
+    },
+    Step {
+        title: "Sticks to write",
+        hint: "Find the USB sticks",
+        blurb: "",
+    },
+    Step {
+        title: "Review and write",
+        hint: "Erase and write USB",
         blurb: "",
     },
     Step {
@@ -50,10 +65,14 @@ const STEPS: [Step; 5] = [
 
 /// The steps of the profile; leaving one of them saves.
 pub const CONTEST: usize = 0;
-pub const CONNECTIVITY: usize = 1;
-pub const RECORDING: usize = 2;
-pub const MAKE: usize = 3;
-pub const RETIRE: usize = 4;
+pub const BRANDING: usize = 1;
+pub const CONNECTIVITY: usize = 2;
+pub const RECORDING: usize = 3;
+/// The first of the three pages that make sticks: the base image, the sticks, the write.
+pub const MAKE: usize = 4;
+pub const STICKS: usize = 5;
+pub const WRITE: usize = 6;
+pub const RETIRE: usize = 7;
 
 pub struct Forge {
     pub state: AppState,
@@ -120,8 +139,9 @@ impl Forge {
     /// Retiring needs the Hub only, so a broken profile does not stand in its way.
     fn go(&mut self, target: usize, ctx: &egui::Context) {
         self.leave_failure.clear();
-        let saves =
-            target != RETIRE && (target > self.step || (target == MAKE && self.step != MAKE));
+        let saves = target != RETIRE
+            && (target > self.step
+                || (target >= MAKE && (self.step < MAKE || self.step == RETIRE)));
         if saves {
             match self.state.save_profile() {
                 Ok(path) => self.contest.sync_hub(ctx, &mut self.state, path),
@@ -251,8 +271,11 @@ impl Forge {
                     let seen = |at: usize| saved && self.visited[at];
                     let done = [
                         saved,
+                        seen(BRANDING),
                         seen(CONNECTIVITY),
                         seen(RECORDING),
+                        false,
+                        false,
                         self.state.written,
                         false,
                     ];
@@ -411,7 +434,7 @@ impl Forge {
         // A sync that failed after Continue is told on the way, so the profile's come first.
         let mut notices = self.contest.notices();
         match self.step {
-            MAKE => notices.extend(self.make.notices(false)),
+            MAKE | STICKS | WRITE => notices.extend(self.make.notices(false)),
             RETIRE => notices.extend(self.make.notices(true)),
             _ => {}
         }
@@ -456,13 +479,14 @@ impl Forge {
                             ui.spacing_mut().item_spacing.y = t.s.gap;
                             match self.step {
                                 CONTEST => self.contest.show(ui, &mut self.state),
+                                BRANDING => self.contest.show_branding(ui, &mut self.state),
                                 CONNECTIVITY => {
                                     self.contest.show_connectivity(ui, &mut self.state);
                                 }
                                 RECORDING => self.contest.show_recording(ui, &mut self.state),
-                                MAKE => {
-                                    self.make.show(ui, &mut self.state);
-                                }
+                                MAKE => self.make.show_image(ui, &mut self.state),
+                                STICKS => self.make.show_sticks(ui, &mut self.state),
+                                WRITE => self.make.show_write(ui, &mut self.state),
                                 _ => self.make.show_retire(ui, &self.state),
                             }
                         });
@@ -497,7 +521,7 @@ fn header(ui: &mut Ui, t: &Tokens, step: &Step) {
             let (weight, spacing, height) = if t.classic() {
                 (Weight::Regular, 0.0, 1.35)
             } else {
-                (Weight::Semibold, -0.03, 1.1)
+                (Weight::Semibold, -0.01, 1.25)
             };
             let format = TextFormat {
                 font_id: font(weight, t.s.h1),
@@ -704,5 +728,34 @@ mod tests {
         assert_eq!(forge.step, CONNECTIVITY);
         forge.go(RECORDING, &egui::Context::default());
         assert_eq!(forge.step, RECORDING);
+    }
+
+    #[test]
+    fn the_steps_are_the_eight_of_the_design_in_order() {
+        let titles: Vec<_> = STEPS.iter().map(|step| step.title).collect();
+        assert_eq!(STEPS.len(), RETIRE + 1);
+        assert_eq!(
+            [
+                titles[CONTEST],
+                titles[BRANDING],
+                titles[CONNECTIVITY],
+                titles[RECORDING]
+            ],
+            [
+                "Contest profile",
+                "Branding",
+                "Connectivity",
+                "Screen recording"
+            ]
+        );
+        assert_eq!(
+            [titles[MAKE], titles[STICKS], titles[WRITE], titles[RETIRE]],
+            [
+                "Base image",
+                "Sticks to write",
+                "Review and write",
+                "Retire sticks"
+            ]
+        );
     }
 }
