@@ -1,3 +1,7 @@
 # StrCpy is an NSIS instruction.
 [default.extend-identifiers]
 StrCpy = "StrCpy"
+
+# The changelog is generated and holds commit hashes.
+[files]
+extend-exclude = ["CHANGELOG.md"]
