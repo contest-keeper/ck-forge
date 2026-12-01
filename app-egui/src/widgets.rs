@@ -1103,6 +1103,15 @@ pub fn disk_row(
 /// The heading of a numbered step of a page (`.stephead`).
 pub fn step_head(ui: &mut Ui, number: u32, done: bool, name: &str, text: &str) {
     let t = tokens(ui.ctx());
+    if !t.classic() {
+        // The page already names its step; inside the panel only the section title stays.
+        let _ = (number, done);
+        ui.label(RichText::new(name).font(font(Weight::Semibold, 16.0)));
+        if !text.is_empty() {
+            hint(ui, text);
+        }
+        return;
+    }
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 14.0;
         let (rect, _) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::hover());
