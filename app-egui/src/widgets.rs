@@ -83,7 +83,13 @@ pub fn info(ui: &mut Ui, text: &str) -> Response {
 /// A card's title (`.card h2`).
 pub fn title(ui: &mut Ui, text: &str) -> Response {
     let t = tokens(ui.ctx());
-    paragraph(ui, text, Weight::Bold, t.s.h2, t.c.text, 1.35)
+    let response = paragraph(ui, text, Weight::Bold, t.s.h2, t.c.text, 1.35);
+    if !t.classic() {
+        // A line under the heading, so the sections of a page are easy to tell apart.
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+        ui.painter().rect_filled(rect, 0.0, t.c.line);
+    }
+    response
 }
 
 /// A title inside a card (`.card h3`).

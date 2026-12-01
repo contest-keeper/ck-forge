@@ -7,7 +7,7 @@ use ck_admin_core::{HostWifi, Profile};
 use ck_protocol::{Bookmark, Contest, Platform, RecordingMode, Settings, UploadMode, Wifi};
 use eframe::egui::{self, Align, Layout, Ui, vec2};
 
-use crate::theme::{Weight, font, tokens};
+use crate::theme::tokens;
 use crate::widgets::{self, Btn, Input, field};
 
 /// Text as it was typed, which is not always what the profile holds.
@@ -379,7 +379,13 @@ pub fn welcome_and_bookmarks(ui: &mut Ui, settings: &mut Settings) {
         },
     );
     ui.add_space(4.0);
-    widgets::subtitle(ui, "Bookmarks");
+    let mut add = false;
+    ui.horizontal(|ui| {
+        widgets::subtitle(ui, "Bookmarks");
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            add = icon_button(ui, Glyph::Plus, "Add a bookmark").clicked();
+        });
+    });
     widgets::hint(ui, "Click the home button to set the start page.");
     let mut remove = None;
     for at in 0..branding.bookmarks.len() {
@@ -405,7 +411,7 @@ pub fn welcome_and_bookmarks(ui: &mut Ui, settings: &mut Settings) {
         }
         branding.bookmarks.remove(at);
     }
-    if Btn::new("Add a bookmark").small().show(ui).clicked() {
+    if add {
         // Empty, for the admin to fill in; the check reports it until it has a title and a link.
         branding.bookmarks.push(Bookmark {
             title: String::new(),
@@ -423,6 +429,65 @@ fn is_home(home: Option<&str>, url: &str) -> bool {
 struct Row {
     remove: bool,
     toggle_home: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Glyph {
+    Trash,
+    Plus,
+}
+
+/// A square button with only an icon, named for screen readers and in a tooltip.
+fn icon_button(ui: &mut Ui, glyph: Glyph, label: &str) -> egui::Response {
+    let t = tokens(ui.ctx());
+    let size = t.s.button_small;
+    let (rect, response) = ui.allocate_exact_size(vec2(size, size), egui::Sense::click());
+    let radius = if t.classic() { 0 } else { t.s.radius };
+    let fill = if response.hovered() {
+        t.c.soft
+    } else {
+        egui::Color32::TRANSPARENT
+    };
+    let painter = ui.painter();
+    painter.rect_filled(rect, radius, fill);
+    painter.rect_stroke(
+        rect,
+        radius,
+        egui::Stroke::new(1.0, t.c.line_strong),
+        egui::StrokeKind::Inside,
+    );
+    let c = rect.center();
+    let stroke = egui::Stroke::new(1.5, t.c.text);
+    match glyph {
+        Glyph::Plus => {
+            painter.line_segment([c + vec2(-5.0, 0.0), c + vec2(5.0, 0.0)], stroke);
+            painter.line_segment([c + vec2(0.0, -5.0), c + vec2(0.0, 5.0)], stroke);
+        }
+        Glyph::Trash => {
+            painter.line_segment([c + vec2(-6.0, -4.0), c + vec2(6.0, -4.0)], stroke);
+            painter.add(egui::Shape::line(
+                vec![
+                    c + vec2(-2.0, -4.0),
+                    c + vec2(-2.0, -6.5),
+                    c + vec2(2.0, -6.5),
+                    c + vec2(2.0, -4.0),
+                ],
+                stroke,
+            ));
+            painter.rect_stroke(
+                egui::Rect::from_min_max(c + vec2(-4.5, -3.0), c + vec2(4.5, 6.5)),
+                1.0,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            painter.line_segment([c + vec2(-1.5, -0.5), c + vec2(-1.5, 4.0)], stroke);
+            painter.line_segment([c + vec2(1.5, -0.5), c + vec2(1.5, 4.0)], stroke);
+        }
+    }
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(label)
 }
 
 /// The house button: filled when the bookmark is the home page.
@@ -472,13 +537,7 @@ fn house(ui: &mut Ui, on: bool) -> egui::Response {
 /// House, title and address in the proportion 1 to 2, then the button.
 fn bookmark_row(ui: &mut Ui, bookmark: &mut Bookmark, home: bool) -> Row {
     let t = tokens(ui.ctx());
-    let remove = ui.painter().layout_no_wrap(
-        "Remove".to_owned(),
-        font(Weight::Semibold, t.rem(0.85)),
-        t.c.text,
-    );
-    // The padding of a small button.
-    let button = remove.size().x + 24.0;
+    let button = t.s.button_small;
     let third = (ui.available_width() - button - t.s.button_small - 3.0 * t.s.gap) / 3.0;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = t.s.gap;
@@ -493,7 +552,7 @@ fn bookmark_row(ui: &mut Ui, bookmark: &mut Bookmark, home: bool) -> Row {
             .width(2.0 * third)
             .show(ui);
         name_for_readers(ui, &url, "Bookmark address");
-        let remove = Btn::new("Remove").small().show(ui).clicked();
+        let remove = icon_button(ui, Glyph::Trash, "Remove bookmark").clicked();
         Row {
             remove,
             toggle_home,
@@ -559,7 +618,7 @@ pub fn connectivity(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
         }
     });
     widgets::card(ui, |ui| {
-        widgets::title(ui, "Wi-Fi");
+        widgets::title(ui, "Wi-Fi and Bluetooth");
         let hint = "WPA2 or open only. Password asked when writing. Use a name no other network \
                     at the venue has.";
         if text_field(ui, "Network name (SSID)", Some(hint), &mut typed.ssid).changed() {
@@ -572,6 +631,7 @@ pub fn connectivity(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
         if cfg!(windows) {
             host_wifi_ui(ui, settings, typed);
         }
+        widgets::check(ui, &mut settings.block_bluetooth, "Block Bluetooth");
         ui.horizontal(|ui| {
             widgets::check(
                 ui,
@@ -585,8 +645,7 @@ pub fn connectivity(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
         });
     });
     widgets::card(ui, |ui| {
-        widgets::title(ui, "Devices");
-        widgets::check(ui, &mut settings.block_bluetooth, "Block Bluetooth");
+        widgets::title(ui, "USB storage");
         widgets::check(
             ui,
             &mut settings.block_usb_storage,
