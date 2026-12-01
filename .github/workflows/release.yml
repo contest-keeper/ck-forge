@@ -122,7 +122,7 @@ jobs:
           TAG: ${{ needs.release-please.outputs.tag_name }}
           CK_UPDATE_PUBKEY: ${{ steps.key.outputs.pubkey }}
           CK_UPDATE_FEED: https://github.com/contest-keeper/ck-forge/releases/latest/download/update.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: forge-windows
           path: out/*
@@ -183,7 +183,7 @@ jobs:
         run: |
           cargo run --release --locked --manifest-path tools/update-signer/Cargo.toml -- sign mac/keeper-forge-macos-universal.dmg
           (cd mac && shasum -a 256 keeper-forge-macos-universal.dmg > SHA256SUMS-macos)
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: forge-macos
           path: mac/*
@@ -205,11 +205,11 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.release-please.outputs.tag_name }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: forge-windows
           path: out
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         if: needs.macos.result == 'success'
         with:
           name: forge-macos
@@ -223,7 +223,7 @@ jobs:
           cp mac/keeper-forge-macos-universal.dmg mac/SHA256SUMS-macos out/
         env:
           TAG: ${{ needs.release-please.outputs.tag_name }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: forge-release
           path: out/*
