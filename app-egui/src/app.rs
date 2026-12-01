@@ -26,42 +26,42 @@ const STEPS: [Step; 8] = [
     Step {
         title: "Contest",
         hint: "Name, desktop, bookmarks",
-        blurb: "",
+        blurb: "Name the profile and choose the contest it is for.",
     },
     Step {
         title: "Branding",
         hint: "Desktop picture, welcome text, bookmarks",
-        blurb: "",
+        blurb: "What contestants see on the desktop.",
     },
     Step {
         title: "Network",
         hint: "Sites, Wi-Fi, Bluetooth, USB",
-        blurb: "",
+        blurb: "Where sticks report, what they can reach and how they connect.",
     },
     Step {
         title: "Screen recording",
         hint: "Mode, upload, retention",
-        blurb: "",
+        blurb: "When sticks record the screen and how long recordings are kept.",
     },
     Step {
         title: "Base image",
         hint: "The Keeper OS image to write",
-        blurb: "",
+        blurb: "The Linux system to put on each stick.",
     },
     Step {
         title: "Sticks to write",
         hint: "Find the USB sticks",
-        blurb: "",
+        blurb: "Choose the USB sticks plugged into this computer.",
     },
     Step {
         title: "Review and write",
         hint: "Erase and write USB",
-        blurb: "",
+        blurb: "Check the choices, confirm, then erase and write.",
     },
     Step {
-        title: "Retire sticks",
+        title: "Retire old sticks",
         hint: "Old keys of rewritten sticks",
-        blurb: "",
+        blurb: "Keys issued to sticks you have written.",
     },
 ];
 
@@ -215,7 +215,7 @@ impl Forge {
         let window = ui.available_rect_before_wrap();
         self.sidebar(ui, &t);
         self.footer(ui, &t);
-        header(ui, &t, &STEPS[self.step]);
+        header(ui, &t, self.step);
         self.body(ui, &t);
         if t.classic() {
             // `.win`: light along the top and left, dark along the bottom and right.
@@ -355,7 +355,11 @@ impl Forge {
                         height += t.s.rem * 1.35;
                     }
                     ui.set_min_height(height);
-                    if self.step > CONTEST && Btn::new("Back").show(ui).clicked() {
+                    if self.step > CONTEST
+                        && Btn::new(if t.classic() { "Back" } else { "Previous" })
+                            .show(ui)
+                            .clicked()
+                    {
                         let back = if self.step == RETIRE {
                             self.before_retire.unwrap_or(MAKE)
                         } else {
@@ -377,13 +381,22 @@ impl Forge {
                     }
                     // The button takes its place first; the message gets what is left.
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if self.step < MAKE {
+                        let more = if t.classic() {
+                            self.step < MAKE
+                        } else {
+                            self.step < WRITE
+                        };
+                        if more {
                             let ready = self.state.profile.is_some();
-                            if Btn::new("Save and continue")
-                                .primary()
-                                .enabled(ready)
-                                .show(ui)
-                                .clicked()
+                            if Btn::new(if t.classic() {
+                                "Save and continue"
+                            } else {
+                                "Next"
+                            })
+                            .primary()
+                            .enabled(ready)
+                            .show(ui)
+                            .clicked()
                             {
                                 self.next(ui.ctx());
                             }
@@ -431,9 +444,9 @@ impl Forge {
                 });
         } else if self.step < MAKE {
             let text = match &self.state.profile_path {
-                None => "Not saved yet. Continue saves it.".to_owned(),
+                None => "Not saved yet. Next saves it.".to_owned(),
                 Some(_) if self.state.is_unsaved() => {
-                    "Unsaved changes. Continue saves them.".to_owned()
+                    "Unsaved changes. Next saves them.".to_owned()
                 }
                 Some(_) => "\u{2713}".to_owned(),
             };
@@ -531,7 +544,8 @@ fn side_foot_frame(t: &Tokens) -> Frame {
         .inner_margin(12)
 }
 
-fn header(ui: &mut Ui, t: &Tokens, step: &Step) {
+fn header(ui: &mut Ui, t: &Tokens, at: usize) {
+    let step = &STEPS[at];
     Panel::top("head")
         .resizable(false)
         .show_separator_line(false)
@@ -539,6 +553,22 @@ fn header(ui: &mut Ui, t: &Tokens, step: &Step) {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 4.0;
+            if !t.classic() {
+                // Where this is, as in the design: Keeper Forge > Create sticks > the step.
+                let place = if at == RETIRE {
+                    "Manage"
+                } else {
+                    "Create sticks"
+                };
+                widgets::paragraph(
+                    ui,
+                    &format!("Keeper Forge  \u{203a}  {place}  \u{203a}  {}", step.title),
+                    Weight::Regular,
+                    t.s.hint,
+                    t.c.muted,
+                    1.35,
+                );
+            }
             let (weight, spacing, height) = if t.classic() {
                 (Weight::Regular, 0.0, 1.35)
             } else {
@@ -551,14 +581,44 @@ fn header(ui: &mut Ui, t: &Tokens, step: &Step) {
                 line_height: Some(height * t.s.h1),
                 ..TextFormat::default()
             };
-            ui.label(LayoutJob::single_section(step.title.to_owned(), format));
+            ui.horizontal(|ui| {
+                ui.label(LayoutJob::single_section(step.title.to_owned(), format));
+                if !t.classic() && at < RETIRE {
+                    step_badge(ui, t, &format!("STEP {} OF {}", at + 1, RETIRE));
+                }
+            });
             if !step.blurb.is_empty() {
                 ui.scope(|ui| {
                     ui.set_max_width(600.0);
                     widgets::paragraph(ui, step.blurb, Weight::Regular, t.s.rem, t.c.muted, 1.5);
                 });
             }
+            if !t.classic() {
+                ui.add_space(8.0);
+                let (rect, _) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+                ui.painter().rect_filled(rect, 0.0, t.c.line);
+            }
         });
+}
+
+/// The grey "STEP 1 OF 7" label beside the title.
+fn step_badge(ui: &mut Ui, t: &Tokens, text: &str) {
+    let job = LayoutJob::single_section(
+        text.to_owned(),
+        TextFormat {
+            font_id: font(Weight::Bold, 11.0),
+            color: t.c.muted,
+            extra_letter_spacing: 0.33,
+            ..TextFormat::default()
+        },
+    );
+    let galley = ui.painter().layout_job(job);
+    let size = galley.size() + vec2(16.0, 6.0);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    ui.painter().rect_filled(rect, 3.0, t.c.pushed);
+    ui.painter()
+        .galley(rect.min + vec2(8.0, 3.0), galley, t.c.muted);
 }
 
 /// One step in the sidebar: its number, or a tick when done, its title and a hint.
@@ -945,7 +1005,7 @@ mod tests {
                 "Base image",
                 "Sticks to write",
                 "Review and write",
-                "Retire sticks"
+                "Retire old sticks"
             ]
         );
     }
