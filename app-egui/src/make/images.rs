@@ -17,6 +17,7 @@ use crate::make::apps_picker::Picker;
 use crate::make::format;
 use crate::make::progress::Bar;
 use crate::make::stick_job::Progress;
+use crate::theme::tokens;
 use crate::widgets::{self, Btn, Input, Tone};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -230,11 +231,69 @@ impl Screen {
     }
 
     pub fn show(&mut self, ui: &mut Ui, base: Option<&Path>, signed_in: bool, locked: bool) {
+        if !tokens(ui.ctx()).classic() {
+            self.show_modern(ui, base, signed_in, locked);
+            return;
+        }
         widgets::step_head(ui, 1, base.is_some(), "Base image", "");
         match base {
             Some(base) if self.method.is_none() => self.chosen_ui(ui, base, locked),
             _ => self.choices_ui(ui, base, signed_in, locked),
         }
+        if self.importing {
+            self.bar.show(ui);
+        }
+    }
+
+    /// The page as the design has it: the image in use, then the ways to get another one.
+    fn show_modern(&mut self, ui: &mut Ui, base: Option<&Path>, signed_in: bool, locked: bool) {
+        widgets::card(ui, |ui| {
+            widgets::title(ui, "Image in use");
+            match base {
+                Some(base) => {
+                    let full = base.display().to_string();
+                    let below = [full.as_str()];
+                    widgets::path_row(ui, &format::file_name(base), &below, |ui| {
+                        if base_exists(ui, base) {
+                            widgets::pill(ui, Tone::Ok, "Ready");
+                        } else {
+                            widgets::pill(ui, Tone::Error, "File not found");
+                        }
+                    });
+                }
+                None => {
+                    widgets::hint(ui, "No base image yet. Get one below.");
+                }
+            }
+        });
+        widgets::card(ui, |ui| {
+            widgets::title(ui, "Or get another image");
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let ways = [
+                    (Method::File, "Import file\u{2026}", true),
+                    (Method::Hub, "Download from Hub", signed_in),
+                    (Method::Build, "Create base image", true),
+                ];
+                for (method, label, possible) in ways {
+                    let on = self.method == Some(method);
+                    let button = Btn::new(label).enabled(!locked && possible);
+                    let clicked = button.show(ui).clicked();
+                    if clicked {
+                        self.method = if on { None } else { Some(method) };
+                    }
+                }
+            });
+            if !signed_in {
+                widgets::hint(ui, "Sign in to the Hub to download an image.");
+            }
+            match self.method {
+                Some(Method::Hub) => widgets::inner(ui, |ui| self.hub_ui(ui, signed_in, locked)),
+                Some(Method::File) => widgets::inner(ui, |ui| self.file_ui(ui, locked)),
+                Some(Method::Build) => widgets::inner(ui, |ui| self.build_ui(ui, locked)),
+                None => {}
+            }
+        });
         if self.importing {
             self.bar.show(ui);
         }

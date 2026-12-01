@@ -59,6 +59,30 @@ impl Panel {
         }
     }
 
+    /// The open panel, above `anchor`, for a control that is not the Settings button: the account
+    /// menu opens it. A press anywhere else, Escape or Done closes it.
+    pub fn show_above(&mut self, ui: &mut Ui, state: &mut AppState, anchor: Rect) {
+        if !self.open {
+            return;
+        }
+        let t = tokens(ui.ctx());
+        let done = Area::new(Id::unique("settings"))
+            .order(Order::Middle)
+            .pivot(eframe::egui::Align2::LEFT_BOTTOM)
+            .fixed_pos(anchor.left_top() - vec2(0.0, 8.0))
+            .show(ui.ctx(), |ui| self.panel(ui, &t, state, false));
+        let (done, panel) = (done.inner, done.response.rect);
+        let outside = ui.input(|input| {
+            input.events.iter().any(|event| {
+                matches!(event, Event::PointerButton { pos, pressed: true, .. }
+                    if !panel.contains(*pos) && !anchor.contains(*pos))
+            })
+        });
+        if done || outside || ui.input(|input| input.key_pressed(Key::Escape)) {
+            self.open = false;
+        }
+    }
+
     /// The panel itself. True when Done was pressed.
     fn panel(&mut self, ui: &mut Ui, t: &Tokens, state: &mut AppState, take_focus: bool) -> bool {
         let pad: i8 = if t.classic() { 12 } else { 16 };

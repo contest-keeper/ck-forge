@@ -6,13 +6,15 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 
 use ck_admin_core::{
-    HUB_URL, LoadedProfile, Profile, ProfileSummary, delete_profile, list_profiles,
-    load_hub_profile, new_profile_id, save_hub_profile, vault,
+    HUB_URL, HubContest, LoadedProfile, Profile, ProfileSummary, delete_profile, list_contests,
+    list_profiles, load_hub_profile, new_profile_id, save_hub_profile, vault,
 };
 
 /// What the profile editor has to do after a request ended.
 pub enum Outcome {
     Listed(Vec<ProfileSummary>),
+    /// The contests the organization keeps on the Hub.
+    Contests(Vec<HubContest>),
     /// A profile was downloaded into the Forge folder: edit it, from its file.
     Loaded(Box<LoadedProfile>),
     /// The profile as it was saved on the Hub and in its file.
@@ -76,6 +78,13 @@ impl Panel {
             // The window may be gone by now; then nobody needs the answer.
             let _ = sender.send(work().unwrap_or_else(Outcome::Failed));
             ctx.request_repaint();
+        });
+    }
+
+    /// Asks for the organization's contests, to choose one in the profile.
+    pub fn contests(&mut self, ctx: &eframe::egui::Context) {
+        self.start(ctx, || {
+            as_admin(|session| list_contests(HUB_URL, session)).map(Outcome::Contests)
         });
     }
 

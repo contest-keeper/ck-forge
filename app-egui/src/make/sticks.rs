@@ -329,6 +329,10 @@ impl Screen {
         {
             self.refresh(ui.ctx().clone());
         }
+        if !tokens(ui.ctx()).classic() {
+            self.show_modern(ui, idle);
+            return;
+        }
         widgets::title(ui, "Retire sticks");
         widgets::hint(
             ui,
@@ -386,6 +390,104 @@ impl Screen {
                 retire = self.other_ui(ui, idle).or(retire.take());
             },
         );
+        // A write may have started since the question was opened.
+        if let Some(id) = retire
+            && idle
+        {
+            self.retire(id, ui.ctx().clone());
+        }
+    }
+
+    /// The page as the design has it: one list of the sticks and their keys, each with Retire.
+    fn show_modern(&mut self, ui: &mut Ui, idle: bool) {
+        let mut retire = None;
+        // The sticks just rewritten come first, marked old; then every stick with a working key.
+        // Owned, so the list does not borrow the screen while the buttons change it.
+        let rows: Vec<(String, String, bool)> = {
+            let known: Vec<&HubStick> = self
+                .previous
+                .iter()
+                .chain(self.others.iter().flatten())
+                .collect();
+            let mut rows: Vec<(&HubStick, bool)> =
+                self.previous.iter().map(|s| (s, true)).collect();
+            rows.extend(self.open().into_iter().map(|s| (s, false)));
+            rows.into_iter()
+                .map(|(stick, old)| {
+                    let name = stick_name(stick, known.iter().copied());
+                    (name, stick.stick_id.clone(), old)
+                })
+                .collect()
+        };
+        widgets::card(ui, |ui| {
+            ui.horizontal(|ui| {
+                widgets::title(ui, "Issued sticks and keys");
+                ui.with_layout(
+                    eframe::egui::Layout::right_to_left(eframe::egui::Align::Center),
+                    |ui| {
+                        let label = if self.loading {
+                            "Refreshing\u{2026}"
+                        } else {
+                            "Refresh"
+                        };
+                        if Btn::new(label)
+                            .small()
+                            .enabled(idle && !self.loading)
+                            .show(ui)
+                            .clicked()
+                        {
+                            self.asking = None;
+                            self.refresh(ui.ctx().clone());
+                        }
+                    },
+                );
+            });
+            widgets::hint(
+                ui,
+                "Retire old keys after verifying rewritten sticks and finishing uploads. History stays in the Hub.",
+            );
+            if rows.is_empty() {
+                let text = if self.loading {
+                    "Loading sticks from the Hub\u{2026}"
+                } else {
+                    "No sticks with a working key."
+                };
+                widgets::hint(ui, text);
+            }
+            for (name, id, old) in rows {
+                widgets::path_row(ui, &name, &[id.as_str()], |ui| {
+                    if self.retired.contains(&id) {
+                        widgets::pill(ui, Tone::Ok, "Key retired");
+                        return;
+                    }
+                    let working = self.working.as_ref() == Some(&id);
+                    let label = if working {
+                        "Retiring\u{2026}"
+                    } else {
+                        "Retire"
+                    };
+                    if Btn::new(label).small().enabled(idle).show(ui).clicked() {
+                        self.failure.clear();
+                        self.asking = Some(id.clone());
+                    }
+                    if old {
+                        widgets::pill(ui, Tone::Warn, "Old");
+                    } else {
+                        widgets::pill(ui, Tone::Ok, "In use");
+                    }
+                });
+                if self.asking.as_ref() == Some(&id)
+                    && let Some(sure) = sure(ui, &name, idle)
+                {
+                    if sure {
+                        retire = Some(id.clone());
+                    } else {
+                        self.failure.clear();
+                    }
+                    self.asking = None;
+                }
+            }
+        });
         // A write may have started since the question was opened.
         if let Some(id) = retire
             && idle

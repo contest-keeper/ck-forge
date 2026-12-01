@@ -3,11 +3,11 @@
 
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
-use ck_admin_core::{HostWifi, Profile};
+use ck_admin_core::{HostWifi, HubContest, Profile};
 use ck_protocol::{Bookmark, Contest, Platform, RecordingMode, Settings, UploadMode, Wifi};
 use eframe::egui::{self, Align, Layout, Ui, vec2};
 
-use crate::theme::{Weight, font, tokens};
+use crate::theme::tokens;
 use crate::widgets::{self, Btn, Input, field};
 
 /// Text as it was typed, which is not always what the profile holds.
@@ -264,32 +264,112 @@ fn number_field(ui: &mut Ui, label: &str, hint: &str, held: String, apply: impl 
 }
 
 /// The card "Contest".
-pub fn contest(ui: &mut Ui, profile: &mut Profile) {
+pub fn contest(ui: &mut Ui, profile: &mut Profile, hub: Option<&[HubContest]>) {
     let was = (
         profile.settings.contest.platform,
         profile.settings.contest.contest_id.clone(),
     );
-    widgets::card(ui, |ui| {
-        widgets::title(ui, "Contest");
-        grid(ui, &[0, 1, 2, 3], |ui, at| match at {
-            0 => {
-                text_field(ui, "Profile name", Some("Only for you."), &mut profile.name);
-            }
-            1 => {
-                let hint = "Shown on the stick. Empty uses profile name.";
+    widgets::title(ui, "Contest");
+    // Signed in with contests on the Hub: choose one, and its judge and number follow from it.
+    let listed = hub.filter(|contests| !contests.is_empty());
+    grid(ui, &[0, 1], |ui, at| match at {
+        0 => {
+            text_field(ui, "Profile name", Some("Only for you."), &mut profile.name);
+        }
+        _ => {
+            if let Some(contests) = listed {
+                hub_contest_field(ui, &mut profile.settings.contest, contests);
+            } else {
+                let hint = if hub.is_some() {
+                    "No contests on the Hub yet. Add one on the Hub's Contests page."
+                } else {
+                    "Sign in to the Hub to choose one of its contests."
+                };
                 text_field(
                     ui,
-                    "Contest name",
+                    "Contest",
                     Some(hint),
                     &mut profile.settings.contest.name,
                 );
             }
-            2 => platform_field(ui, &mut profile.settings.contest),
+        }
+    });
+    if listed.is_none() {
+        // Without the Hub the judge and the number are typed, as before.
+        grid(ui, &[0, 1], |ui, at| match at {
+            0 => platform_field(ui, &mut profile.settings.contest),
             _ => contest_id(ui, &mut profile.settings.contest),
         });
-    });
+    }
     // The contest's page joins the bookmarks and becomes the home page, for the admin to change.
     ck_admin_core::follow_contest(profile, was.0, &was.1);
+}
+
+/// The contests of the Hub as a list to choose from. Choosing one sets the name, the judge and the
+/// contest number of the profile from the contest's first round.
+fn hub_contest_field(ui: &mut Ui, contest: &mut Contest, contests: &[HubContest]) {
+    // The name alone is not enough: a profile with the same name but another judge or number is
+    // not this contest until the admin chooses it, which sets the Hub's values.
+    let current = contests
+        .iter()
+        .position(|c| c.name == contest.name && round_matches(c, contest));
+    let mut chosen = current.unwrap_or(usize::MAX);
+    let mut options: Vec<(usize, &str)> = contests
+        .iter()
+        .enumerate()
+        .map(|(at, c)| (at, c.name.as_str()))
+        .collect();
+    if current.is_none() {
+        options.insert(0, (usize::MAX, "Choose a contest"));
+    }
+    let hint = match current.and_then(|at| contests[at].rounds.first()) {
+        Some(round) => format!("{}, contest {}.", judge_name(&round.judge), round.round_id),
+        None => "From the Hub. Its judge and number come with it.".to_owned(),
+    };
+    field(ui, "Contest", Some(&hint), None, |ui, id| {
+        widgets::select(ui, "hub-contest", &mut chosen, &options).labelled_by(id);
+    });
+    if current != Some(chosen).filter(|at| *at != usize::MAX) && chosen != usize::MAX {
+        let picked = &contests[chosen];
+        contest.name.clone_from(&picked.name);
+        match picked.rounds.first() {
+            Some(round) if round.judge == "vjudge" => {
+                contest.platform = Platform::Vjudge;
+                contest.contest_id = round.round_id.to_string();
+            }
+            Some(round) => {
+                contest.platform = Platform::Codeforces;
+                contest.contest_id = round.round_id.to_string();
+            }
+            None => {
+                contest.platform = Platform::Other;
+                contest.contest_id.clear();
+            }
+        }
+    }
+}
+
+/// Whether the profile already has the judge and number of the contest's first round.
+fn round_matches(hub: &HubContest, contest: &Contest) -> bool {
+    match hub.rounds.first() {
+        Some(round) => {
+            let platform = if round.judge == "vjudge" {
+                Platform::Vjudge
+            } else {
+                Platform::Codeforces
+            };
+            contest.platform == platform && contest.contest_id == round.round_id.to_string()
+        }
+        None => contest.platform == Platform::Other && contest.contest_id.is_empty(),
+    }
+}
+
+fn judge_name(judge: &str) -> &'static str {
+    if judge == "vjudge" {
+        "VJudge"
+    } else {
+        "Codeforces"
+    }
 }
 
 /// The judge the contest is on. A platform an older profile has is kept in the list.
@@ -381,7 +461,13 @@ pub fn welcome_and_bookmarks(ui: &mut Ui, settings: &mut Settings) {
         },
     );
     ui.add_space(4.0);
-    widgets::subtitle(ui, "Bookmarks");
+    let mut add = false;
+    ui.horizontal(|ui| {
+        widgets::subtitle(ui, "Bookmarks");
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            add = icon_button(ui, Glyph::Plus, "Add a bookmark").clicked();
+        });
+    });
     widgets::hint(ui, "Click the home button to set the start page.");
     let mut remove = None;
     for at in 0..branding.bookmarks.len() {
@@ -407,7 +493,7 @@ pub fn welcome_and_bookmarks(ui: &mut Ui, settings: &mut Settings) {
         }
         branding.bookmarks.remove(at);
     }
-    if Btn::new("Add a bookmark").small().show(ui).clicked() {
+    if add {
         // Empty, for the admin to fill in; the check reports it until it has a title and a link.
         branding.bookmarks.push(Bookmark {
             title: String::new(),
@@ -425,6 +511,65 @@ fn is_home(home: Option<&str>, url: &str) -> bool {
 struct Row {
     remove: bool,
     toggle_home: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Glyph {
+    Trash,
+    Plus,
+}
+
+/// A square button with only an icon, named for screen readers and in a tooltip.
+fn icon_button(ui: &mut Ui, glyph: Glyph, label: &str) -> egui::Response {
+    let t = tokens(ui.ctx());
+    let size = t.s.button_small;
+    let (rect, response) = ui.allocate_exact_size(vec2(size, size), egui::Sense::click());
+    let radius = if t.classic() { 0 } else { t.s.radius };
+    let fill = if response.hovered() {
+        t.c.soft
+    } else {
+        egui::Color32::TRANSPARENT
+    };
+    let painter = ui.painter();
+    painter.rect_filled(rect, radius, fill);
+    painter.rect_stroke(
+        rect,
+        radius,
+        egui::Stroke::new(1.0, t.c.line_strong),
+        egui::StrokeKind::Inside,
+    );
+    let c = rect.center();
+    let stroke = egui::Stroke::new(1.5, t.c.text);
+    match glyph {
+        Glyph::Plus => {
+            painter.line_segment([c + vec2(-5.0, 0.0), c + vec2(5.0, 0.0)], stroke);
+            painter.line_segment([c + vec2(0.0, -5.0), c + vec2(0.0, 5.0)], stroke);
+        }
+        Glyph::Trash => {
+            painter.line_segment([c + vec2(-6.0, -4.0), c + vec2(6.0, -4.0)], stroke);
+            painter.add(egui::Shape::line(
+                vec![
+                    c + vec2(-2.0, -4.0),
+                    c + vec2(-2.0, -6.5),
+                    c + vec2(2.0, -6.5),
+                    c + vec2(2.0, -4.0),
+                ],
+                stroke,
+            ));
+            painter.rect_stroke(
+                egui::Rect::from_min_max(c + vec2(-4.5, -3.0), c + vec2(4.5, 6.5)),
+                1.0,
+                stroke,
+                egui::StrokeKind::Inside,
+            );
+            painter.line_segment([c + vec2(-1.5, -0.5), c + vec2(-1.5, 4.0)], stroke);
+            painter.line_segment([c + vec2(1.5, -0.5), c + vec2(1.5, 4.0)], stroke);
+        }
+    }
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(label)
 }
 
 /// The house button: filled when the bookmark is the home page.
@@ -474,13 +619,7 @@ fn house(ui: &mut Ui, on: bool) -> egui::Response {
 /// House, title and address in the proportion 1 to 2, then the button.
 fn bookmark_row(ui: &mut Ui, bookmark: &mut Bookmark, home: bool) -> Row {
     let t = tokens(ui.ctx());
-    let remove = ui.painter().layout_no_wrap(
-        "Remove".to_owned(),
-        font(Weight::Semibold, t.rem(0.85)),
-        t.c.text,
-    );
-    // The padding of a small button.
-    let button = remove.size().x + 24.0;
+    let button = t.s.button_small;
     let third = (ui.available_width() - button - t.s.button_small - 3.0 * t.s.gap) / 3.0;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = t.s.gap;
@@ -495,7 +634,7 @@ fn bookmark_row(ui: &mut Ui, bookmark: &mut Bookmark, home: bool) -> Row {
             .width(2.0 * third)
             .show(ui);
         name_for_readers(ui, &url, "Bookmark address");
-        let remove = Btn::new("Remove").small().show(ui).clicked();
+        let remove = icon_button(ui, Glyph::Trash, "Remove bookmark").clicked();
         Row {
             remove,
             toggle_home,
@@ -561,7 +700,7 @@ pub fn connectivity(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
         }
     });
     widgets::card(ui, |ui| {
-        widgets::title(ui, "Wi-Fi");
+        widgets::title(ui, "Wi-Fi and Bluetooth");
         let hint = "WPA2 or open only. Password asked when writing. Use a name no other network \
                     at the venue has.";
         if text_field(ui, "Network name (SSID)", Some(hint), &mut typed.ssid).changed() {
@@ -574,6 +713,7 @@ pub fn connectivity(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
         if cfg!(windows) {
             host_wifi_ui(ui, settings, typed);
         }
+        widgets::check(ui, &mut settings.block_bluetooth, "Block Bluetooth");
         ui.horizontal(|ui| {
             widgets::check(
                 ui,
@@ -587,8 +727,7 @@ pub fn connectivity(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
         });
     });
     widgets::card(ui, |ui| {
-        widgets::title(ui, "Devices");
-        widgets::check(ui, &mut settings.block_bluetooth, "Block Bluetooth");
+        widgets::title(ui, "USB storage");
         widgets::check(
             ui,
             &mut settings.block_usb_storage,
@@ -740,5 +879,26 @@ mod tests {
         assert!(!is_home(Some("https://a.example"), "https://b.example"));
         assert!(!is_home(Some(""), ""));
         assert!(!is_home(None, "https://a.example"));
+    }
+
+    #[test]
+    fn a_contest_with_the_same_name_but_another_judge_is_not_the_chosen_one() {
+        let hub = HubContest {
+            name: "Finals".to_owned(),
+            rounds: vec![ck_admin_core::HubRound {
+                judge: "vjudge".to_owned(),
+                round_id: 200,
+            }],
+        };
+        let mut contest = Contest {
+            name: "Finals".to_owned(),
+            platform: Platform::Codeforces,
+            contest_id: "100".to_owned(),
+            ..Contest::default()
+        };
+        assert!(!round_matches(&hub, &contest));
+        contest.platform = Platform::Vjudge;
+        contest.contest_id = "200".to_owned();
+        assert!(round_matches(&hub, &contest));
     }
 }
