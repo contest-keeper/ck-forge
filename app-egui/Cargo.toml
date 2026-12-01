@@ -30,10 +30,10 @@ ck-admin-core = { path = "../crates/ck-admin-core" }
 ck-writer = { path = "../crates/ck-writer" }
 ck-protocol = { git = "https://github.com/contest-keeper/ck-protocol", rev = "e3958239d7d61e18fefaa08f5ef15432144b9095", version = "0.1.0" }
 eframe = { version = "0.37", default-features = false, features = ["clipboard", "default_fonts", "glow", "wayland", "x11"] }
-base64 = "0.22.1"
+base64 = "0.23.1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "ico"] }
 open = "5"
-minisign-verify = "0.2.5"
+minisign-verify = "0.3.0"
 semver = "1.0.28"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
@@ -43,7 +43,7 @@ time = { version = "0.3.47", default-features = false, features = ["std", "local
 
 [dev-dependencies]
 egui_kittest = { version = "0.37.0", features = ["wgpu"] }
-minisign = "0.7"
+minisign = "0.10"
 tempfile = "3.27.0"
 
 [profile.dev.package.sha2]

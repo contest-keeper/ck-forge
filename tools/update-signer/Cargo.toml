@@ -24,10 +24,10 @@ todo = "warn"
 print_stdout = "warn"
 
 [dependencies]
-base64 = "0.22.1"
+base64 = "0.23.1"
 # The version `tauri signer` uses: 0.7.4 and later of 0.7 skip the key derivation for an empty
 # password, so they cannot read the key that is already in use.
-minisign = "0.9.1"
+minisign = "0.10.0"
 
 [dev-dependencies]
-minisign-verify = "0.2.5"
+minisign-verify = "0.3.0"
