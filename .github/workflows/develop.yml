@@ -162,7 +162,7 @@ jobs:
         shell: bash
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: forge-windows
           path: out/*
@@ -217,7 +217,7 @@ jobs:
       - name: Sign the disk image for the updater
         run: |
           cargo run --release --locked --manifest-path tools/update-signer/Cargo.toml -- sign mac/keeper-forge-macos-universal.dmg
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: forge-macos
           path: mac/*
@@ -235,11 +235,11 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: forge-windows
           path: out
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         if: needs.macos.result == 'success'
         with:
           name: forge-macos
@@ -255,7 +255,7 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
       # The feed that earlier previews of this window still read.
       - run: cp out/update.json out/update-egui.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: forge-release
           path: out/*
