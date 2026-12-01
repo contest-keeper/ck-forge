@@ -271,6 +271,12 @@ impl Forge {
                         .show_separator_line(false)
                         .frame(Frame::new().inner_margin(Margin::symmetric(0, 6)))
                         .show(ui, |ui| {
+                            // An update that was put off stays one click away, not only in the menu.
+                            if self.update.waiting_offer()
+                                && crate::side::account::update_row(ui, t).clicked()
+                            {
+                                self.update.reopen();
+                            }
                             let signed_in = self.state.hub_email.is_some();
                             let row = retire_row(ui, self.step == RETIRE, signed_in);
                             if row.clicked() {

@@ -249,6 +249,45 @@ fn menu_contents(
     acted
 }
 
+/// "Update available", above the Retire item of the sidebar, while an update was put off.
+pub fn update_row(ui: &mut Ui, t: &Tokens) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Update available"));
+    let fill = if response.hovered() {
+        t.c.accent
+    } else {
+        t.c.accent_soft
+    };
+    let ink = if response.hovered() {
+        t.c.accent_text
+    } else {
+        t.c.selected_text
+    };
+    ui.painter().rect_filled(rect, t.s.radius, fill);
+    paint_icon(
+        ui,
+        Icon::Download,
+        pos2(rect.left() + 20.0, rect.center().y),
+        ink,
+    );
+    ui.painter().text(
+        pos2(rect.left() + 40.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        "Update available",
+        font(Weight::Semibold, 14.0),
+        ink,
+    );
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            rect,
+            t.s.radius,
+            Stroke::new(2.0, t.c.accent),
+            StrokeKind::Inside,
+        );
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 /// One row of the menu: an icon and a label, 32 points high.
 fn row(ui: &mut Ui, t: &Tokens, icon: Icon, label: &str) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
