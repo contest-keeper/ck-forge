@@ -450,8 +450,14 @@ fn opening<R>(
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
     response.widget_info(|| WidgetInfo::labeled(Role::DisclosureTriangle, true, summary));
     let mut left = rect.left();
-    if triangle {
-        let at = pos2(rect.left() + 5.0, rect.center().y);
+    // A card's title has no triangle at its left, so a closed card gets one at its right edge:
+    // without it the card looks empty rather than openable.
+    let at = if triangle {
+        pos2(rect.left() + 5.0, rect.center().y)
+    } else {
+        pos2(rect.right() - 6.0, rect.center().y)
+    };
+    {
         let points = if open {
             vec![
                 at + vec2(-4.5, -3.0),
@@ -465,8 +471,11 @@ fn opening<R>(
                 at + vec2(-3.0, 4.5),
             ]
         };
+        let ink = if triangle { t.c.text } else { t.c.muted };
         ui.painter()
-            .add(egui::Shape::convex_polygon(points, t.c.text, Stroke::NONE));
+            .add(egui::Shape::convex_polygon(points, ink, Stroke::NONE));
+    }
+    if triangle {
         left += 17.0;
     }
     let at = pos2(left, rect.center().y - galley.size().y / 2.0);

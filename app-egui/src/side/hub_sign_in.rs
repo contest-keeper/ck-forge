@@ -518,7 +518,7 @@ fn describe(pushed: &Pushed) -> String {
 fn instructions(url: &str) -> String {
     let page = url.strip_prefix("https://").unwrap_or(url);
     format!(
-        "Your browser opens {page} with this code filled in. Check that it is the code shown here,          then choose Yes. If nothing opens, go to {page} yourself, type the code below and choose Yes."
+        "Your browser opens {page} with this code filled in. Check that it is the code shown here, then choose Yes. If nothing opens, go to {page} yourself, type the code below and choose Yes."
     )
 }
 
