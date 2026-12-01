@@ -278,12 +278,14 @@ pub fn update_row(ui: &mut Ui, t: &Tokens) -> egui::Response {
         ink,
     );
     if response.has_focus() {
-        ui.painter().rect_stroke(
-            rect,
-            t.s.radius,
-            Stroke::new(2.0, t.c.accent),
-            StrokeKind::Inside,
-        );
+        // On the accent fill of a hovered row an accent outline would vanish.
+        let ring = if response.hovered() {
+            t.c.text
+        } else {
+            t.c.accent
+        };
+        ui.painter()
+            .rect_stroke(rect, t.s.radius, Stroke::new(2.0, ring), StrokeKind::Inside);
     }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
