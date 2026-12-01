@@ -325,7 +325,7 @@ fn paint_button(ui: &Ui, t: &Tokens, response: &Response, kind: Kind, enabled: b
     let (mut fill, mut ink, edge) = match kind {
         Kind::Normal => (if hovered { c.line } else { c.soft }, c.text, c.line),
         Kind::Primary => (c.accent, c.accent_text, Color32::TRANSPARENT),
-        Kind::Danger => (c.danger_solid, Color32::WHITE, Color32::TRANSPARENT),
+        Kind::Danger => (c.danger_solid, c.on_danger, Color32::TRANSPARENT),
     };
     if hovered && kind != Kind::Normal {
         fill = fill.lerp_to_gamma(Color32::WHITE, 0.08);

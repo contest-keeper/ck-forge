@@ -102,6 +102,12 @@ impl Page {
             .as_ref()
             .map_or("", |profile| profile.name.as_str());
         let dev = state.dev_tools();
+        let network = state
+            .profile
+            .as_ref()
+            .and_then(|profile| profile.settings.wifi.as_ref())
+            .map(|wifi| wifi.ssid.as_str());
+        self.write.rebind(network, dev);
         widgets::card(ui, |ui| self.write.erase_ui(ui, name, locked));
         self.write.dialog_ui(ui.ctx());
         // Where the window cannot write sticks, this is the only write from the saved profile.

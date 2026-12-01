@@ -59,6 +59,8 @@ pub struct Colors {
     pub danger_bg: Color32,
     pub danger_line: Color32,
     pub danger_solid: Color32,
+    /// The label on `danger_solid`: dark on the light red of Modern Dark, so it keeps its contrast.
+    pub on_danger: Color32,
     pub input_bg: Color32,
     /// Classic: the ticked disk row.
     pub selected: Color32,
@@ -169,6 +171,7 @@ fn modern(mode: Mode) -> Colors {
         danger_bg: pick(0x00ff_e6e3, 0x0047_2020),
         danger_line: danger_text,
         danger_solid: pick(0x00b3_2322, 0x00f8_7e79),
+        on_danger: pick(0x00ff_ffff, 0x001e_0708),
         input_bg: pick(0x00ff_ffff, 0x0014_161b),
         selected: pick(0x00d5_f4f2, 0x0012_3736),
         selected_text: pick(0x0000_504e, 0x008f_e7e2),
@@ -207,6 +210,7 @@ fn classic(mode: Mode) -> Colors {
         danger_bg: pick(0x00ff_ffe1, 0x003a_1414),
         danger_line: danger,
         danger_solid: hex(0x00a0_0000),
+        on_danger: Color32::WHITE,
         input_bg: pick(0x00ff_ffff, 0x000d_0d0d),
         selected: pick(0x000b_2545, 0x000f_5f63),
         selected_text: hex(0x00ff_ffff),
