@@ -318,7 +318,13 @@ impl Screen {
             State::SigningIn => self.waiting(ui),
             State::Ended(ended) => status(ui, ended.text(), ended != Ended::Cancelled),
             State::Failed(why) => status(ui, &why, true),
-            _ => {}
+            // Whether the registry reached the Hub stays visible after the sign-in, as in Classic.
+            State::SignedIn(_) => {
+                if let Some(registry) = &self.registry {
+                    status(ui, &format!("Registry: {registry}"), false);
+                }
+            }
+            State::SignedOut => {}
         }
     }
 

@@ -58,6 +58,9 @@ pub struct Banner {
     /// The update that was offered, kept while it downloads or after it failed: a mandatory one
     /// keeps the window blocked and any one can be tried again.
     pending: Option<Available>,
+    /// The update that was put off with Later: the account menu can bring it back. A skipped
+    /// version is not kept here.
+    deferred: Option<Available>,
     /// Why the last try failed.
     failure: String,
     /// The profile could not be saved: pressing the button again updates and drops the edits.
@@ -77,6 +80,7 @@ impl Default for Banner {
         Self {
             state: State::Quiet,
             pending: None,
+            deferred: None,
             failure: String::new(),
             unsaved: false,
             shown: false,
@@ -116,12 +120,13 @@ impl Banner {
 
     /// An update was found and is not on screen now: the account menu can bring it back.
     pub fn waiting_offer(&self) -> bool {
-        self.pending.is_some() && matches!(self.state, State::Quiet)
+        self.deferred.is_some() && matches!(self.state, State::Quiet)
     }
 
     /// Puts the dialog of the update that was found back on screen.
     pub fn reopen(&mut self) {
-        if self.pending.is_some() {
+        if let Some(update) = self.deferred.take() {
+            self.pending = Some(update);
             self.state = State::Offer;
             self.put_off = None;
         }
@@ -163,6 +168,7 @@ impl Banner {
                         *version == update.version && Instant::now() < *until
                     });
                 if !waiting && update::worth_offering(&update, skipped.as_deref()) {
+                    self.deferred = None;
                     self.pending = Some(update);
                     self.state = State::Offer;
                 }
@@ -206,8 +212,10 @@ impl Banner {
                 |ui| self.footer(ui, &update, app.busy),
             );
             // The close button does what Later does, and a mandatory update has none.
-            body.or(foot)
-                .or((closed && !update.mandatory).then_some(Act::Later))
+            body.or(foot).or((closed
+                && !update.mandatory
+                && !matches!(self.state, State::Downloading(..)))
+            .then_some(Act::Later))
         };
         // A page's own dialog that opens later must not end up over a mandatory update.
         ctx.move_to_top(LayerId::new(Order::Foreground, Id::unique("update")));
@@ -223,6 +231,7 @@ impl Banner {
                         let _ = update::remember_skipped(folder, &update.version);
                     }
                     self.later();
+                    self.deferred = None;
                 }
             }
             Some(Act::Later) => self.later(),
@@ -246,6 +255,7 @@ impl Banner {
             return;
         }
         self.state = State::Quiet;
+        self.deferred.clone_from(&self.pending);
         self.put_off = self
             .pending
             .take()
@@ -535,6 +545,19 @@ mod tests {
         harness.state_mut().update = Banner::offering(true);
         harness.run_steps(4);
         assert_eq!(harness.state().step, CONTEST);
+    }
+
+    #[test]
+    fn an_update_put_off_can_be_brought_back_and_a_skipped_one_cannot() {
+        let mut banner = Banner::offering(false);
+        banner.later();
+        assert!(banner.waiting_offer());
+        banner.reopen();
+        assert!(!banner.waiting_offer());
+        assert!(banner.pending.is_some());
+        banner.later();
+        banner.deferred = None;
+        assert!(!banner.waiting_offer());
     }
 
     #[test]

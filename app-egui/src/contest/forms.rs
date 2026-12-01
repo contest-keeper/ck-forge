@@ -308,7 +308,11 @@ pub fn contest(ui: &mut Ui, profile: &mut Profile, hub: Option<&[HubContest]>) {
 /// The contests of the Hub as a list to choose from. Choosing one sets the name, the judge and the
 /// contest number of the profile from the contest's first round.
 fn hub_contest_field(ui: &mut Ui, contest: &mut Contest, contests: &[HubContest]) {
-    let current = contests.iter().position(|c| c.name == contest.name);
+    // The name alone is not enough: a profile with the same name but another judge or number is
+    // not this contest until the admin chooses it, which sets the Hub's values.
+    let current = contests
+        .iter()
+        .position(|c| c.name == contest.name && round_matches(c, contest));
     let mut chosen = current.unwrap_or(usize::MAX);
     let mut options: Vec<(usize, &str)> = contests
         .iter()
@@ -342,6 +346,21 @@ fn hub_contest_field(ui: &mut Ui, contest: &mut Contest, contests: &[HubContest]
                 contest.contest_id.clear();
             }
         }
+    }
+}
+
+/// Whether the profile already has the judge and number of the contest's first round.
+fn round_matches(hub: &HubContest, contest: &Contest) -> bool {
+    match hub.rounds.first() {
+        Some(round) => {
+            let platform = if round.judge == "vjudge" {
+                Platform::Vjudge
+            } else {
+                Platform::Codeforces
+            };
+            contest.platform == platform && contest.contest_id == round.round_id.to_string()
+        }
+        None => contest.platform == Platform::Other && contest.contest_id.is_empty(),
     }
 }
 
@@ -860,5 +879,26 @@ mod tests {
         assert!(!is_home(Some("https://a.example"), "https://b.example"));
         assert!(!is_home(Some(""), ""));
         assert!(!is_home(None, "https://a.example"));
+    }
+
+    #[test]
+    fn a_contest_with_the_same_name_but_another_judge_is_not_the_chosen_one() {
+        let hub = HubContest {
+            name: "Finals".to_owned(),
+            rounds: vec![ck_admin_core::HubRound {
+                judge: "vjudge".to_owned(),
+                round_id: 200,
+            }],
+        };
+        let mut contest = Contest {
+            name: "Finals".to_owned(),
+            platform: Platform::Codeforces,
+            contest_id: "100".to_owned(),
+            ..Contest::default()
+        };
+        assert!(!round_matches(&hub, &contest));
+        contest.platform = Platform::Vjudge;
+        contest.contest_id = "200".to_owned();
+        assert!(round_matches(&hub, &contest));
     }
 }
