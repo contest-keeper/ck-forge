@@ -12,6 +12,7 @@ pub mod write;
 use eframe::egui::{Context, Ui};
 
 use crate::state::AppState;
+use crate::theme::{Weight, tokens};
 use crate::widgets::{self, Tone};
 
 #[derive(Default)]
@@ -108,6 +109,7 @@ impl Page {
             .and_then(|profile| profile.settings.wifi.as_ref())
             .map(|wifi| wifi.ssid.as_str());
         self.write.rebind(network, dev);
+        self.review_card(ui, state);
         widgets::card(ui, |ui| self.write.erase_ui(ui, name, locked));
         self.write.dialog_ui(ui.ctx());
         // Where the window cannot write sticks, this is the only write from the saved profile.
@@ -119,6 +121,56 @@ impl Page {
             };
             widgets::details(ui, title, |ui| self.write.file_ui(ui, locked));
         }
+    }
+
+    /// What is about to be written, as the design lists it, so the admin can check before erasing.
+    fn review_card(&self, ui: &mut Ui, state: &AppState) {
+        let Some(profile) = state.profile.as_ref() else {
+            return;
+        };
+        let base = state
+            .base_path()
+            .map_or_else(|| "None chosen".to_owned(), format::file_name);
+        let wifi = profile
+            .settings
+            .wifi
+            .as_ref()
+            .map_or_else(|| "None (wired)".to_owned(), |wifi| wifi.ssid.clone());
+        let sticks = self.write.chosen.len();
+        let items = [
+            ("Profile", profile.name.clone()),
+            ("Contest", profile.settings.contest.name.clone()),
+            ("Base image", base),
+            ("Wi-Fi", wifi),
+            (
+                "Sticks",
+                if sticks == 0 {
+                    "None selected".to_owned()
+                } else {
+                    format!("{sticks} selected")
+                },
+            ),
+        ];
+        widgets::card(ui, |ui| {
+            widgets::title(ui, "Review");
+            widgets::hint(ui, "Go back to a step to change anything.");
+            for pair in items.chunks(2) {
+                ui.columns(2, |columns| {
+                    for (column, (label, value)) in columns.iter_mut().zip(pair) {
+                        widgets::hint(column, label);
+                        let shown = if value.is_empty() { "Not set" } else { value };
+                        widgets::paragraph(
+                            column,
+                            shown,
+                            Weight::Semibold,
+                            14.0,
+                            tokens(column.ctx()).c.text,
+                            1.35,
+                        );
+                    }
+                });
+            }
+        });
     }
 
     fn profile_note(ui: &mut Ui, state: &AppState) {
