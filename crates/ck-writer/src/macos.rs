@@ -39,7 +39,7 @@ fn diskutil(args: &[&str]) -> Result<Vec<u8>, String> {
     let output = Command::new(DISKUTIL)
         .args(args)
         .output()
-        .map_err(|e| format!("could not start diskutil: {e}"))?;
+        .map_err(|e| format!("The program diskutil could not be started: {e}"))?;
     if output.status.success() {
         Ok(output.stdout)
     } else {
@@ -66,14 +66,17 @@ fn prepare_with(run: Run<'_>, chosen: &Disk) -> Result<(), String> {
     // A disk that is not the one that was listed is never touched.
     let now = list_with(run).map_err(|e| e.to_string())?;
     if !now.iter().any(|disk| disk == chosen) {
-        return Err("the disk changed since it was listed; list the disks again".to_owned());
+        return Err(
+            "The disk has changed since it was listed. Please list the disks again.".to_owned(),
+        );
     }
     let node = format!("/dev/disk{}", chosen.number);
     run(&["unmountDisk", &node]).map(|_| ())
 }
 
 fn read<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, Error> {
-    plist::from_bytes(bytes).map_err(|e| Error::Listing(format!("unreadable diskutil answer: {e}")))
+    plist::from_bytes(bytes)
+        .map_err(|e| Error::Listing(format!("diskutil returned an unreadable response: {e}")))
 }
 
 #[derive(Deserialize)]

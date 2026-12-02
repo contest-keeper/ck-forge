@@ -60,7 +60,7 @@ enum Lookup {
 
 /// Asks the Hub for its sticks.
 fn hub_sticks() -> Result<Vec<HubStick>, String> {
-    let session = vault::load().ok_or_else(|| "sign in to the Hub first".to_owned())?;
+    let session = vault::load().ok_or_else(|| "Please sign in to the Hub first.".to_owned())?;
     list_sticks(HUB_URL, &session).map_err(|e| e.to_string())
 }
 
@@ -540,7 +540,7 @@ impl Screen {
     /// Starts the write on its own thread.
     fn start(&mut self, target: Target, before: Vec<HubStick>, retire: bool, ctx: &Context) {
         let Some(request) = self.request(target) else {
-            "Choose the base image and save the profile first".clone_into(&mut self.failure);
+            "Please choose a base image and save the profile first.".clone_into(&mut self.failure);
             return;
         };
         let disks = request.disks.len();
@@ -604,7 +604,7 @@ impl Screen {
         if !self.ready() {
             widgets::hint(
                 ui,
-                "Choose a base image first, so Forge can check that the sticks are big enough.",
+                "Please choose a base image first, so that Forge can check that the sticks are large enough.",
             );
         }
         if self.listing {
@@ -624,6 +624,13 @@ impl Screen {
         }
     }
 
+    /// What every page that offers a write must do first: drop a password typed for another
+    /// network, and withdraw the virtual-disk allowance when the developer tools are off.
+    pub fn rebind(&mut self, network: Option<&str>, dev: bool) {
+        self.bind_password(network);
+        self.allow_virtual &= dev;
+    }
+
     /// While the old keys are not known: that the Hub is asked, or why it could not be.
     fn lookup_ui(&mut self, ui: &mut Ui) {
         match &self.lookup {
@@ -635,8 +642,9 @@ impl Screen {
                 );
             }
             Lookup::Failed(why) => {
-                let text =
-                    format!("Forge could not check which sticks these disks held before: {why}");
+                let text = format!(
+                    "Forge could not check which sticks these disks previously held: {why}"
+                );
                 widgets::note(ui, Tone::Error, &text);
                 ui.horizontal(|ui| {
                     if Btn::new("Check again").small().show(ui).clicked() {
@@ -657,7 +665,7 @@ impl Screen {
             widgets::field(
                 ui,
                 &format!("Wi-Fi password for \u{201c}{network}\u{201d}"),
-                Some("Written to the sticks and kept encrypted in the Hub for this profile; never shown again. Leave empty to use the saved one."),
+                Some("The password is written to the sticks and kept encrypted in the Hub for this profile. It is never shown again. Leave empty to use the saved password."),
                 None,
                 |ui, label| {
                     // Not while this PC is asked: its answer would replace what is typed.
@@ -723,13 +731,13 @@ impl Screen {
             widgets::note(
                 ui,
                 Tone::Error,
-                "Sign in to the Hub (bottom left) — this image requires signed settings.",
+                "Please sign in to the Hub (bottom left). This image requires signed settings.",
             );
         } else if self.email.is_none() {
             widgets::note(
                 ui,
                 Tone::Warn,
-                "Not signed in to the Hub. Sticks will use a static key on disk until you sign in.",
+                "You are not signed in to the Hub. Sticks will use a static key on disk until you sign in.",
             );
         } else if self.support.enrolment == Some(false) && self.base.is_some() {
             widgets::note(
@@ -791,7 +799,7 @@ impl Screen {
             }
         });
         if shown == 0 && self.has_listed && !self.listing {
-            widgets::hint(ui, "No removable USB sticks found.");
+            widgets::hint(ui, "No removable USB sticks were found.");
         }
     }
 
@@ -808,7 +816,7 @@ impl Screen {
         if !CAN_WRITE {
             self.command_ui(ui);
         } else if self.chosen.is_empty() {
-            widgets::hint(ui, "Choose at least one stick above.");
+            widgets::hint(ui, "Please select at least one stick above.");
         } else {
             self.summary_ui(ui, profile);
             widgets::danger_zone(ui, |ui| self.danger_ui(ui, locked));
@@ -921,14 +929,14 @@ impl Screen {
         widgets::note(
             ui,
             Tone::Error,
-            "Do not unplug the sticks or close this window until the write is finished.",
+            "Please do not unplug the sticks or close this window until the write has finished.",
         );
         job.bar.show(ui);
         let cancelling = job.cancel.load(Ordering::Relaxed);
         if cancelling {
             widgets::hint(
                 ui,
-                "Cancelling: the stick is then only partly written and must be written again",
+                "Cancelling. The stick will be only partly written and must be written again.",
             );
         }
         let cancel = Btn::new("Cancel").small().enabled(!cancelling);
@@ -941,7 +949,7 @@ impl Screen {
     fn command_ui(&mut self, ui: &mut Ui) {
         widgets::hint(
             ui,
-            "Writing a stick needs administrator rights: run the command below in a terminal. It asks for your password (sudo).",
+            "Writing a stick requires administrator rights. Please run the command below in a terminal. It will ask for your password (sudo).",
         );
         let name = self
             .image
@@ -1061,6 +1069,16 @@ pub(super) mod tests {
     use super::*;
 
     #[test]
+    fn a_write_page_reached_directly_drops_a_stale_password_and_virtual_allowance() {
+        let mut screen = Screen::default();
+        screen.rebind(Some("venue"), true);
+        "secret".clone_into(&mut screen.wifi_password);
+        screen.allow_virtual = true;
+        screen.rebind(Some("other"), false);
+        assert!(screen.wifi_password.is_empty() && !screen.allow_virtual);
+    }
+
+    #[test]
     fn this_pcs_password_is_taken_only_for_the_profiles_network() {
         let mut screen = Screen::default();
         screen.bind_password(Some("venue"));
@@ -1099,9 +1117,11 @@ pub(super) mod tests {
 
     fn stick_on(disk: &Disk, name: &str) -> HubStick {
         let id = &HardwareId::of(disk).expect("id").fingerprint[..8];
-        serde_json::from_str(&format!(
-            r#"{{"stick_id":"{name}","team":"{name}","hardware":{{"id":"{id}","write_count":2}}}}"#
-        ))
+        serde_json::from_value(serde_json::json!({
+            "stick_id": name,
+            "team": name,
+            "hardware": { "id": id, "write_count": 2 },
+        }))
         .expect("stick")
     }
 

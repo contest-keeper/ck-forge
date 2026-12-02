@@ -134,9 +134,9 @@ Function WaitUntilClosed
     Goto check
   ${EndIf}
   ${If} $Passive = 0
-    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Keeper Forge is still running. Close it, and wait for any stick being written, then retry." /SD IDCANCEL IDRETRY check
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Keeper Forge is still running. Please close it, wait for any stick being written, and then select Retry." /SD IDCANCEL IDRETRY check
   ${EndIf}
-  Abort "Keeper Forge is still running: nothing was changed."
+  Abort "Keeper Forge is still running. Nothing was changed."
 FunctionEnd
 
 ; In Program Files, the Tauri window's own uninstaller, silently: it removes its files, shortcuts and
@@ -155,11 +155,11 @@ Function RemoveTauri
     Delete "$TauriDir\ck-forge.exe"
     Delete "$TauriDir\WebView2Loader.dll"
     ${If} ${Errors}
-      Abort "The earlier Keeper Forge in $TauriDir could not be removed. Restart Windows, then run this installer again."
+      Abort "The earlier Keeper Forge in $TauriDir could not be removed. Please restart Windows, then run this installer again."
     ${EndIf}
     Delete "$TauriDir\uninstall.exe"
     ${If} ${Errors}
-      Abort "Delete $TauriDir\uninstall.exe, then run this installer again."
+      Abort "Please delete $TauriDir\uninstall.exe, then run this installer again."
     ${EndIf}
     ; Only when empty: anything else in the folder stays.
     RMDir "$TauriDir"
@@ -174,7 +174,7 @@ Function RemoveTauri
       Abort "The earlier Keeper Forge could not be removed (code $0)."
     ${EndIf}
     ${If} ${FileExists} "$TauriDir\ck-forge-app.exe"
-      Abort "The earlier Keeper Forge in $TauriDir could not be removed. Restart Windows, then run this installer again."
+      Abort "The earlier Keeper Forge in $TauriDir could not be removed. Please restart Windows, then run this installer again."
     ${EndIf}
     ; Run with _?= it cannot delete itself.
     Delete "$TauriDir\uninstall.exe"
@@ -192,7 +192,7 @@ Function CheckTauri
     Return
   ${EndIf}
   ${If} ${FileExists} "$TauriDir\ck-forge-app.exe"
-    StrCpy $R0 "The earlier Keeper Forge has no uninstaller. Delete $TauriDir\ck-forge-app.exe (your profiles are not kept there), then run this installer again."
+    StrCpy $R0 "The earlier Keeper Forge has no uninstaller. Please delete $TauriDir\ck-forge-app.exe (your profiles are not kept there), then run this installer again."
     ; A passive run shows the same line on its progress page and asks nothing.
     ${If} $Passive = 0
       MessageBox MB_ICONSTOP $R0 /SD IDOK
@@ -213,12 +213,12 @@ Function RemovePreview
   Delete "$PreviewDir\THIRD-PARTY-LICENSES.txt"
   ; Its uninstaller and entry stay while a file does, so the preview can still be removed.
   ${If} ${Errors}
-    DetailPrint "The preview in $PreviewDir could not be removed: remove it in Windows Settings."
+    DetailPrint "The preview in $PreviewDir could not be removed. Please remove it in Windows Settings."
     Return
   ${EndIf}
   Delete "$PreviewDir\uninstall.exe"
   ${If} ${Errors}
-    DetailPrint "The preview in $PreviewDir could not be removed: remove it in Windows Settings."
+    DetailPrint "The preview in $PreviewDir could not be removed. Please remove it in Windows Settings."
     Return
   ${EndIf}
   RMDir "$PreviewDir"
@@ -235,7 +235,7 @@ FunctionEnd
   Delete "$INSTDIR\${NAME}"
   Rename "$INSTDIR\staging\${NAME}" "$INSTDIR\${NAME}"
   ${If} ${Errors}
-    Abort "Could not put ${NAME} in place: run this installer again."
+    Abort "The file ${NAME} could not be put in place. Please run this installer again."
   ${EndIf}
 !macroend
 
@@ -254,7 +254,7 @@ Section "Install"
   File "keeper-forge.ico"
   WriteUninstaller "$INSTDIR\staging\uninstall.exe"
   ${If} ${Errors}
-    Abort "Could not unpack Keeper Forge: nothing was removed."
+    Abort "Keeper Forge could not be unpacked. Nothing was removed."
   ${EndIf}
   ; Windows does not delete the folder a program is working in.
   SetOutPath "$INSTDIR"
@@ -312,7 +312,7 @@ Section "Uninstall"
   !insertmacro CheckFree "$INSTDIR\keeper-forge.exe"
   !insertmacro CheckFree "$INSTDIR\ck-forge.exe"
   ${If} $Busy = 1
-    Abort "Keeper Forge is still running: close it and uninstall again."
+    Abort "Keeper Forge is still running. Please close it and uninstall again."
   ${EndIf}
   ClearErrors
   Delete "$INSTDIR\keeper-forge.exe"
@@ -329,11 +329,11 @@ Section "Uninstall"
   Delete "$INSTDIR\staging\uninstall.exe"
   ; The uninstaller and the entry stay while a file does, so it can be tried again.
   ${If} ${Errors}
-    Abort "Some files could not be deleted: restart Windows and uninstall again."
+    Abort "Some files could not be deleted. Please restart Windows and uninstall again."
   ${EndIf}
   Delete "$INSTDIR\uninstall.exe"
   ${If} ${Errors}
-    Abort "The uninstaller could not be deleted: restart Windows and uninstall again."
+    Abort "The uninstaller could not be deleted. Please restart Windows and uninstall again."
   ${EndIf}
   RMDir "$INSTDIR\staging"
   RMDir "$INSTDIR"

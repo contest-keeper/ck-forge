@@ -53,11 +53,11 @@ impl Ended {
 
     fn text(self) -> &'static str {
         match self {
-            Self::Expired => "This code ran out of time. Get a new code to try again.",
+            Self::Expired => "This code has expired. Please request a new code to try again.",
             Self::Denied => {
-                "The Hub page said this was not you, so Forge is not connected. Get a new code to try again."
+                "The request was declined on the Hub page, so Forge is not connected. Please request a new code to try again."
             }
-            Self::Cancelled => "Cancelled. Forge is not connected.",
+            Self::Cancelled => "The sign-in was cancelled. Forge is not connected.",
         }
     }
 }
@@ -90,6 +90,14 @@ impl State {
             (state, _) => state.clone(),
         }
     }
+}
+
+/// What the account button shows.
+pub struct Account {
+    pub initials: String,
+    pub title: String,
+    pub subtitle: String,
+    pub signed_in: bool,
 }
 
 pub struct Screen {
@@ -274,6 +282,52 @@ impl Screen {
         });
     }
 
+    /// What the account button of the Modern sidebar shows.
+    pub fn account(&self) -> Account {
+        match &self.state {
+            State::SignedIn(email) => Account {
+                initials: email.chars().take(2).collect::<String>().to_uppercase(),
+                title: self.organization.clone().unwrap_or_else(|| email.clone()),
+                subtitle: email.clone(),
+                signed_in: true,
+            },
+            _ => Account {
+                initials: "?".to_owned(),
+                title: "Not signed in".to_owned(),
+                subtitle: "Sign in to the Hub".to_owned(),
+                signed_in: false,
+            },
+        }
+    }
+
+    /// Starts the browser sign-in, unless one is already waiting.
+    pub fn begin_sign_in(&mut self, ctx: &Context, app: &AppState) {
+        if !matches!(self.state, State::SigningIn) {
+            self.start_sign_in(ctx.clone(), app.profile_path.clone());
+        }
+    }
+
+    /// Ends the Hub session.
+    pub fn end_session(&mut self) {
+        self.sign_out();
+    }
+
+    /// The code and the answers of a sign-in, shown above the account button while there are any.
+    pub fn activity(&mut self, ui: &mut Ui) {
+        match self.state.clone() {
+            State::SigningIn => self.waiting(ui),
+            State::Ended(ended) => status(ui, ended.text(), ended != Ended::Cancelled),
+            State::Failed(why) => status(ui, &why, true),
+            // Whether the registry reached the Hub stays visible after the sign-in, as in Classic.
+            State::SignedIn(_) => {
+                if let Some(registry) = &self.registry {
+                    status(ui, &format!("Registry: {registry}"), false);
+                }
+            }
+            State::SignedOut => {}
+        }
+    }
+
     fn waiting(&mut self, ui: &mut Ui) {
         match &self.code {
             None => {
@@ -284,7 +338,7 @@ impl Screen {
                 code_box(ui, code);
                 ui.horizontal(|ui| {
                     if Btn::new("Open page").small().show(ui).clicked() {
-                        let _ = open::that(url);
+                        let _ = open::that(prefilled(url, code));
                     }
                     if Btn::new("Copy code").small().show(ui).clicked() {
                         ui.ctx().copy_text(code.clone());
@@ -310,7 +364,7 @@ impl Screen {
         }
         status(
             ui,
-            "Waiting for you to enter the code and agree on the Hub page\u{2026}",
+            "Waiting for you to enter the code and give your consent on the Hub page\u{2026}",
             false,
         );
     }
@@ -415,7 +469,7 @@ fn sign_in(
     ctx.request_repaint();
     // The page address and the code are on screen too, so a browser that does not open is not the
     // end of it.
-    let _ = open::that(&pairing.url);
+    let _ = open::that(prefilled(&pairing.url, &pairing.code));
     let started = Instant::now();
     match ck_admin_core::watch_pairing(HUB_URL, &pairing, SIGN_IN_WAIT, POLL_EVERY, cancel) {
         Ok(PairingEnd::Approved(session)) => {
@@ -429,7 +483,10 @@ fn sign_in(
                 .filter(|registry| registry.is_file())
                 .map(|registry| {
                     ck_admin_core::push_registry_signed_in(HUB_URL, &session, &registry)
-                        .map_or_else(|why| format!("not sent: {why}"), |pushed| describe(&pushed))
+                        .map_or_else(
+                            |why| format!("The registry was not sent: {why}"),
+                            |pushed| describe(&pushed),
+                        )
                 });
             // Cancel may have been pressed while the registry was being sent.
             if cancel.load(Ordering::Relaxed) {
@@ -453,7 +510,7 @@ fn describe(pushed: &Pushed) -> String {
     );
     if !pushed.conflicts.is_empty() {
         text = format!(
-            "{text}. The Hub has a different secret for {}; they were left as they were",
+            "{text}. The Hub has a different secret for {}; they were left unchanged.",
             pushed.conflicts.join(", ")
         );
     }
@@ -463,7 +520,14 @@ fn describe(pushed: &Pushed) -> String {
 /// What to do with the code: the page is `<hub>/code`, shown without the scheme.
 fn instructions(url: &str) -> String {
     let page = url.strip_prefix("https://").unwrap_or(url);
-    format!("Open {page} and enter this code, then choose \"Yes, connect Forge\".")
+    format!(
+        "Your browser will open {page} with this code filled in. Please check that it matches the code shown here, then select Yes. If nothing opens, go to {page} yourself, enter the code below and select Yes."
+    )
+}
+
+/// The Hub page for the code, with the code already in it, so the admin only has to confirm it.
+fn prefilled(url: &str, code: &str) -> String {
+    format!("{url}?code={code}")
 }
 
 /// The size of the text at the sidebar's foot (`.side-foot`).
@@ -581,10 +645,17 @@ mod tests {
     }
 
     #[test]
-    fn the_screen_names_the_page_to_type_the_code_on() {
+    fn the_screen_names_the_page_and_the_page_opens_with_the_code_in_it() {
+        let text = instructions("https://hub.dev.contestkeeper.com/code");
+        // Names the page to go to by hand when the browser does not open.
+        assert!(
+            text.contains("hub.dev.contestkeeper.com/code yourself"),
+            "{text}"
+        );
+        assert!(text.contains("filled in"), "{text}");
         assert_eq!(
-            instructions("https://hub.dev.contestkeeper.com/code"),
-            "Open hub.dev.contestkeeper.com/code and enter this code, then choose \"Yes, connect Forge\"."
+            prefilled("https://hub.dev.contestkeeper.com/code", "K7QM-42XP"),
+            "https://hub.dev.contestkeeper.com/code?code=K7QM-42XP"
         );
     }
 

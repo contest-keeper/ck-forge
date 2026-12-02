@@ -23,7 +23,9 @@ pub struct HostWifi {
 /// A sentence for the admin: no Wi-Fi, not connected, or a network a stick cannot join.
 pub fn host_wifi() -> Result<HostWifi, String> {
     if !cfg!(windows) {
-        return Err("Forge can read this PC's Wi-Fi only on Windows.".to_owned());
+        return Err(
+            "Forge can read the Wi-Fi settings of this computer only on Windows.".to_owned(),
+        );
     }
     parse(&powershell(&format!("{DESCRIBE}\n{CONNECTED}"))?)
 }
@@ -47,23 +49,25 @@ struct Answer {
 fn parse(text: &str) -> Result<HostWifi, String> {
     // The parse error is dropped on purpose: it could quote the password.
     let answer: Answer = serde_json::from_str(text.trim())
-        .map_err(|_| "Windows gave an unreadable answer about the Wi-Fi.".to_owned())?;
+        .map_err(|_| "Windows returned an unreadable response about the Wi-Fi.".to_owned())?;
     match answer.status.as_str() {
         "ok" => {}
-        "none" => return Err("This PC has no working Wi-Fi adapter.".to_owned()),
-        "disconnected" => return Err("This PC is not connected to a Wi-Fi network.".to_owned()),
+        "none" => return Err("This computer has no working Wi-Fi adapter.".to_owned()),
+        "disconnected" => {
+            return Err("This computer is not connected to a Wi-Fi network.".to_owned());
+        }
         "denied" => {
             return Err(
-                "Windows refused. Turn on Location in Windows settings (it guards \
-                        Wi-Fi names), then try again."
+                "Windows refused the request. Please turn on Location in Windows settings \
+                        (it controls access to Wi-Fi names), then try again."
                     .to_owned(),
             );
         }
-        _ => return Err("Windows could not be asked about the Wi-Fi.".to_owned()),
+        _ => return Err("Windows could not be queried about the Wi-Fi.".to_owned()),
     }
     // A name that is not UTF-8 arrives with replacement characters and would never match.
     if !is_valid_ssid(&answer.ssid) || answer.ssid.contains('\u{fffd}') {
-        return Err("This network's name cannot be put on a stick.".to_owned());
+        return Err("The name of this network cannot be stored on a stick.".to_owned());
     }
     let one_x = answer.one_x == "true";
     // Sticks get a WPA password or nothing: a company login, WEP or WPA3 only would never connect.
@@ -73,8 +77,8 @@ fn parse(text: &str) -> Result<HostWifi, String> {
         "WPA3SAE" if answer.transition == "true" && !one_x => false,
         _ => {
             return Err(format!(
-                "Sticks can join only open and WPA2 password networks, and \u{201c}{}\u{201d} \
-                 is neither.",
+                "Sticks can join only open and WPA2 password networks, and \u{201c}{}\u{201d} is \
+                 neither.",
                 answer.ssid
             ));
         }
@@ -85,13 +89,13 @@ fn parse(text: &str) -> Result<HostWifi, String> {
         match answer.key {
             // Without the right to read it, Windows hands back the encrypted key.
             _ if answer.protected != "false" => Err(
-                "Windows gives the saved password only to an administrator. Type it, or run \
-                 Forge as administrator.",
+                "Windows provides the saved password only to an administrator. Please enter it, \
+                 or run Forge as administrator.",
             ),
             Some(key) if answer.key_type == "passPhrase" && is_valid_password(&key) => {
                 Ok(Some(WifiPassword::new(key)))
             }
-            _ => Err("Windows saved no password a stick can use. Type it."),
+            _ => Err("Windows has no saved password that a stick can use. Please enter it."),
         }
     };
     Ok(HostWifi {
@@ -198,7 +202,7 @@ fn powershell(script: &str) -> Result<String, String> {
     command.args(["-NoProfile", "-NonInteractive", "-Command", script]);
     let output = ck_writer::without_console_window(&mut command)
         .output()
-        .map_err(|e| format!("Could not start PowerShell: {e}"))?;
+        .map_err(|e| format!("PowerShell could not be started: {e}"))?;
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 

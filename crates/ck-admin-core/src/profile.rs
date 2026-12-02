@@ -267,13 +267,13 @@ impl Profile {
             || contest_id.len() > 200
             || contest_id.chars().any(char::is_control)
         {
-            return Err(Error::InvalidStickKeyWindow("enter a contest ID"));
+            return Err(Error::InvalidStickKeyWindow("Please enter a contest ID."));
         }
         let valid_from = parse_utc(&window.valid_from)?;
         let valid_until = parse_utc(&window.valid_until)?;
         if valid_from >= valid_until {
             return Err(Error::InvalidStickKeyWindow(
-                "the end must be after the start",
+                "The end must be after the start.",
             ));
         }
         Ok(Some(CredentialScope {
@@ -348,21 +348,23 @@ impl Profile {
         );
         if numbered && !contest_id.is_empty() && !is_contest_id(contest_id) {
             warnings.push(
-                "the contest ID is not a number, so contestants get no bookmark for the contest"
+                "The contest ID is not a number, so contestants will not receive a bookmark for the contest."
                     .to_owned(),
             );
         }
         if self.settings.api.url.is_empty() {
             warnings.push(
-                "no server address (api.url) is set, so sticks made from this profile cannot report to a Hub"
+                "No server address (api.url) is set, so sticks created from this profile cannot report to a Hub."
                     .to_owned(),
             );
         }
         if self.settings.recording.upload == UploadMode::AfterContest
             && self.settings.contest.end.is_none()
         {
-            warnings
-                .push("set the contest end time to upload recordings after the contest".to_owned());
+            warnings.push(
+                "Please set the contest end time to upload recordings after the contest."
+                    .to_owned(),
+            );
         }
         warnings
     }
@@ -406,6 +408,6 @@ fn parse_utc(value: &str) -> Result<OffsetDateTime, Error> {
         .ok()
         .filter(|timestamp| timestamp.offset() == UtcOffset::UTC)
         .ok_or(Error::InvalidStickKeyWindow(
-            "enter dates in UTC, for example 2026-11-19T08:00:00Z",
+            "Please enter dates in UTC, for example 2026-11-19T08:00:00Z.",
         ))
 }

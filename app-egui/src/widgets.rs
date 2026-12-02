@@ -83,7 +83,13 @@ pub fn info(ui: &mut Ui, text: &str) -> Response {
 /// A card's title (`.card h2`).
 pub fn title(ui: &mut Ui, text: &str) -> Response {
     let t = tokens(ui.ctx());
-    paragraph(ui, text, Weight::Bold, t.s.h2, t.c.text, 1.35)
+    let response = paragraph(ui, text, Weight::Bold, t.s.h2, t.c.text, 1.35);
+    if !t.classic() {
+        // A line under the heading, so the sections of a page are easy to tell apart.
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+        ui.painter().rect_filled(rect, 0.0, t.c.line);
+    }
+    response
 }
 
 /// A title inside a card (`.card h3`).
@@ -241,6 +247,19 @@ impl<'a> Btn<'a> {
         self
     }
 
+    /// The width the button takes with its own label, for a row that must leave room for it.
+    pub fn natural_width(&self, ui: &Ui) -> f32 {
+        let t = tokens(ui.ctx());
+        let size = if self.small { t.rem(0.85) } else { t.s.rem };
+        let galley = ui.painter().layout_no_wrap(
+            self.text.to_owned(),
+            font(Weight::Semibold, size),
+            Color32::PLACEHOLDER,
+        );
+        let pad = if self.small { 12.0 } else { 18.0 };
+        galley.size().x + 2.0 * pad
+    }
+
     pub fn show(self, ui: &mut Ui) -> Response {
         let t = tokens(ui.ctx());
         let enabled = self.enabled && ui.is_enabled();
@@ -270,7 +289,7 @@ impl<'a> Btn<'a> {
         if !ui.is_rect_visible(rect) {
             return response;
         }
-        let radius = if t.classic() { 0 } else { u8::MAX };
+        let radius = if t.classic() { 0 } else { t.s.radius };
         let ink = paint_button(ui, &t, &response, self.kind, enabled);
         let x = if self.full_width {
             rect.left() + pad
@@ -323,9 +342,13 @@ fn paint_button(ui: &Ui, t: &Tokens, response: &Response, kind: Kind, enabled: b
     }
     let hovered = enabled && response.hovered();
     let (mut fill, mut ink, edge) = match kind {
-        Kind::Normal => (if hovered { c.line } else { c.soft }, c.text, c.line),
+        Kind::Normal => (
+            if hovered { c.soft } else { c.panel },
+            c.text,
+            if hovered { c.text } else { c.line_strong },
+        ),
         Kind::Primary => (c.accent, c.accent_text, Color32::TRANSPARENT),
-        Kind::Danger => (c.danger_solid, Color32::WHITE, Color32::TRANSPARENT),
+        Kind::Danger => (c.danger_solid, c.on_danger, Color32::TRANSPARENT),
     };
     if hovered && kind != Kind::Normal {
         fill = fill.lerp_to_gamma(Color32::WHITE, 0.08);
@@ -334,7 +357,7 @@ fn paint_button(ui: &Ui, t: &Tokens, response: &Response, kind: Kind, enabled: b
         fill = fill.gamma_multiply(0.5);
         ink = ink.gamma_multiply(0.5);
     }
-    let radius = rect.height() / 2.0;
+    let radius = t.s.radius;
     painter.rect(
         rect,
         radius,
@@ -440,8 +463,14 @@ fn opening<R>(
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
     response.widget_info(|| WidgetInfo::labeled(Role::DisclosureTriangle, true, summary));
     let mut left = rect.left();
-    if triangle {
-        let at = pos2(rect.left() + 5.0, rect.center().y);
+    // A card's title has no triangle at its left, so a closed card gets one at its right edge:
+    // without it the card looks empty rather than openable.
+    let at = if triangle {
+        pos2(rect.left() + 5.0, rect.center().y)
+    } else {
+        pos2(rect.right() - 6.0, rect.center().y)
+    };
+    {
         let points = if open {
             vec![
                 at + vec2(-4.5, -3.0),
@@ -455,8 +484,11 @@ fn opening<R>(
                 at + vec2(-3.0, 4.5),
             ]
         };
+        let ink = if triangle { t.c.text } else { t.c.muted };
         ui.painter()
-            .add(egui::Shape::convex_polygon(points, t.c.text, Stroke::NONE));
+            .add(egui::Shape::convex_polygon(points, ink, Stroke::NONE));
+    }
+    if triangle {
         left += 17.0;
     }
     let at = pos2(left, rect.center().y - galley.size().y / 2.0);
@@ -794,6 +826,15 @@ pub enum Tone {
 }
 
 /// A short state beside a row (`.pill`).
+/// Lozenges are upper case in the Modern look, as in the design.
+fn label_case(t: &Tokens, text: &str) -> String {
+    if t.classic() {
+        text.to_owned()
+    } else {
+        text.to_uppercase()
+    }
+}
+
 pub fn pill(ui: &mut Ui, tone: Tone, text: &str) -> Response {
     let t = tokens(ui.ctx());
     let (fill, ink) = match tone {
@@ -807,7 +848,7 @@ pub fn pill(ui: &mut Ui, tone: Tone, text: &str) -> Response {
     };
     let galley =
         ui.painter()
-            .layout_no_wrap(text.to_owned(), font(Weight::Semibold, t.s.pill), ink);
+            .layout_no_wrap(label_case(&t, text), font(Weight::Bold, t.s.pill), ink);
     let pad = if t.classic() {
         vec2(7.0, 2.0)
     } else {
@@ -815,11 +856,8 @@ pub fn pill(ui: &mut Ui, tone: Tone, text: &str) -> Response {
     };
     let (rect, response) = ui.allocate_exact_size(galley.size() + 2.0 * pad, Sense::hover());
     response.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
-    let radius = if t.classic() {
-        0.0
-    } else {
-        rect.height() / 2.0
-    };
+    // The design's lozenge: square with a slight round, not a pill.
+    let radius = if t.classic() { 0 } else { 3 };
     ui.painter().rect_filled(rect, radius, fill);
     if t.classic() && matches!(tone, Tone::Off | Tone::Error) {
         bevel(ui, rect, Bevel::Thin);
@@ -1103,6 +1141,15 @@ pub fn disk_row(
 /// The heading of a numbered step of a page (`.stephead`).
 pub fn step_head(ui: &mut Ui, number: u32, done: bool, name: &str, text: &str) {
     let t = tokens(ui.ctx());
+    if !t.classic() {
+        // The page already names its step; inside the panel only the section title stays.
+        let _ = (number, done);
+        ui.label(RichText::new(name).font(font(Weight::Semibold, 16.0)));
+        if !text.is_empty() {
+            hint(ui, text);
+        }
+        return;
+    }
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 14.0;
         let (rect, _) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::hover());
@@ -1273,6 +1320,97 @@ pub fn dialog<R>(
         });
     let dismissed = shown.should_close();
     (shown.inner, dismissed)
+}
+
+/// The dialog of the design: a title bar with a close button, the body, and a grey bar of buttons.
+/// Returns what the body and the footer drew and whether the close button was pressed.
+pub fn dialog_parts<A, B>(
+    ctx: &egui::Context,
+    id: &str,
+    width: f32,
+    title: &str,
+    body: impl FnOnce(&mut Ui) -> A,
+    footer: impl FnOnce(&mut Ui) -> B,
+) -> (A, B, bool, bool) {
+    let t = tokens(ctx);
+    let width = width.min(ctx.content_rect().width() - 32.0);
+    let shown = egui::Modal::new(Id::unique(id))
+        .frame(Frame::NONE)
+        .backdrop_color(Color32::from_black_alpha(115))
+        .show(ctx, |ui| {
+            let mut closed = false;
+            let framed = Frame::new()
+                .fill(t.c.panel)
+                .stroke(Stroke::new(1.0, t.c.line_strong))
+                .corner_radius(t.s.radius_lg)
+                .show(ui, |ui| {
+                    ui.set_width(width);
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    Frame::new()
+                        .inner_margin(egui::Margin::symmetric(16, 10))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(rich(title, Weight::Semibold, 14.0, t.c.text));
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    let (rect, close) =
+                                        ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
+                                    close.widget_info(|| {
+                                        WidgetInfo::labeled(Role::Button, true, "Close dialog")
+                                    });
+                                    let c = rect.center();
+                                    let stroke = Stroke::new(1.5, t.c.text);
+                                    ui.painter().line_segment(
+                                        [c + vec2(-4.5, -4.5), c + vec2(4.5, 4.5)],
+                                        stroke,
+                                    );
+                                    ui.painter().line_segment(
+                                        [c + vec2(-4.5, 4.5), c + vec2(4.5, -4.5)],
+                                        stroke,
+                                    );
+                                    if close.has_focus() {
+                                        ui.painter().rect_stroke(
+                                            rect,
+                                            t.s.radius,
+                                            Stroke::new(2.0, t.c.accent),
+                                            StrokeKind::Inside,
+                                        );
+                                    }
+                                    closed = close.clicked();
+                                });
+                            });
+                        });
+                    let (line, _) =
+                        ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+                    ui.painter().rect_filled(line, 0.0, t.c.line);
+                    let a = Frame::new()
+                        .inner_margin(egui::Margin::symmetric(16, 14))
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 10.0;
+                            body(ui)
+                        })
+                        .inner;
+                    let b = Frame::new()
+                        .fill(t.c.soft)
+                        .corner_radius(egui::CornerRadius {
+                            nw: 0,
+                            ne: 0,
+                            sw: t.s.radius_lg,
+                            se: t.s.radius_lg,
+                        })
+                        .inner_margin(egui::Margin::symmetric(16, 12))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            footer(ui)
+                        })
+                        .inner;
+                    (a, b)
+                });
+            let (a, b) = framed.inner;
+            (a, b, closed)
+        });
+    let dismissed = shown.should_close();
+    let (a, b, closed) = shown.inner;
+    (a, b, closed, dismissed)
 }
 
 #[cfg(test)]

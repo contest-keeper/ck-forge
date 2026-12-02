@@ -34,6 +34,8 @@ pub struct Screen {
     /// The profiles on the Hub, listed when the admin signs in and after every save.
     /// None until the Hub has answered, so a failed request is not read as an empty list.
     pub(super) hub_profiles: Option<Vec<ProfileSummary>>,
+    /// The contests of the organization on the Hub, to choose from; none while signed out.
+    pub(super) hub_contests: Option<Vec<ck_admin_core::HubContest>>,
     /// The profiles in the Forge folder, read again when the open profile or its file changes.
     local: Vec<Local>,
     local_key: Option<(u64, Option<PathBuf>, bool)>,
@@ -322,6 +324,7 @@ impl Screen {
         if self.listed_for != state.hub_email && !self.hub.busy() {
             self.listed_for.clone_from(&state.hub_email);
             self.hub_profiles = None;
+            self.hub_contests = None;
             if state.hub_email.is_some() {
                 self.hub.list(ctx);
             }
@@ -330,7 +333,7 @@ impl Screen {
         state.blocked = self
             .hub
             .busy()
-            .then(|| "Wait until the Hub request has ended.".to_owned());
+            .then(|| "Please wait until the Hub request has finished.".to_owned());
     }
 
     fn take(&mut self, ctx: &egui::Context, outcome: Outcome, state: &mut AppState) {
@@ -339,7 +342,10 @@ impl Screen {
                 self.hub_profiles = Some(profiles);
                 // The Hub answers: an earlier "sign in again" or 503 is no longer true.
                 self.failure.clear();
+                // The contests come next, for the contest field.
+                self.hub.contests(ctx);
             }
+            Outcome::Contests(contests) => self.hub_contests = Some(contests),
             Outcome::Loaded(loaded) => {
                 self.status = format!("Loaded {} from the Hub", loaded.profile.name);
                 state.use_profile(loaded.profile, Some(loaded.path));
@@ -402,7 +408,6 @@ impl Screen {
         if self.hub.busy() {
             ui.disable();
         }
-        self.toolbar(ui, state);
         self.profiles_card(ui, state);
         // An action above may have taken another profile in.
         self.follow(ui.ctx(), state);
@@ -414,12 +419,28 @@ impl Screen {
         };
         let (problems, warnings) = checked(profile);
         widgets::messages(ui, &problems, &warnings);
-        forms::contest(ui, profile);
-        widgets::card(ui, |ui| self.desktop(ui, state));
+        let ready = problems.is_empty();
+        widgets::card(ui, |ui| {
+            if let Some(profile) = &mut state.profile {
+                forms::contest(ui, profile, self.hub_contests.as_deref());
+            }
+            self.contest_buttons(ui, state, ready);
+        });
         if let Some(profile) = &mut state.profile {
             forms::team_and_site(ui, &mut profile.settings);
         }
         self.other_places(ui, state);
+    }
+
+    /// The page "Branding".
+    pub fn show_branding(&mut self, ui: &mut Ui, state: &mut AppState) {
+        if self.hub.busy() {
+            ui.disable();
+        }
+        self.follow(ui.ctx(), state);
+        if state.profile.is_some() {
+            widgets::card(ui, |ui| self.desktop(ui, state));
+        }
     }
 
     /// The page "Connectivity".
@@ -448,32 +469,40 @@ impl Screen {
         vec![(Tone::Error, &self.failure), (Tone::Ok, &self.status)]
     }
 
-    fn toolbar(&mut self, ui: &mut Ui, state: &mut AppState) {
+    /// Start over with an empty profile, asking first when there are edits to lose.
+    fn new_profile(&mut self, state: &mut AppState) {
+        if state.is_unsaved() {
+            self.pending_discard = Some(PendingDiscard::New);
+        } else {
+            self.create(state);
+        }
+    }
+
+    /// Under the contest fields, as in the design: Open, Save and Check profile.
+    fn contest_buttons(&mut self, ui: &mut Ui, state: &mut AppState, ready: bool) {
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = tokens(ui.ctx()).s.gap;
-            let ready = state.profile.is_some();
-            if Btn::new("Save").primary().enabled(ready).show(ui).clicked() {
-                self.pending_discard = None;
-                self.save(ui.ctx(), state);
-            }
-            if state.hub_email.is_some() && Btn::new("Refresh Hub list").show(ui).clicked() {
-                self.clear_messages();
-                self.hub.list(ui.ctx());
-            }
-            if Btn::new("New profile").show(ui).clicked() {
-                if state.is_unsaved() {
-                    self.pending_discard = Some(PendingDiscard::New);
-                } else {
-                    self.create(state);
-                }
-            }
-            if Btn::new("Open a file\u{2026}").show(ui).clicked()
+            ui.spacing_mut().item_spacing.x = 8.0;
+            if Btn::new("Open\u{2026}").show(ui).clicked()
                 && let Some(path) = profile_files().pick_file()
             {
                 if state.is_unsaved() {
                     self.pending_discard = Some(PendingDiscard::Open(path));
                 } else {
                     self.open(state, path);
+                }
+            }
+            let has = state.profile.is_some();
+            if Btn::new("Save").enabled(has).show(ui).clicked() {
+                self.pending_discard = None;
+                self.save(ui.ctx(), state);
+            }
+            if Btn::new("Check profile").enabled(has).show(ui).clicked() {
+                self.clear_messages();
+                if ready {
+                    "The profile is complete and ready to be written.".clone_into(&mut self.status);
+                } else {
+                    "The profile needs attention. Please review the problems listed on this page."
+                        .clone_into(&mut self.failure);
                 }
             }
         });
@@ -544,7 +573,9 @@ impl Screen {
                     self.clear_messages();
                     match state.data() {
                         Some(data) => self.hub.load(ctx, id, data.join("profiles")),
-                        None => "Could not find the Forge folder".clone_into(&mut self.failure),
+                        None => {
+                            "The Forge folder could not be found.".clone_into(&mut self.failure);
+                        }
                     }
                 }
                 (None, None) => {}
@@ -627,7 +658,7 @@ impl Screen {
                         }
                     }
                     if matching.is_empty() {
-                        widgets::hint(ui, "No profile matches.");
+                        widgets::hint(ui, "No matching profiles were found.");
                     }
                 });
             if matching.len() > limit {
@@ -650,23 +681,49 @@ impl Screen {
         picked
     }
 
-    fn profiles_card(&mut self, ui: &mut Ui, state: &mut AppState) {
-        let entries = merged(&self.local, self.hub_profiles.as_deref());
-        if entries.is_empty() {
-            self.confirm_delete = None;
-            self.viewing_all = false;
-            return;
-        }
+    /// The card of saved profiles: always on the page, with the first few rows and "See more".
+    fn profiles_list(
+        &mut self,
+        ui: &mut Ui,
+        state: &mut AppState,
+        entries: &[Entry],
+    ) -> Option<(usize, bool, RowAction)> {
         let mut picked = None;
-        // Closed until opened, and only the first few rows inside: the list can be long.
-        widgets::details(ui, &format!("Saved profiles ({})", entries.len()), |ui| {
+        // Always on the page, with the first few rows; the rest are behind "See more".
+        widgets::card(ui, |ui| {
+            let title = if entries.is_empty() {
+                "Profiles".to_owned()
+            } else {
+                format!("Profiles ({})", entries.len())
+            };
+            ui.horizontal(|ui| {
+                widgets::title(ui, &title);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if Btn::new("New profile").small().show(ui).clicked() {
+                        self.new_profile(state);
+                    }
+                    if state.hub_email.is_some() && Btn::new("Refresh").small().show(ui).clicked() {
+                        self.clear_messages();
+                        self.hub.list(ui.ctx());
+                    }
+                });
+            });
+            widgets::hint(ui, "Open a saved profile, preview it, or delete it.");
+            if entries.is_empty() {
+                let text = if state.hub_email.is_some() {
+                    "There are no saved profiles yet. Save this one and it will be listed here."
+                } else {
+                    "There are no saved profiles yet. Sign in to see those on the Hub; you can still create and save profiles on this computer."
+                };
+                widgets::hint(ui, text);
+            }
             for at in 0..entries.len().min(COMPACT) {
-                if let Some(row) = self.row(ui, state, &entries, at) {
+                if let Some(row) = self.row(ui, state, entries, at) {
                     picked = Some(row);
                 }
             }
             if entries.len() > COMPACT
-                && Btn::new(&format!("View all {}\u{2026}", entries.len()))
+                && Btn::new(&format!("See more ({})\u{2026}", entries.len() - COMPACT))
                     .small()
                     .show(ui)
                     .clicked()
@@ -674,6 +731,16 @@ impl Screen {
                 self.viewing_all = true;
             }
         });
+        picked
+    }
+
+    fn profiles_card(&mut self, ui: &mut Ui, state: &mut AppState) {
+        let entries = merged(&self.local, self.hub_profiles.as_deref());
+        if entries.is_empty() {
+            self.confirm_delete = None;
+            self.viewing_all = false;
+        }
+        let mut picked = self.profiles_list(ui, state, &entries);
         if self.viewing_all
             && let Some(row) = self.all_profiles(ui.ctx(), state, &entries)
         {
@@ -725,18 +792,18 @@ impl Screen {
                 match (entry.hub_id, state.data(), entry.file) {
                     // The download replaces the profile being edited: the discard rule of Open applies.
                     _ if here && state.is_unsaved() => {
-                        "Save your changes first: the Hub version would replace them."
+                        "Please save your changes first; otherwise the Hub version would replace them."
                             .clone_into(&mut self.failure);
                     }
                     // The download goes to the Hub id's own folder; any other file would stay as a stale copy.
                     (Some(_), Some(_), Some(file))
                         if target.as_deref() != Some(folder_of(&file)) =>
                     {
-                        "This profile's file is outside the Forge folder. Delete it or open the Hub-only copy."
+                        "The file of this profile is outside the Forge folder. Please delete it or open the copy that is only on the Hub."
                             .clone_into(&mut self.failure);
                     }
                     (Some(id), Some(data), _) => self.hub.load(ui.ctx(), id, data.join("profiles")),
-                    _ => "Could not find the Forge folder".clone_into(&mut self.failure),
+                    _ => "The Forge folder could not be found.".clone_into(&mut self.failure),
                 }
             }
             RowAction::Open => {
@@ -747,7 +814,10 @@ impl Screen {
                         self.clear_messages();
                         match state.data() {
                             Some(data) => self.hub.load(ui.ctx(), id, data.join("profiles")),
-                            None => "Could not find the Forge folder".clone_into(&mut self.failure),
+                            None => {
+                                "The Forge folder could not be found."
+                                    .clone_into(&mut self.failure);
+                            }
                         }
                     }
                     (None, None) => {}
@@ -814,7 +884,7 @@ impl Screen {
     fn create(&mut self, state: &mut AppState) {
         self.clear_messages();
         state.use_profile(Profile::template(), None);
-        "A new profile. Save it to build sticks.".clone_into(&mut self.status);
+        "This is a new profile. Save it to build sticks.".clone_into(&mut self.status);
     }
 
     fn open(&mut self, state: &mut AppState, path: PathBuf) {
@@ -824,8 +894,9 @@ impl Screen {
                 self.status = format!("Opened {}", path.display());
                 if profile.hub_id.is_some() {
                     // Saving sends this copy to the Hub, over any edit made there since.
-                    self.status
-                        .push_str(". Edited it on the Hub? Use \"Use Hub version\" first");
+                    self.status.push_str(
+                        ". If you edited it on the Hub, please select \"Use Hub version\" first.",
+                    );
                 }
                 state.use_profile(profile, Some(path));
             }
@@ -875,7 +946,7 @@ impl Screen {
         if let Some(source) = &wallpaper
             && holds_another_wallpaper(folder_of(path), source)
         {
-            "That folder already holds another wallpaper. Choose another folder."
+            "That folder already contains a different wallpaper. Please choose another folder."
                 .clone_into(&mut self.failure);
             return;
         }
@@ -919,7 +990,7 @@ impl Screen {
             return;
         }
         let (Some(profile), Some(data)) = (&state.profile, state.data()) else {
-            "Could not find the Forge folder".clone_into(&mut self.failure);
+            "The Forge folder could not be found.".clone_into(&mut self.failure);
             return;
         };
         // The wallpaper lies beside the file the profile was opened from: it goes along.
@@ -1106,7 +1177,7 @@ mod tests {
         picture(&theirs, 2);
         let before = std::fs::read(&theirs).expect("picture");
         screen.save_as(&mut state, &other.path().join("p.json"));
-        assert!(screen.failure.contains("another wallpaper"));
+        assert!(screen.failure.contains("a different wallpaper"));
         assert!(!other.path().join("p.json").exists());
         assert_eq!(std::fs::read(&theirs).expect("picture"), before);
         assert_eq!(state.profile_path, first);

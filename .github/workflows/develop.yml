@@ -73,7 +73,7 @@ jobs:
           rustup toolchain install 1.99.1-x86_64-pc-windows-gnu --profile minimal
           echo "RUSTUP_TOOLCHAIN=1.99.1-x86_64-pc-windows-gnu" >> "$GITHUB_ENV"
         shell: bash
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: forge-windows
           workspaces: |
@@ -104,7 +104,7 @@ jobs:
           "$nsis" -VERSION | grep '^v3\.'
           echo "MAKENSIS=$nsis" >> "$GITHUB_ENV"
         shell: bash
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-about
       # The window looks for updates in the develop feed and carries the preview version.
@@ -162,7 +162,7 @@ jobs:
         shell: bash
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: forge-windows
           path: out/*
@@ -182,14 +182,14 @@ jobs:
       - uses: actions/checkout@v7
       - name: Install the pinned toolchain
         run: rustup toolchain install --profile minimal
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: forge-macos-develop
           workspaces: |
             .
             app-egui
             tools/update-signer
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-about
       # The same key as the Windows installer: the prepare job has made it if it was missing.
@@ -217,7 +217,7 @@ jobs:
       - name: Sign the disk image for the updater
         run: |
           cargo run --release --locked --manifest-path tools/update-signer/Cargo.toml -- sign mac/keeper-forge-macos-universal.dmg
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: forge-macos
           path: mac/*
@@ -235,11 +235,11 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: forge-windows
           path: out
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         if: needs.macos.result == 'success'
         with:
           name: forge-macos
@@ -255,7 +255,7 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
       # The feed that earlier previews of this window still read.
       - run: cp out/update.json out/update-egui.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: forge-release
           path: out/*

@@ -90,7 +90,7 @@ impl Disk {
     }
 
     pub(crate) fn recheck_identity(&self, backend: &dyn DiskBackend) -> Result<(), Error> {
-        let detail = "the disk changed since it was listed; list the disks again";
+        let detail = "The disk has changed since it was listed. Please list the disks again.";
         let now = backend
             .list()?
             .into_iter()

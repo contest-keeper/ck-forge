@@ -296,8 +296,8 @@ mod enrolment {
         for (status, words) in [
             ("503 Service Unavailable", "no settings signing key"),
             ("409 Conflict", "another organization"),
-            ("429 Too Many Requests", "too many"),
-            ("403 Forbidden", "cannot get settings signed"),
+            ("429 Too Many Requests", "Too many"),
+            ("403 Forbidden", "not permitted to have settings signed"),
         ] {
             let (hub, _requests) = fake_hub(vec![me(), reply(status, "", "fixture-secret-body")]);
             let error = sign_settings(&hub, &session(), b"{}")
@@ -833,7 +833,10 @@ mod profiles {
     #[test]
     fn an_account_with_no_or_several_organizations_is_refused() {
         for (answer, words) in [
-            (r#"{"organizations":[]}"#, "no organization"),
+            (
+                r#"{"organizations":[]}"#,
+                "does not belong to any organization",
+            ),
             (
                 r#"{"organizations":[{"slug":"a"},{"slug":"b"}]}"#,
                 "several organizations",
@@ -856,7 +859,10 @@ mod profiles {
         let (hub, _handle) = fake_hub(replies);
         let session = paired(&hub);
         let error = list_profiles(&hub, &session).unwrap_err();
-        assert!(error.to_string().contains("not an admin"), "{error}");
+        assert!(
+            error.to_string().contains("not an administrator"),
+            "{error}"
+        );
     }
 
     #[test]

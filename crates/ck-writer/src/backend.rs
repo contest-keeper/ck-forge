@@ -42,12 +42,12 @@ struct Unsupported;
 impl DiskBackend for Unsupported {
     fn list(&self) -> Result<Vec<Disk>, Error> {
         Err(Error::Listing(
-            "writing sticks is not supported on this system".to_owned(),
+            "Writing sticks is not supported on this system.".to_owned(),
         ))
     }
 
     fn prepare(&self, _chosen: &Disk) -> Result<(), String> {
-        Err("writing sticks is not supported on this system".to_owned())
+        Err("Writing sticks is not supported on this system.".to_owned())
     }
 
     fn raw_path(&self, number: u32) -> PathBuf {

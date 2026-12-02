@@ -48,8 +48,12 @@ fn folder_name(name: &str, unique: u128) -> String {
 /// of another profile: the next number is tried instead.
 fn new_folder(data: &Path, name: &str) -> Result<PathBuf, String> {
     let profiles = data.join("profiles");
-    std::fs::create_dir_all(&profiles)
-        .map_err(|e| format!("could not make {}: {e}", profiles.display()))?;
+    std::fs::create_dir_all(&profiles).map_err(|e| {
+        format!(
+            "The folder {} could not be created: {e}",
+            profiles.display()
+        )
+    })?;
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_nanos());
@@ -58,11 +62,16 @@ fn new_folder(data: &Path, name: &str) -> Result<PathBuf, String> {
         match std::fs::create_dir(&folder) {
             Ok(()) => return Ok(folder),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(e) => return Err(format!("could not make {}: {e}", folder.display())),
+            Err(e) => {
+                return Err(format!(
+                    "The folder {} could not be created: {e}",
+                    folder.display()
+                ));
+            }
         }
     }
     Err(format!(
-        "could not find a free folder in {}",
+        "No free folder could be found in {}.",
         profiles.display()
     ))
 }
@@ -144,7 +153,7 @@ pub fn delete_local(data: Option<&Path>, path: &Path) -> Result<(), String> {
     match std::fs::remove_file(path) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(format!("could not delete profile: {e}")),
+        Err(e) => return Err(format!("The profile could not be deleted: {e}")),
     }
     if let (Some(folder), Some(name)) = (path.parent(), wallpaper) {
         let _ = std::fs::remove_file(folder.join(name));

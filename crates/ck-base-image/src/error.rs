@@ -8,41 +8,41 @@ pub enum Error {
         #[source]
         source: io::Error,
     },
-    #[error("there is no image called {0} in the catalog (see `ck-forge image catalog`)")]
+    #[error("There is no image called {0} in the catalog (see `ck-forge image catalog`).")]
     UnknownDistro(String),
-    #[error("there is no app called {0} (see `ck-forge image apps`)")]
+    #[error("There is no app called {0} (see `ck-forge image apps`).")]
     UnknownApp(String),
-    #[error("could not download the image: {detail}")]
+    #[error("The image could not be downloaded: {detail}")]
     Download { url: String, detail: String },
-    #[error("the download's SHA-256 does not match: expected {expected}, got {actual}")]
+    #[error("The SHA-256 of the download does not match: expected {expected}, got {actual}")]
     Checksum { expected: String, actual: String },
-    #[error("enter the 64-character SHA-256 from the image download page")]
+    #[error("Please enter the 64-character SHA-256 from the image download page.")]
     InvalidChecksum,
-    #[error("the archive contains an empty image")]
+    #[error("The archive contains an empty image.")]
     EmptyArchive,
-    #[error("the expanded image exceeds the 32 GiB limit")]
+    #[error("The expanded image exceeds the 32 GiB limit.")]
     ImageTooLarge,
-    #[error("the image is not a supported GPT disk: {0}")]
+    #[error("The image is not a supported GPT disk: {0}")]
     DetectionLayout(#[source] ck_image::Error),
-    #[error("the image has no supported Linux filesystem with an os-release file")]
+    #[error("The image has no supported Linux file system containing an os-release file.")]
     UnknownImage,
-    #[error("cannot read the Linux filesystem: {0}")]
+    #[error("The Linux file system could not be read: {0}")]
     DetectionFilesystem(#[source] ext4_view::Ext4Error),
     #[error(
-        "the Linux filesystem geometry exceeds the partition or the supported block group limit"
+        "The Linux file system geometry exceeds the partition or the supported block group limit."
     )]
     DetectionGeometry,
-    #[error("invalid os-release: {0}")]
+    #[error("The os-release file is not valid: {0}")]
     OsRelease(&'static str),
     #[error("{tool} failed: {detail}")]
     Tool { tool: String, detail: String },
-    #[error("the provisioning machine failed: {0}")]
+    #[error("The provisioning machine failed: {0}")]
     Provision(String),
     /// QEMU itself died (on Windows the accelerator sometimes does): the disk is in an unknown
     /// state, but a new attempt from the download may work.
-    #[error("the provisioning machine crashed: {0}")]
+    #[error("The provisioning machine stopped unexpectedly: {0}")]
     MachineStopped(String),
-    #[error("{0} already exists; it is never replaced")]
+    #[error("{0} already exists and will not be replaced.")]
     Exists(String),
     #[error("{0}")]
     Json(#[from] serde_json::Error),
