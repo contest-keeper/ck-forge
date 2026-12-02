@@ -24,6 +24,6 @@ cargo about generate --locked -c app-egui/about.toml about.hbs -o "$work/tool.tx
 } > "$output"
 
 # A file with no licence text, or without the usual ones, means something went wrong above.
-test -s "$output"
+[[ -s "$output" ]]
 grep -q "Apache License" "$output"
 grep -q "MIT" "$output"

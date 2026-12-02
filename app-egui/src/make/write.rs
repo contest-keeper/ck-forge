@@ -1116,9 +1116,11 @@ pub(super) mod tests {
 
     fn stick_on(disk: &Disk, name: &str) -> HubStick {
         let id = &HardwareId::of(disk).expect("id").fingerprint[..8];
-        serde_json::from_str(&format!(
-            r#"{{"stick_id":"{name}","team":"{name}","hardware":{{"id":"{id}","write_count":2}}}}"#
-        ))
+        serde_json::from_value(serde_json::json!({
+            "stick_id": name,
+            "team": name,
+            "hardware": { "id": id, "write_count": 2 },
+        }))
         .expect("stick")
     }
 

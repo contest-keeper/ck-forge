@@ -4,9 +4,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
 
-permissions:
-  contents: read
-  pull-requests: read
+permissions: {}
 
 concurrency:
   group: pr-${{ github.event.pull_request.number }}
@@ -14,10 +12,18 @@ concurrency:
 
 jobs:
   common:
+    permissions:
+      contents: read
+      pull-requests: read
     uses: contest-keeper/.github/.github/workflows/common-ci.yml@main
   rust:
+    permissions:
+      contents: read
+      pull-requests: read
     uses: contest-keeper/.github/.github/workflows/rust-ci.yml@main
   windows-test:
+    permissions:
+      contents: read
     runs-on: windows-latest
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
@@ -28,11 +34,13 @@ jobs:
           rustup toolchain install 1.99.1-x86_64-pc-windows-gnu --profile minimal
           echo "RUSTUP_TOOLCHAIN=1.99.1-x86_64-pc-windows-gnu" >> "$GITHUB_ENV"
         shell: bash
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: forge-windows-test
       - run: cargo test --locked --workspace
   macos-test:
+    permissions:
+      contents: read
     # The disk code for macOS reads recorded diskutil plists, so it is tested here without a disk.
     # Off until the repository variable CK_MACOS_CI is `true`: on 2026-11-24 GitHub refused to start
     # macOS runners for this organization ("configuration macos-14-arm64-us-default is not supported").
@@ -42,12 +50,14 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v7
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: forge-macos-test
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
   egui:
+    permissions:
+      contents: read
     runs-on: windows-latest
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
@@ -74,7 +84,7 @@ jobs:
           rustup toolchain install 1.99.1-x86_64-pc-windows-gnu --profile minimal --component clippy,rustfmt
           echo "RUSTUP_TOOLCHAIN=1.99.1-x86_64-pc-windows-gnu" >> "$GITHUB_ENV"
         shell: bash
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: forge-egui
           workspaces: |
@@ -97,7 +107,7 @@ jobs:
         working-directory: tools/update-signer
       - run: tools/test-update-manifest.sh
         shell: bash
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         if: steps.installer.outputs.build == 'true'
         with:
           tool: cargo-about
