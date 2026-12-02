@@ -726,7 +726,7 @@ impl Screen {
     }
 
     /// Key handling notes for the selected base image and sign-in state.
-    fn key_ui(&self, ui: &mut Ui) {
+    pub(super) fn key_ui(&self, ui: &mut Ui) {
         if self.must_sign_in() {
             widgets::note(
                 ui,

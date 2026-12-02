@@ -271,7 +271,10 @@ pub fn contest(ui: &mut Ui, profile: &mut Profile, hub: Option<&[HubContest]>) {
     );
     widgets::title(ui, "Contest");
     // Signed in with contests on the Hub: choose one, and its judge and number follow from it.
-    let listed = hub.filter(|contests| !contests.is_empty());
+    // A local contest the Hub does not list stays editable by hand; clearing its name brings the list back.
+    let listed = hub.filter(|contests| {
+        !contests.is_empty() && !is_local_only(contests, &profile.settings.contest)
+    });
     grid(ui, &[0, 1], |ui, at| match at {
         0 => {
             text_field(ui, "Profile name", Some("Only for you."), &mut profile.name);
@@ -347,6 +350,11 @@ fn hub_contest_field(ui: &mut Ui, contest: &mut Contest, contests: &[HubContest]
             }
         }
     }
+}
+
+/// Whether the profile names a contest that is not on the Hub.
+fn is_local_only(contests: &[HubContest], contest: &Contest) -> bool {
+    !contest.name.is_empty() && !contests.iter().any(|c| c.name == contest.name)
 }
 
 /// Whether the profile already has the judge and number of the contest's first round.
@@ -829,6 +837,20 @@ fn recording(ui: &mut Ui, settings: &mut Settings) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_contest_missing_from_the_hub_list_is_edited_by_hand() {
+        let hub = HubContest {
+            name: "Cup".to_owned(),
+            rounds: Vec::new(),
+        };
+        let mut contest = Contest::default();
+        assert!(!is_local_only(std::slice::from_ref(&hub), &contest));
+        contest.name = "Cup".to_owned();
+        assert!(!is_local_only(std::slice::from_ref(&hub), &contest));
+        contest.name = "Local".to_owned();
+        assert!(is_local_only(&[hub], &contest));
+    }
 
     #[test]
     fn the_sites_are_one_per_line_without_blanks() {

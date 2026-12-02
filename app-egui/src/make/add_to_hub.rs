@@ -389,8 +389,8 @@ impl Screen {
                 widgets::note(ui, Tone::Error, why);
             }
             if found.sticks.is_empty() {
+                // "Check again" stays below, so a fixed registry can be read again.
                 widgets::hint(ui, "No written sticks were found on this computer.");
-                return;
             }
             for stick in &found.sticks {
                 widgets::path_row(ui, &stick.name, &[&stick.id], |ui| {
