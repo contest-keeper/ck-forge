@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/contest-keeper/ck-forge/compare/v0.2.0...v0.2.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* make user facing messages clearer and more formal ([#171](https://github.com/contest-keeper/ck-forge/issues/171)) ([a7f99fd](https://github.com/contest-keeper/ck-forge/commit/a7f99fd7c4ccf1446be97e5ec452a61e40903394))
+
 ## [0.2.0](https://github.com/contest-keeper/ck-forge/compare/v0.1.0...v0.2.0) (2026-12-02)
 
 
