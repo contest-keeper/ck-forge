@@ -5,6 +5,7 @@
 //! sent by the same call that registers sticks during a write.
 
 use std::collections::BTreeSet;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
@@ -68,21 +69,47 @@ fn push(email: &str, registry: &Path) -> Result<Pushed, String> {
 }
 
 /// The registry files Forge knows of: in its folder, in the folders of the profiles saved there,
-/// and beside the open profile.
-fn registries(data: Option<&Path>, profile: Option<&Path>) -> BTreeSet<PathBuf> {
+/// and beside the open profile. Also says when the profile folders could not all be listed, so a
+/// missing stick is not taken for one that was never written.
+fn registries(data: Option<&Path>, profile: Option<&Path>) -> (BTreeSet<PathBuf>, Option<String>) {
     let mut folders = Vec::new();
+    let mut failure = None;
     if let Some(data) = data {
         folders.push(data.to_owned());
-        if let Ok(entries) = std::fs::read_dir(data.join("profiles")) {
-            folders.extend(entries.flatten().map(|entry| entry.path()));
+        let profiles = data.join("profiles");
+        let why = format!(
+            "Forge could not read all profile folders in {}. Some sticks may be missing from this list.",
+            profiles.display()
+        );
+        match std::fs::read_dir(&profiles) {
+            Ok(entries) => {
+                for entry in entries {
+                    match entry {
+                        Ok(entry) => folders.push(entry.path()),
+                        Err(_) => failure = Some(why.clone()),
+                    }
+                }
+            }
+            // No profile has been saved in the Forge folder yet.
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(_) => failure = Some(why),
         }
     }
     folders.extend(profile.map(|profile| folder_of(profile).to_owned()));
-    folders
+    let files = folders
         .into_iter()
         .map(|folder| folder.join(REGISTRY))
         .filter(|file| file.is_file())
-        .collect()
+        .collect();
+    (files, failure)
+}
+
+/// The sticks of this computer, and everything that could not be read.
+fn scan(data: Option<&Path>, profile: Option<&Path>) -> Found {
+    let (files, failure) = registries(data, profile);
+    let mut found = read(&files);
+    found.broken.extend(failure);
+    found
 }
 
 /// The sticks of the registry files, each once. The reason of a broken file is left out: it can
@@ -304,7 +331,7 @@ impl Screen {
         locked: bool,
     ) {
         if self.local.is_none() {
-            self.local = Some(read(&registries(data, profile)));
+            self.local = Some(scan(data, profile));
         }
         let empty = self.local.as_ref().is_none_or(|f| f.sticks.is_empty());
         if !empty
@@ -439,7 +466,7 @@ mod tests {
             send: |_, _| Err("cannot reach the Hub".to_owned()),
             ..Screen::default()
         };
-        screen.local = Some(read(&registries(Some(data.path()), None)));
+        screen.local = Some(scan(Some(data.path()), None));
         screen.check(Context::default());
         wait(&mut screen);
         assert_eq!(ids(&screen), ["new", "taken"]);
@@ -495,6 +522,15 @@ mod tests {
             });
             forge.make.add.known = Some(BTreeSet::from([there.to_owned()]));
         });
+    }
+
+    #[test]
+    fn profile_folders_that_cannot_be_listed_are_reported() {
+        let data = tempfile::tempdir().expect("temp folder");
+        assert!(scan(Some(data.path()), None).broken.is_empty());
+        // A file where the folder belongs cannot be listed.
+        std::fs::write(data.path().join("profiles"), "").expect("file");
+        assert_eq!(scan(Some(data.path()), None).broken.len(), 1);
     }
 
     #[test]
