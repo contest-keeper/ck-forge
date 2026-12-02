@@ -267,7 +267,7 @@ impl Screen {
             }
         });
         widgets::card(ui, |ui| {
-            widgets::title(ui, "Or get another image");
+            widgets::title(ui, "Or obtain another image");
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 let ways = [
@@ -285,7 +285,7 @@ impl Screen {
                 }
             });
             if !signed_in {
-                widgets::hint(ui, "Sign in to the Hub to download an image.");
+                widgets::hint(ui, "Please sign in to the Hub to download an image.");
             }
             match self.method {
                 Some(Method::Hub) => widgets::inner(ui, |ui| self.hub_ui(ui, signed_in, locked)),
@@ -320,7 +320,7 @@ impl Screen {
         let hub_text = if signed_in {
             "The usual way."
         } else {
-            "Sign in to the Hub first."
+            "Please sign in to the Hub first."
         };
         let choices = [
             (Method::Hub, "Download from Keeper Hub", hub_text),
@@ -377,7 +377,7 @@ impl Screen {
 
     fn file_ui(&mut self, ui: &mut Ui, locked: bool) {
         ui.horizontal(|ui| {
-            widgets::hint(ui, "Choose a disk image (.img or .img.zst).");
+            widgets::hint(ui, "Please choose a disk image (.img or .img.zst).");
             widgets::info(
                 ui,
                 "A raw disk image (.img), or the compressed download from Keeper Hub (.img.zst). \
@@ -415,7 +415,7 @@ impl Screen {
             });
             widgets::hint(
                 ui,
-                "Copy the 64 characters shown beside this download on Keeper Hub.",
+                "Copy the 64 characters shown next to this download on Keeper Hub.",
             );
         });
         let ready = !locked && is_sha256(&self.sha256);
@@ -458,7 +458,10 @@ impl Screen {
         {
             self.patch = None;
         }
-        widgets::hint(ui, "Needs 30 GB free and 15 to 40 minutes.");
+        widgets::hint(
+            ui,
+            "Requires 30 GB of free space and takes 15 to 40 minutes.",
+        );
         let button = Btn::new("Build the image\u{2026}").primary().small();
         if button.enabled(!locked).show(ui).clicked()
             && let Some(out) = choose_base_to_save()
@@ -533,7 +536,7 @@ impl Screen {
                     self.refresh(ui.ctx().clone());
                 }
                 if none {
-                    widgets::hint(ui, "The Hub has no images available.");
+                    widgets::hint(ui, "No images are available on the Hub.");
                 }
             }
             return;
@@ -600,7 +603,7 @@ impl Screen {
         let account = self.account;
         thread::spawn(move || {
             let result = vault::load()
-                .ok_or_else(|| "sign in to the Hub first".to_owned())
+                .ok_or_else(|| "Please sign in to the Hub first.".to_owned())
                 .and_then(|session| list_hub_images(HUB_URL, &session).map_err(|e| e.to_string()));
             // The window may be gone by now; then nobody needs the answer.
             let _ = sender.send(Event::Images(account, result));
@@ -620,7 +623,7 @@ impl Screen {
         thread::spawn(move || {
             let mut report = throttled(sender.clone(), ctx.clone());
             let result = vault::load()
-                .ok_or_else(|| "sign in to the Hub first".to_owned())
+                .ok_or_else(|| "Please sign in to the Hub first.".to_owned())
                 .and_then(|session| {
                     let download = prepare_hub_image_download(HUB_URL, &session, &id)
                         .map_err(|e| e.to_string())?;

@@ -391,7 +391,9 @@ impl Forge {
                             .small()
                             .enabled(self.state.hub_email.is_some())
                             .show(ui)
-                            .on_disabled_hover_text("Sign in to the Hub to retire old sticks.");
+                            .on_disabled_hover_text(
+                                "Please sign in to the Hub to retire old sticks.",
+                            );
                         if retire.clicked() {
                             self.go(RETIRE, ui.ctx());
                         }
@@ -442,7 +444,7 @@ impl Forge {
             widgets::note(
                 ui,
                 Tone::Warn,
-                "Something is still running. Wait for it to finish or cancel it, then close.",
+                "An operation is still in progress. Please wait for it to finish, or cancel it, before closing.",
             );
         } else if !self.leave_failure.is_empty() {
             // As wide as its text, as in the earlier window.
@@ -461,9 +463,9 @@ impl Forge {
                 });
         } else if self.step < MAKE {
             let text = match &self.state.profile_path {
-                None => "Not saved yet. Next saves it.".to_owned(),
+                None => "Not saved yet. Selecting Next will save it.".to_owned(),
                 Some(_) if self.state.is_unsaved() => {
-                    "Unsaved changes. Next saves them.".to_owned()
+                    "You have unsaved changes. Selecting Next will save them.".to_owned()
                 }
                 Some(_) => "\u{2713}".to_owned(),
             };
@@ -877,7 +879,7 @@ fn retire_row(ui: &mut Ui, on: bool, signed_in: bool) -> egui::Response {
     let response = if signed_in {
         response
     } else {
-        response.on_hover_text("Sign in to the Hub to retire old sticks.")
+        response.on_hover_text("Please sign in to the Hub to retire old sticks.")
     };
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }

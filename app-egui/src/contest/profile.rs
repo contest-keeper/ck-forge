@@ -333,7 +333,7 @@ impl Screen {
         state.blocked = self
             .hub
             .busy()
-            .then(|| "Wait until the Hub request has ended.".to_owned());
+            .then(|| "Please wait until the Hub request has finished.".to_owned());
     }
 
     fn take(&mut self, ctx: &egui::Context, outcome: Outcome, state: &mut AppState) {
@@ -499,9 +499,9 @@ impl Screen {
             if Btn::new("Check profile").enabled(has).show(ui).clicked() {
                 self.clear_messages();
                 if ready {
-                    "The profile is complete and ready to write.".clone_into(&mut self.status);
+                    "The profile is complete and ready to be written.".clone_into(&mut self.status);
                 } else {
-                    "The profile needs attention. The list above says what."
+                    "The profile needs attention. Please review the problems listed on this page."
                         .clone_into(&mut self.failure);
                 }
             }
@@ -573,7 +573,9 @@ impl Screen {
                     self.clear_messages();
                     match state.data() {
                         Some(data) => self.hub.load(ctx, id, data.join("profiles")),
-                        None => "Could not find the Forge folder".clone_into(&mut self.failure),
+                        None => {
+                            "The Forge folder could not be found.".clone_into(&mut self.failure);
+                        }
                     }
                 }
                 (None, None) => {}
@@ -656,7 +658,7 @@ impl Screen {
                         }
                     }
                     if matching.is_empty() {
-                        widgets::hint(ui, "No profile matches.");
+                        widgets::hint(ui, "No matching profiles were found.");
                     }
                 });
             if matching.len() > limit {
@@ -709,9 +711,9 @@ impl Screen {
             widgets::hint(ui, "Open a saved profile, preview it, or delete it.");
             if entries.is_empty() {
                 let text = if state.hub_email.is_some() {
-                    "No saved profiles yet. Save this one and it is listed here."
+                    "There are no saved profiles yet. Save this one and it will be listed here."
                 } else {
-                    "No saved profiles yet. Sign in to see the ones on the Hub; you can still make and save profiles on this computer."
+                    "There are no saved profiles yet. Sign in to see those on the Hub; you can still create and save profiles on this computer."
                 };
                 widgets::hint(ui, text);
             }
@@ -790,18 +792,18 @@ impl Screen {
                 match (entry.hub_id, state.data(), entry.file) {
                     // The download replaces the profile being edited: the discard rule of Open applies.
                     _ if here && state.is_unsaved() => {
-                        "Save your changes first: the Hub version would replace them."
+                        "Please save your changes first; otherwise the Hub version would replace them."
                             .clone_into(&mut self.failure);
                     }
                     // The download goes to the Hub id's own folder; any other file would stay as a stale copy.
                     (Some(_), Some(_), Some(file))
                         if target.as_deref() != Some(folder_of(&file)) =>
                     {
-                        "This profile's file is outside the Forge folder. Delete it or open the Hub-only copy."
+                        "The file of this profile is outside the Forge folder. Please delete it or open the copy that is only on the Hub."
                             .clone_into(&mut self.failure);
                     }
                     (Some(id), Some(data), _) => self.hub.load(ui.ctx(), id, data.join("profiles")),
-                    _ => "Could not find the Forge folder".clone_into(&mut self.failure),
+                    _ => "The Forge folder could not be found.".clone_into(&mut self.failure),
                 }
             }
             RowAction::Open => {
@@ -812,7 +814,10 @@ impl Screen {
                         self.clear_messages();
                         match state.data() {
                             Some(data) => self.hub.load(ui.ctx(), id, data.join("profiles")),
-                            None => "Could not find the Forge folder".clone_into(&mut self.failure),
+                            None => {
+                                "The Forge folder could not be found."
+                                    .clone_into(&mut self.failure);
+                            }
                         }
                     }
                     (None, None) => {}
@@ -879,7 +884,7 @@ impl Screen {
     fn create(&mut self, state: &mut AppState) {
         self.clear_messages();
         state.use_profile(Profile::template(), None);
-        "A new profile. Save it to build sticks.".clone_into(&mut self.status);
+        "This is a new profile. Save it to build sticks.".clone_into(&mut self.status);
     }
 
     fn open(&mut self, state: &mut AppState, path: PathBuf) {
@@ -889,8 +894,9 @@ impl Screen {
                 self.status = format!("Opened {}", path.display());
                 if profile.hub_id.is_some() {
                     // Saving sends this copy to the Hub, over any edit made there since.
-                    self.status
-                        .push_str(". Edited it on the Hub? Use \"Use Hub version\" first");
+                    self.status.push_str(
+                        ". If you edited it on the Hub, please select \"Use Hub version\" first.",
+                    );
                 }
                 state.use_profile(profile, Some(path));
             }
@@ -940,7 +946,7 @@ impl Screen {
         if let Some(source) = &wallpaper
             && holds_another_wallpaper(folder_of(path), source)
         {
-            "That folder already holds another wallpaper. Choose another folder."
+            "That folder already contains a different wallpaper. Please choose another folder."
                 .clone_into(&mut self.failure);
             return;
         }
@@ -984,7 +990,7 @@ impl Screen {
             return;
         }
         let (Some(profile), Some(data)) = (&state.profile, state.data()) else {
-            "Could not find the Forge folder".clone_into(&mut self.failure);
+            "The Forge folder could not be found.".clone_into(&mut self.failure);
             return;
         };
         // The wallpaper lies beside the file the profile was opened from: it goes along.
@@ -1171,7 +1177,7 @@ mod tests {
         picture(&theirs, 2);
         let before = std::fs::read(&theirs).expect("picture");
         screen.save_as(&mut state, &other.path().join("p.json"));
-        assert!(screen.failure.contains("another wallpaper"));
+        assert!(screen.failure.contains("a different wallpaper"));
         assert!(!other.path().join("p.json").exists());
         assert_eq!(std::fs::read(&theirs).expect("picture"), before);
         assert_eq!(state.profile_path, first);

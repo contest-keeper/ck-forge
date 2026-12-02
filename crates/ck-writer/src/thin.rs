@@ -206,7 +206,7 @@ fn open_plain(image: &Path) -> Result<Parts, Error> {
     {
         return Err(Error::Thin(format!(
             "{} is only the start of a disk image and its manifest {} is missing, so it must \
-             not be written",
+             not be written.",
             image.display(),
             manifest_path(image).display()
         )));
@@ -280,7 +280,7 @@ fn open_thin(image: &Path, manifest_file: &Path, text: &[u8]) -> Result<Parts, E
         || modified.subsec_nanos() != manifest.base_modified_nanos
     {
         return Err(bad(format!(
-            "was made from {}, which has changed since; make the image again",
+            "was made from {}, which has since changed. Please create the image again.",
             manifest.base.display()
         )));
     }
@@ -296,7 +296,7 @@ fn open_thin(image: &Path, manifest_file: &Path, text: &[u8]) -> Result<Parts, E
     }
     if crate::write::hex(&hash.finalize()) != manifest.head_sha256 {
         return Err(bad(format!(
-            "was made from a different image than {} now is; make the image again",
+            "was made from a different image than {} now is. Please create the image again.",
             manifest.base.display()
         )));
     }

@@ -41,8 +41,12 @@ pub fn load_hub_profile(
     check_profile_id(id)?;
     let remote = fetch_profile(hub, session, id)?;
     let folder = folder.join(id);
-    fs::create_dir_all(&folder)
-        .map_err(|e| Error::io(format!("could not make {}", folder.display()), e))?;
+    fs::create_dir_all(&folder).map_err(|e| {
+        Error::io(
+            format!("The folder {} could not be created", folder.display()),
+            e,
+        )
+    })?;
     let mut settings = remote.settings;
     if let Some(wallpaper) = &remote.wallpaper {
         // A name with a path in it would write outside the profile's folder.
@@ -51,13 +55,17 @@ pub fn load_hub_profile(
             || wallpaper.name == ".."
         {
             return Err(Error::Hub(
-                "the Hub gave a wallpaper name that is not a file name".to_owned(),
+                "The Hub provided a wallpaper name that is not a file name.".to_owned(),
             ));
         }
         settings.branding.wallpaper = Some(wallpaper.name.clone());
         let target = folder.join(&wallpaper.name);
-        fs::write(&target, &wallpaper.bytes)
-            .map_err(|e| Error::io(format!("could not save {}", target.display()), e))?;
+        fs::write(&target, &wallpaper.bytes).map_err(|e| {
+            Error::io(
+                format!("The file {} could not be saved", target.display()),
+                e,
+            )
+        })?;
     }
     let profile = Profile {
         name: remote.name,

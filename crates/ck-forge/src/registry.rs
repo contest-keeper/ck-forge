@@ -44,7 +44,7 @@ pub(crate) fn registry_push(hub: &str, user: &str, registry: &Path) -> Result<St
         .write_all(text.as_bytes())
         .map_err(|e| Error::io("writing the output", e))?;
     Err(Error::Hub(format!(
-        "the Hub already has a different secret for: {}; they were left as they were",
+        "The Hub already has a different secret for: {}. They were left unchanged.",
         pushed.conflicts.join(", ")
     )))
 }

@@ -213,14 +213,18 @@ pub(crate) fn images_for(images: &[PathBuf], count: usize) -> Result<Vec<PathBuf
     if images.len() != count {
         return Err(Error::io(
             format!("{} images for {count} sticks", images.len()),
-            io::Error::other("give one image for all the sticks, or one image for each stick"),
+            io::Error::other(
+                "Please provide one image for all the sticks, or one image for each stick.",
+            ),
         ));
     }
     for (index, image) in images.iter().enumerate() {
         if images[..index].contains(image) {
             return Err(Error::io(
                 format!("{} is given twice", image.display()),
-                io::Error::other("two sticks written from one image would share its id and secret"),
+                io::Error::other(
+                    "Two sticks written from the same image would share its ID and secret.",
+                ),
             ));
         }
     }
@@ -279,7 +283,8 @@ pub(crate) fn prepare_disks(
         {
             return Err(ck_writer::Error::Prepare {
                 number,
-                detail: "this is not the disk that was confirmed; list the disks again".to_owned(),
+                detail: "This is not the disk that was confirmed. Please list the disks again."
+                    .to_owned(),
             }
             .into());
         }
@@ -332,7 +337,7 @@ pub(crate) fn confirm(disks: &[ck_writer::Disk]) -> Result<(), Error> {
         numbers.push(disk.number.to_string());
     }
     let expected = format!("erase {}", numbers.join(" "));
-    write!(out, "Type {expected} to go on: ")
+    write!(out, "Please type {expected} to continue: ")
         .and_then(|()| out.flush())
         .map_err(|e| Error::io("writing the output", e))?;
     let mut answer = String::new();
