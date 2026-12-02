@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/contest-keeper/ck-forge/compare/v0.2.1...v0.3.0) (2026-12-02)
+
+
+### Features
+
+* add sticks written offline to the hub from forge ([#172](https://github.com/contest-keeper/ck-forge/issues/172)) ([200c528](https://github.com/contest-keeper/ck-forge/commit/200c5280bc2ae3eb0d781689d4d3d1f70281ea59))
+
 ## [0.2.1](https://github.com/contest-keeper/ck-forge/compare/v0.2.0...v0.2.1) (2026-12-02)
 
 
