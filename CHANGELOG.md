@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.3](https://github.com/contest-keeper/ck-forge/compare/v0.3.2...v0.3.3) (2026-12-02)
+
+
+### Bug Fixes
+
+* do not start a hub check while sticks are being added ([#179](https://github.com/contest-keeper/ck-forge/issues/179)) ([e464dbb](https://github.com/contest-keeper/ck-forge/commit/e464dbb666db4175840747b32f318146cc6135f9))
+
 ## [0.3.2](https://github.com/contest-keeper/ck-forge/compare/v0.3.1...v0.3.2) (2026-12-02)
 
 
