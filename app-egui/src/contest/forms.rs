@@ -272,8 +272,8 @@ pub fn contest(ui: &mut Ui, profile: &mut Profile, hub: Option<&[HubContest]>) {
     widgets::title(ui, "Contest");
     // Signed in with contests on the Hub: choose one, and its judge and number follow from it.
     // A local contest the Hub does not list stays editable by hand, also while its name passes a
-    // Hub name on the way; clearing the name brings the list back.
-    let manual_key = ui.make_persistent_id("contest-manual");
+    // Hub name on the way; clearing the name brings the list back. Kept per profile name.
+    let manual_key = ui.make_persistent_id(("contest-manual", &profile.name));
     let mut manual = ui
         .data(|data| data.get_temp::<bool>(manual_key))
         .unwrap_or(false);
