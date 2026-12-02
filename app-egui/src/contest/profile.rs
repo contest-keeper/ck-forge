@@ -501,7 +501,7 @@ impl Screen {
                 if ready {
                     "The profile is complete and ready to be written.".clone_into(&mut self.status);
                 } else {
-                    "The profile needs attention. Please see the list above."
+                    "The profile needs attention. Please review the problems listed on this page."
                         .clone_into(&mut self.failure);
                 }
             }
