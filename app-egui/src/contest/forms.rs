@@ -264,7 +264,7 @@ fn number_field(ui: &mut Ui, label: &str, hint: &str, held: String, apply: impl 
 }
 
 /// The card "Contest".
-pub fn contest(ui: &mut Ui, profile: &mut Profile, hub: Option<&[HubContest]>) {
+pub fn contest(ui: &mut Ui, profile: &mut Profile, revision: u64, hub: Option<&[HubContest]>) {
     let was = (
         profile.settings.contest.platform,
         profile.settings.contest.contest_id.clone(),
@@ -272,8 +272,8 @@ pub fn contest(ui: &mut Ui, profile: &mut Profile, hub: Option<&[HubContest]>) {
     widgets::title(ui, "Contest");
     // Signed in with contests on the Hub: choose one, and its judge and number follow from it.
     // A local contest the Hub does not list stays editable by hand, also while its name passes a
-    // Hub name on the way; clearing the name brings the list back. Kept per profile name.
-    let manual_key = ui.make_persistent_id(("contest-manual", &profile.name));
+    // Hub name on the way; clearing the name brings the list back. Kept until another profile is opened.
+    let manual_key = ui.make_persistent_id(("contest-manual", revision));
     let mut manual = ui
         .data(|data| data.get_temp::<bool>(manual_key))
         .unwrap_or(false);
@@ -363,7 +363,10 @@ fn hub_contest_field(ui: &mut Ui, contest: &mut Contest, contests: &[HubContest]
 
 /// Whether the profile names a contest that is not on the Hub.
 fn is_local_only(contests: &[HubContest], contest: &Contest) -> bool {
-    !contest.name.is_empty() && !contests.iter().any(|c| c.name == contest.name)
+    !contest.name.is_empty()
+        && !contests
+            .iter()
+            .any(|c| c.name == contest.name && round_matches(c, contest))
 }
 
 /// Whether the profile already has the judge and number of the contest's first round.
@@ -856,7 +859,11 @@ mod tests {
         let mut contest = Contest::default();
         assert!(!is_local_only(std::slice::from_ref(&hub), &contest));
         contest.name = "Cup".to_owned();
+        contest.platform = Platform::Other;
         assert!(!is_local_only(std::slice::from_ref(&hub), &contest));
+        // Same name, other number: not the Hub's contest, so the fields stay.
+        contest.contest_id = "5".to_owned();
+        assert!(is_local_only(std::slice::from_ref(&hub), &contest));
         contest.name = "Local".to_owned();
         assert!(is_local_only(&[hub], &contest));
     }
