@@ -31,7 +31,8 @@ try {
     $number = $new[0]
     Write-Host "The virtual disk is disk $number."
     $forgeCommand = $Forge -split ' '
-    & $forgeCommand[0] $forgeCommand[1..($forgeCommand.Count - 1)] stick write $Image --disk $number --allow-virtual --yes
+    $forgeArgs = if ($forgeCommand.Count -gt 1) { $forgeCommand[1..($forgeCommand.Count - 1)] } else { @() }
+    & $forgeCommand[0] $forgeArgs stick write $Image --disk $number --allow-virtual --yes
     if ($LASTEXITCODE -ne 0) { throw "The write failed." }
 }
 finally {
