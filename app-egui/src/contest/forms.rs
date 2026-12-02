@@ -113,7 +113,7 @@ fn take_host_wifi(settings: &mut Settings, typed: &mut Typed, found: Result<Host
                 password: None,
             });
             if wifi.hidden {
-                "This network is hidden, and sticks do not find hidden networks yet.".to_owned()
+                "This network is hidden. Sticks cannot yet find hidden networks.".to_owned()
             } else {
                 "Name taken. The password can be taken at the Write step.".to_owned()
             }
@@ -281,9 +281,9 @@ pub fn contest(ui: &mut Ui, profile: &mut Profile, hub: Option<&[HubContest]>) {
                 hub_contest_field(ui, &mut profile.settings.contest, contests);
             } else {
                 let hint = if hub.is_some() {
-                    "No contests on the Hub yet. Add one on the Hub's Contests page."
+                    "There are no contests on the Hub yet. Please add one on the Contests page of the Hub."
                 } else {
-                    "Sign in to the Hub to choose one of its contests."
+                    "Sign in to the Hub to select one of its contests."
                 };
                 text_field(
                     ui,
@@ -399,8 +399,9 @@ fn contest_id(ui: &mut Ui, contest: &mut Contest) {
         Platform::Vjudge => ("vjudge.net/contest/", "VJudge contest ID"),
         _ => ("codeforces.com/contest/", "Codeforces contest ID"),
     };
-    let error =
-        wrong.then(|| format!("Use digits only, like 1985. It is the number in {site}1985."));
+    let error = wrong.then(|| {
+        format!("Please enter digits only, for example 1985. This is the number in {site}1985.")
+    });
     let hint = format!("The number in {site}\u{2026}");
     field(
         ui,
@@ -468,7 +469,7 @@ pub fn welcome_and_bookmarks(ui: &mut Ui, settings: &mut Settings) {
             add = icon_button(ui, Glyph::Plus, "Add a bookmark").clicked();
         });
     });
-    widgets::hint(ui, "Click the home button to set the start page.");
+    widgets::hint(ui, "Select the home button to set the start page.");
     let mut remove = None;
     for at in 0..branding.bookmarks.len() {
         let was_home = is_home(branding.home_page.as_deref(), &branding.bookmarks[at].url);
@@ -730,7 +731,7 @@ pub fn connectivity(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
             );
             widgets::info(
                 ui,
-                "Off: contestants cannot add or edit networks. On: they can add and edit network connections, including DNS. Needs a Keeper OS image that knows this setting.",
+                "Off: contestants cannot add or edit networks. On: they can add and edit network connections, including DNS. This requires a Keeper OS image that supports the setting.",
             );
         });
     });

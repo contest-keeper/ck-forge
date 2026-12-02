@@ -47,7 +47,7 @@ impl Default for Panel {
 fn as_admin<T>(
     request: impl FnOnce(&ck_admin_core::HubSession) -> Result<T, ck_admin_core::Error>,
 ) -> Result<T, String> {
-    let session = vault::load().ok_or_else(|| "sign in to the Hub first".to_owned())?;
+    let session = vault::load().ok_or_else(|| "Please sign in to the Hub first.".to_owned())?;
     request(&session).map_err(|e| e.to_string())
 }
 
@@ -114,7 +114,7 @@ impl Panel {
         // The Hub copy is replaced before the local file is checked, so a profile with problems must
         // never be sent: the same check as a local save.
         if !profile.problems().is_empty() {
-            return Err("Fix the problems of the profile first: the Hub must not get settings that cannot be saved".to_owned());
+            return Err("Please correct the problems in the profile first. Settings that cannot be saved cannot be sent to the Hub.".to_owned());
         }
         let assigned = profile.hub_id.is_none().then(new_profile_id);
         if assigned.is_some() {
@@ -163,7 +163,7 @@ mod tests {
         let why = panel
             .save(&eframe::egui::Context::default(), profile, "p.json".into())
             .expect_err("refused");
-        assert!(why.contains("Fix the problems"));
+        assert!(why.contains("Please correct the problems"));
         assert!(!panel.busy);
     }
 

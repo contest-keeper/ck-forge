@@ -313,12 +313,12 @@ impl Banner {
         if matches!(self.state, State::Opened) {
             words(
                 ui,
-                "The disk image is open. Close Keeper Forge, then drag the new Keeper Forge to Applications and replace the old one.",
+                "The disk image is open. Please close Keeper Forge, then drag the new Keeper Forge to Applications and replace the old one.",
             );
         } else if update.mandatory {
             words(
                 ui,
-                "This version is no longer supported. Update to continue.",
+                "This version is no longer supported. Please update to continue.",
             );
         } else if !t.classic() {
             // The title bar and the buttons already say what to do.
@@ -342,7 +342,10 @@ impl Banner {
         }
         widgets::note(ui, Tone::Error, &self.failure);
         if busy {
-            words(ui, "Something is still running. Wait for it to finish.");
+            words(
+                ui,
+                "An operation is still in progress. Please wait for it to finish.",
+            );
         }
         if let State::Downloading(done, total) = self.state {
             const MB: u64 = 1024 * 1024;
@@ -686,7 +689,7 @@ mod tests {
             forge.update = Banner::offering(true);
             forge.update.unsaved = true;
             forge.update.failure =
-                "the profile has problems:\n- bookmark 1 needs a title\n\nUpdating now loses these edits."
+                "The profile has the following problems:\n- bookmark 1 needs a title\n\nUpdating now loses these edits."
                     .to_owned();
         });
         capture("update-opened", 0.0, |forge| {

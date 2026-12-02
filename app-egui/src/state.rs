@@ -91,7 +91,10 @@ pub fn message(error: &Error) -> String {
     match error {
         Error::InvalidProfile(problems) => {
             let lines: Vec<String> = problems.iter().map(|p| format!("- {p}")).collect();
-            format!("the profile has problems:\n{}", lines.join("\n"))
+            format!(
+                "The profile has the following problems:\n{}",
+                lines.join("\n")
+            )
         }
         other => other.to_string(),
     }
@@ -235,7 +238,7 @@ impl AppState {
         let data = self
             .data
             .as_ref()
-            .ok_or_else(|| "Could not find the Forge folder".to_owned())?;
+            .ok_or_else(|| "The Forge folder could not be found.".to_owned())?;
         let (path, saved) = crate::folder::save_in(data, profile, None)?;
         self.saved = text_of(&saved);
         self.profile = Some(saved);
@@ -331,7 +334,10 @@ mod tests {
                 url: String::new(),
             });
         let why = state.save_profile().expect_err("invalid");
-        assert!(why.starts_with("the profile has problems:\n- "), "{why}");
+        assert!(
+            why.starts_with("The profile has the following problems:\n- "),
+            "{why}"
+        );
         assert!(state.profile_path.is_none());
         assert!(!data.path().join("profiles").exists());
     }

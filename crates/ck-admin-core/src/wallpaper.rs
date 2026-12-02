@@ -41,19 +41,24 @@ fn wallpaper_type(path: &Path) -> Option<(&'static str, &'static str)> {
 /// [`Error::Wallpaper`] for a file that is not a PNG, JPG, WEBP or BMP picture, is too big, or
 /// cannot be read or copied.
 pub fn add_wallpaper(profile_path: &Path, source: &Path) -> Result<String, Error> {
-    let (extension, _) = wallpaper_type(source)
-        .ok_or_else(|| Error::Wallpaper("choose a PNG, JPG, WEBP or BMP picture".to_owned()))?;
-    let meta = fs::metadata(source)
-        .map_err(|e| Error::Wallpaper(format!("could not read {}: {e}", source.display())))?;
+    let (extension, _) = wallpaper_type(source).ok_or_else(|| {
+        Error::Wallpaper("Please choose a PNG, JPG, WEBP or BMP picture.".to_owned())
+    })?;
+    let meta = fs::metadata(source).map_err(|e| {
+        Error::Wallpaper(format!(
+            "The file {} could not be read: {e}",
+            source.display()
+        ))
+    })?;
     if !meta.is_file() {
         return Err(Error::Wallpaper(format!(
-            "{} is not a file",
+            "{} is not a file.",
             source.display()
         )));
     }
     if meta.len() > MAX_WALLPAPER_BYTES {
         return Err(Error::Wallpaper(format!(
-            "the picture is larger than {} MB",
+            "The picture is larger than {} MB.",
             MAX_WALLPAPER_BYTES / (1024 * 1024)
         )));
     }
@@ -63,7 +68,7 @@ pub fn add_wallpaper(profile_path: &Path, source: &Path) -> Result<String, Error
     if source != target {
         fs::copy(source, &target).map_err(|e| {
             Error::Wallpaper(format!(
-                "could not copy the picture to {}: {e}",
+                "The picture could not be copied to {}: {e}",
                 target.display()
             ))
         })?;
@@ -114,13 +119,13 @@ impl Wallpaper {
             .map_err(|e| Error::Wallpaper(format!("{}: {e}", path.display())))?;
         if !meta.is_file() {
             return Err(Error::Wallpaper(format!(
-                "{} is not a file",
+                "{} is not a file.",
                 path.display()
             )));
         }
         if meta.len() > MAX_WALLPAPER_BYTES {
             return Err(Error::Wallpaper(format!(
-                "{} is larger than {} MB",
+                "{} is larger than {} MB.",
                 path.display(),
                 MAX_WALLPAPER_BYTES / (1024 * 1024)
             )));

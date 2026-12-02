@@ -46,7 +46,7 @@ fn main() -> ExitCode {
 /// Plain words for the admin: one line per problem with a profile, one line for anything else.
 fn report(error: &Error) {
     if let Error::InvalidProfile(problems) = error {
-        eprintln!("error: the profile has problems:");
+        eprintln!("error: The profile has the following problems:");
         for problem in problems {
             eprintln!("  - {problem}");
         }

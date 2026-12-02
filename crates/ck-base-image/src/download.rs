@@ -63,13 +63,13 @@ fn transient(error: &ureq::Error) -> bool {
 fn friendly(error: &ureq::Error) -> String {
     match error {
         ureq::Error::StatusCode(code) if *code >= 500 => format!(
-            "the download server is not answering (error {code}). Try again in a few minutes"
+            "The download server is not responding (error {code}). Please try again in a few minutes."
         ),
         ureq::Error::StatusCode(code) => {
-            format!("the download server refused the request (error {code})")
+            format!("The download server refused the request (error {code}).")
         }
         other if transient(other) => {
-            "the download server could not be reached. Check the internet connection and try again"
+            "The download server could not be reached. Please check your internet connection and try again."
                 .to_string()
         }
         other => other.to_string(),
@@ -105,7 +105,7 @@ fn stream(url: &str, part: &Path, progress: &mut impl FnMut(u64, u64)) -> Result
     loop {
         let count = reader.read(&mut buffer).map_err(|_| {
             Attempt::Retry(
-                "the download was interrupted. Check the internet connection and try again"
+                "The download was interrupted. Please check your internet connection and try again."
                     .to_owned(),
             )
         })?;
@@ -176,7 +176,7 @@ mod tests {
         assert!(transient(&ureq::Error::StatusCode(503)));
         assert!(!transient(&ureq::Error::StatusCode(404)));
         let text = friendly(&ureq::Error::StatusCode(503));
-        assert!(text.contains("not answering") && !text.contains("http status"));
+        assert!(text.contains("not responding") && !text.contains("http status"));
     }
 
     #[test]

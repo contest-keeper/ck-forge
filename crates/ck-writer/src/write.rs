@@ -171,7 +171,7 @@ fn write_targets(
             if *target != backend.raw_path(disk.number) {
                 return Err(Error::Prepare {
                     number: disk.number,
-                    detail: "the write path does not match the prepared disk".to_owned(),
+                    detail: "The write path does not match the prepared disk.".to_owned(),
                 });
             }
             disk.recheck_identity(backend)?;
@@ -260,7 +260,7 @@ fn open_together(images: &[&Path]) -> Result<Vec<Parts>, Error> {
         }
         if parts.iter().any(|other| !first.shares_tail_with(other)) {
             return Err(Error::Thin(
-                "the images are not made from the same base image, so they cannot be written together"
+                "The images were not created from the same base image, so they cannot be written together."
                     .to_owned(),
             ));
         }

@@ -153,7 +153,7 @@ impl Page {
         ];
         widgets::card(ui, |ui| {
             widgets::title(ui, "Review");
-            widgets::hint(ui, "Go back to a step to change anything.");
+            widgets::hint(ui, "You may return to any step to make changes.");
             for pair in items.chunks(2) {
                 ui.columns(2, |columns| {
                     for (column, (label, value)) in columns.iter_mut().zip(pair) {
@@ -178,7 +178,7 @@ impl Page {
             widgets::note(
                 ui,
                 Tone::Warn,
-                "Save the profile first: open the Contest step and press Save.",
+                "Please save the profile first: open the Contest step and select Save.",
             );
         }
     }
@@ -208,7 +208,7 @@ impl Page {
             widgets::note(
                 ui,
                 Tone::Warn,
-                "Sign in to the Hub (bottom left) to retire old sticks.",
+                "Please sign in to the Hub (bottom left) to retire old sticks.",
             );
             return;
         }
