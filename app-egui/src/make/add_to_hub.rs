@@ -348,6 +348,8 @@ impl Screen {
             && email.is_some()
             && self.known.is_none()
             && !self.asking
+            // A check started during a submission could return after it and overwrite the ids it recorded.
+            && !self.adding
             && self.failure.is_empty()
         {
             self.check(ui.ctx().clone());
