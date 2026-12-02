@@ -672,18 +672,19 @@ pub fn connectivity(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
                 settings.network.allowed_domains = parse_domains(&typed.domains);
             }
         });
-        // The button first, from the right, so the box takes what is left and the row never
-        // grows past the card.
-        let row = vec2(ui.available_width(), 32.0);
-        ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
-            let site_name = normalize_site(&typed.new_site);
-            let add = ui.add_enabled_ui(!site_name.is_empty(), |ui| {
-                Btn::new("Add a site").small().show(ui).clicked()
-            });
+        // The box comes first, so Tab goes from it to the button; it is sized to leave the
+        // button's room.
+        ui.horizontal(|ui| {
+            let button = Btn::new("Add a site").small();
+            let room =
+                ui.available_width() - button.natural_width(ui) - ui.spacing().item_spacing.x;
             let site = Input::new(&mut typed.new_site)
                 .placeholder("Paste an address, e.g. https://www.kilonova.ro/problems")
+                .width(room)
                 .show(ui);
             name_for_readers(ui, &site, "Site to add");
+            let site_name = normalize_site(&typed.new_site);
+            let add = ui.add_enabled_ui(!site_name.is_empty(), |ui| button.show(ui).clicked());
             if add.inner {
                 if !settings.network.allowed_domains.contains(&site_name) {
                     settings.network.allowed_domains.push(site_name);

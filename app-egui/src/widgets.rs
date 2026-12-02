@@ -247,6 +247,19 @@ impl<'a> Btn<'a> {
         self
     }
 
+    /// The width the button takes with its own label, for a row that must leave room for it.
+    pub fn natural_width(&self, ui: &Ui) -> f32 {
+        let t = tokens(ui.ctx());
+        let size = if self.small { t.rem(0.85) } else { t.s.rem };
+        let galley = ui.painter().layout_no_wrap(
+            self.text.to_owned(),
+            font(Weight::Semibold, size),
+            Color32::PLACEHOLDER,
+        );
+        let pad = if self.small { 12.0 } else { 18.0 };
+        galley.size().x + 2.0 * pad
+    }
+
     pub fn show(self, ui: &mut Ui) -> Response {
         let t = tokens(ui.ctx());
         let enabled = self.enabled && ui.is_enabled();
