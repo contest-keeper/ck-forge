@@ -30,7 +30,8 @@ try {
     if ($new.Count -ne 1) { throw "Expected exactly one new disk, found $($new.Count). Nothing was written." }
     $number = $new[0]
     Write-Host "The virtual disk is disk $number."
-    Invoke-Expression "$Forge stick write `"$Image`" --disk $number --allow-virtual --yes"
+    $forgeCommand = $Forge -split ' '
+    & $forgeCommand[0] $forgeCommand[1..($forgeCommand.Count - 1)] stick write $Image --disk $number --allow-virtual --yes
     if ($LASTEXITCODE -ne 0) { throw "The write failed." }
 }
 finally {

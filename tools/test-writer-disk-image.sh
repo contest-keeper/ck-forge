@@ -9,7 +9,7 @@ forge="${1:-target/debug/ck-forge}"
 work="$(mktemp -d)"
 disk=""
 cleanup() {
-  if [ -n "$disk" ]; then hdiutil detach "$disk" -quiet || true; fi
+  if [[ -n "$disk" ]]; then hdiutil detach "$disk" -quiet || true; fi
   rm -rf "$work"
 }
 trap cleanup EXIT
