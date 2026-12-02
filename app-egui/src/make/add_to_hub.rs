@@ -99,9 +99,19 @@ fn registries(data: Option<&Path>, profile: Option<&Path>) -> (BTreeSet<PathBuf>
     let files = folders
         .into_iter()
         .map(|folder| folder.join(REGISTRY))
-        .filter(|file| file.is_file())
+        .filter(|file| may_be_registry(file))
         .collect();
     (files, failure)
+}
+
+/// Whether `file` is there to be read. A file that cannot even be asked about is kept, so that
+/// reading it fails and is reported instead of its sticks going missing silently.
+fn may_be_registry(file: &Path) -> bool {
+    match std::fs::metadata(file) {
+        Ok(found) => found.is_file(),
+        // Not there, or beside a stray file in the profiles folder.
+        Err(e) => !matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory),
+    }
 }
 
 /// The sticks of this computer, and everything that could not be read.
@@ -527,7 +537,10 @@ mod tests {
     #[test]
     fn profile_folders_that_cannot_be_listed_are_reported() {
         let data = tempfile::tempdir().expect("temp folder");
+        std::fs::create_dir_all(data.path().join("profiles/empty")).expect("folder");
+        std::fs::write(data.path().join("profiles/.DS_Store"), "").expect("stray file");
         assert_eq!(scan(Some(data.path()), None).broken.len(), 0);
+        std::fs::remove_dir_all(data.path().join("profiles")).expect("removed");
         // A file where the folder belongs cannot be listed.
         std::fs::write(data.path().join("profiles"), "").expect("file");
         assert_eq!(scan(Some(data.path()), None).broken.len(), 1);
