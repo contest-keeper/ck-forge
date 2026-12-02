@@ -30,9 +30,11 @@ try {
     if ($new.Count -ne 1) { throw "Expected exactly one new disk, found $($new.Count). Nothing was written." }
     $number = $new[0]
     Write-Host "The virtual disk is disk $number."
-    $forgeCommand = $Forge -split ' '
-    $forgeArgs = if ($forgeCommand.Count -gt 1) { $forgeCommand[1..($forgeCommand.Count - 1)] } else { @() }
-    & $forgeCommand[0] $forgeArgs stick write $Image --disk $number --allow-virtual --yes
+    # Split on spaces outside double quotes, so a quoted path with spaces stays one word.
+    $words = @([regex]::Matches($Forge, '"[^"]*"|\S+') | ForEach-Object { $_.Value.Trim('"') })
+    if ($words[0] -eq '&') { $words = $words[1..($words.Count - 1)] }
+    $forgeArgs = if ($words.Count -gt 1) { $words[1..($words.Count - 1)] } else { @() }
+    & $words[0] $forgeArgs stick write $Image --disk $number --allow-virtual --yes
     if ($LASTEXITCODE -ne 0) { throw "The write failed." }
 }
 finally {
