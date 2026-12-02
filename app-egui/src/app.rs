@@ -700,8 +700,19 @@ fn group_title(ui: &mut Ui, t: &Tokens, text: &str) {
 /// The brand row at the top of the Modern sidebar, with the line under it.
 fn brand_row(ui: &mut Ui, t: &Tokens) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
+    let mut text_left = rect.left() + 6.0;
+    if let Some(logo) = logo(ui) {
+        let side = 26.0;
+        let at = Rect::from_min_size(
+            pos2(rect.left() + 6.0, rect.center().y - side / 2.0),
+            vec2(side, side),
+        );
+        let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        ui.painter().image(logo.id(), at, whole, Color32::WHITE);
+        text_left = at.right() + 8.0;
+    }
     ui.painter().text(
-        pos2(rect.left() + 6.0, rect.center().y),
+        pos2(text_left, rect.center().y),
         egui::Align2::LEFT_CENTER,
         "Keeper Forge",
         font(Weight::Semibold, 15.0),
@@ -710,6 +721,21 @@ fn brand_row(ui: &mut Ui, t: &Tokens) {
     ui.painter()
         .hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, t.c.line));
     ui.add_space(4.0);
+}
+
+/// The Contest Keeper icon, the picture of the window icon, made into a texture once.
+fn logo(ui: &Ui) -> Option<egui::TextureHandle> {
+    let ctx = ui.ctx();
+    let key = ui.make_persistent_id("keeper-logo");
+    if let Some(found) = ctx.data(|data| data.get_temp::<egui::TextureHandle>(key)) {
+        return Some(found);
+    }
+    let icon = crate::icon()?;
+    let size = [icon.width as usize, icon.height as usize];
+    let picture = egui::ColorImage::from_rgba_unmultiplied(size, &icon.rgba);
+    let texture = ctx.load_texture("keeper-logo", picture, egui::TextureOptions::LINEAR);
+    ctx.data_mut(|data| data.insert_temp(key, texture.clone()));
+    Some(texture)
 }
 
 /// One step of the Modern sidebar: a numbered circle and the title, 34 points high.

@@ -64,7 +64,7 @@ pub enum Error {
     #[error("the image has conflicting enrolment settings")]
     AmbiguousImageConfig,
     #[error(
-        "this image is the stick {0}: written to several sticks they would all share its id and          secret and the Hub could not tell them apart. Make one image per stick, or write a plain          base image to several sticks"
+        "this image is the stick {0}: written to several sticks they would all share its id and secret and the Hub could not tell them apart. Make one image per stick, or write a plain base image to several sticks"
     )]
     ImageForOneStick(String),
 }

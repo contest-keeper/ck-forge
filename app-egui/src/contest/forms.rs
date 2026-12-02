@@ -653,7 +653,11 @@ fn name_for_readers(ui: &Ui, response: &egui::Response, name: &str) {
 pub fn connectivity(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
     widgets::card(ui, |ui| {
         ui.horizontal(|ui| {
-            widgets::title(ui, "Allowed sites");
+            // The title draws its rule to the edge; leave room for the (i) or it spills out.
+            ui.scope(|ui| {
+                ui.set_max_width(ui.available_width() - 28.0);
+                widgets::title(ui, "Allowed sites");
+            });
             widgets::info(
                 ui,
                 "One site per line, e.g. .kilonova.ro. The leading dot lets its subdomains through.",
@@ -668,15 +672,19 @@ pub fn connectivity(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
                 settings.network.allowed_domains = parse_domains(&typed.domains);
             }
         });
+        // The box comes first, so Tab goes from it to the button; it is sized to leave the
+        // button's room.
         ui.horizontal(|ui| {
+            let button = Btn::new("Add a site").small();
+            let room =
+                ui.available_width() - button.natural_width(ui) - ui.spacing().item_spacing.x;
             let site = Input::new(&mut typed.new_site)
                 .placeholder("Paste an address, e.g. https://www.kilonova.ro/problems")
+                .width(room)
                 .show(ui);
             name_for_readers(ui, &site, "Site to add");
             let site_name = normalize_site(&typed.new_site);
-            let add = ui.add_enabled_ui(!site_name.is_empty(), |ui| {
-                Btn::new("Add a site").small().show(ui).clicked()
-            });
+            let add = ui.add_enabled_ui(!site_name.is_empty(), |ui| button.show(ui).clicked());
             if add.inner {
                 if !settings.network.allowed_domains.contains(&site_name) {
                     settings.network.allowed_domains.push(site_name);
@@ -722,7 +730,7 @@ pub fn connectivity(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
             );
             widgets::info(
                 ui,
-                "Off: contestants cannot add or edit networks. On: they can add and edit network                  connections, including DNS. Needs a Keeper OS image that knows this setting.",
+                "Off: contestants cannot add or edit networks. On: they can add and edit network connections, including DNS. Needs a Keeper OS image that knows this setting.",
             );
         });
     });

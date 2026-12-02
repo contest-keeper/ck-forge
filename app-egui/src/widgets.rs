@@ -247,6 +247,19 @@ impl<'a> Btn<'a> {
         self
     }
 
+    /// The width the button takes with its own label, for a row that must leave room for it.
+    pub fn natural_width(&self, ui: &Ui) -> f32 {
+        let t = tokens(ui.ctx());
+        let size = if self.small { t.rem(0.85) } else { t.s.rem };
+        let galley = ui.painter().layout_no_wrap(
+            self.text.to_owned(),
+            font(Weight::Semibold, size),
+            Color32::PLACEHOLDER,
+        );
+        let pad = if self.small { 12.0 } else { 18.0 };
+        galley.size().x + 2.0 * pad
+    }
+
     pub fn show(self, ui: &mut Ui) -> Response {
         let t = tokens(ui.ctx());
         let enabled = self.enabled && ui.is_enabled();
@@ -450,8 +463,14 @@ fn opening<R>(
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
     response.widget_info(|| WidgetInfo::labeled(Role::DisclosureTriangle, true, summary));
     let mut left = rect.left();
-    if triangle {
-        let at = pos2(rect.left() + 5.0, rect.center().y);
+    // A card's title has no triangle at its left, so a closed card gets one at its right edge:
+    // without it the card looks empty rather than openable.
+    let at = if triangle {
+        pos2(rect.left() + 5.0, rect.center().y)
+    } else {
+        pos2(rect.right() - 6.0, rect.center().y)
+    };
+    {
         let points = if open {
             vec![
                 at + vec2(-4.5, -3.0),
@@ -465,8 +484,11 @@ fn opening<R>(
                 at + vec2(-3.0, 4.5),
             ]
         };
+        let ink = if triangle { t.c.text } else { t.c.muted };
         ui.painter()
-            .add(egui::Shape::convex_polygon(points, t.c.text, Stroke::NONE));
+            .add(egui::Shape::convex_polygon(points, ink, Stroke::NONE));
+    }
+    if triangle {
         left += 17.0;
     }
     let at = pos2(left, rect.center().y - galley.size().y / 2.0);

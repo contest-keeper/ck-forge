@@ -121,7 +121,7 @@ fn post_registry(
     match status {
         200 | 409 => serde_json::from_str(&text)
             .map_err(|e| Error::Hub(format!("unreadable answer from the Hub: {e}"))),
-        401 => Err(Error::SignedOut("the sign-in ended; sign in again".into())),
+        401 => Err(Error::SignedOut("The sign-in ended; sign in again.".into())),
         403 => Err(Error::Hub("this account is not an admin".into())),
         400 => Err(Error::Hub(format!("the Hub refused the registry: {text}"))),
         code => Err(Error::Hub(format!("the Hub answered {code}"))),
@@ -155,7 +155,7 @@ fn org_url(
         .map_err(|e| unreachable_hub(base, &e))?;
     match answer.status().as_u16() {
         200 => {}
-        401 => return Err(Error::SignedOut("the sign-in ended; sign in again".into())),
+        401 => return Err(Error::SignedOut("The sign-in ended; sign in again.".into())),
         code => return Err(Error::Hub(format!("the Hub answered {code}"))),
     }
     let me: MeAnswer = answer
@@ -938,7 +938,7 @@ fn check_profile_status(answer: &mut ureq::http::Response<ureq::Body>) -> Result
     Err(Error::Hub(match status {
         401 => {
             return Err(Error::SignedOut(
-                "the sign-in ended; sign in again".to_owned(),
+                "The sign-in ended; sign in again.".to_owned(),
             ));
         }
         403 => "this account is not an admin".to_owned(),

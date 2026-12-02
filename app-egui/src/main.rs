@@ -23,7 +23,7 @@ const ICON: &[u8] = include_bytes!("../installer/keeper-forge.ico");
 const MACOS_ICON: &[u8] = include_bytes!("../installer/keeper-forge-macos.png");
 
 /// The icon of the window and of its taskbar button.
-fn icon() -> Option<eframe::egui::IconData> {
+pub(crate) fn icon() -> Option<eframe::egui::IconData> {
     decode(ICON)
 }
 

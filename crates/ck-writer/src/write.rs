@@ -260,7 +260,7 @@ fn open_together(images: &[&Path]) -> Result<Vec<Parts>, Error> {
         }
         if parts.iter().any(|other| !first.shares_tail_with(other)) {
             return Err(Error::Thin(
-                "the images are not made from the same base image, so they cannot be written                  together"
+                "the images are not made from the same base image, so they cannot be written together"
                     .to_owned(),
             ));
         }

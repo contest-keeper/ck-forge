@@ -177,8 +177,8 @@ impl Page {
         if state.profile_path.is_none() {
             widgets::note(
                 ui,
-                Tone::Error,
-                "Go back to the Contest profile step and continue to save the profile.",
+                Tone::Warn,
+                "Save the profile first: open the Contest step and press Save.",
             );
         }
     }
@@ -205,7 +205,11 @@ impl Page {
     /// The page that retires the keys of old sticks.
     pub fn show_retire(&mut self, ui: &mut Ui, state: &AppState) {
         if state.hub_email.is_none() {
-            widgets::note(ui, Tone::Error, "Sign in to the Hub to retire old sticks.");
+            widgets::note(
+                ui,
+                Tone::Warn,
+                "Sign in to the Hub (bottom left) to retire old sticks.",
+            );
             return;
         }
         widgets::card(ui, |ui| self.sticks.show(ui, self.locked()));
