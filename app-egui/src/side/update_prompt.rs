@@ -203,6 +203,7 @@ impl Banner {
             })
             .0
         } else {
+            let closable = !update.mandatory && !matches!(self.state, State::Downloading(..));
             let (body, foot, closed, _) = widgets::dialog_parts(
                 ctx,
                 "update",
@@ -210,12 +211,10 @@ impl Banner {
                 "Update Keeper Forge",
                 |ui| self.body(ui, &update, app.busy, first),
                 |ui| self.footer(ui, &update, app.busy),
+                closable,
             );
             // The close button does what Later does, and a mandatory update has none.
-            body.or(foot).or((closed
-                && !update.mandatory
-                && !matches!(self.state, State::Downloading(..)))
-            .then_some(Act::Later))
+            body.or(foot).or(closed.then_some(Act::Later))
         };
         // A page's own dialog that opens later must not end up over a mandatory update.
         ctx.move_to_top(LayerId::new(Order::Foreground, Id::unique("update")));

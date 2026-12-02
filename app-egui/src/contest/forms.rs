@@ -264,14 +264,26 @@ fn number_field(ui: &mut Ui, label: &str, hint: &str, held: String, apply: impl 
 }
 
 /// The card "Contest".
-pub fn contest(ui: &mut Ui, profile: &mut Profile, hub: Option<&[HubContest]>) {
+pub fn contest(ui: &mut Ui, profile: &mut Profile, revision: u64, hub: Option<&[HubContest]>) {
     let was = (
         profile.settings.contest.platform,
         profile.settings.contest.contest_id.clone(),
     );
     widgets::title(ui, "Contest");
     // Signed in with contests on the Hub: choose one, and its judge and number follow from it.
-    let listed = hub.filter(|contests| !contests.is_empty());
+    // A local contest the Hub does not list stays editable by hand, also while its name passes a
+    // Hub name on the way; clearing the name brings the list back. Kept until another profile is opened.
+    let manual_key = ui.make_persistent_id(("contest-manual", revision));
+    let mut manual = ui
+        .data(|data| data.get_temp::<bool>(manual_key))
+        .unwrap_or(false);
+    if profile.settings.contest.name.is_empty() {
+        manual = false;
+    } else if hub.is_some_and(|contests| is_local_only(contests, &profile.settings.contest)) {
+        manual = true;
+    }
+    ui.data_mut(|data| data.insert_temp(manual_key, manual));
+    let listed = hub.filter(|contests| !contests.is_empty() && !manual);
     grid(ui, &[0, 1], |ui, at| match at {
         0 => {
             text_field(ui, "Profile name", Some("Only for you."), &mut profile.name);
@@ -347,6 +359,14 @@ fn hub_contest_field(ui: &mut Ui, contest: &mut Contest, contests: &[HubContest]
             }
         }
     }
+}
+
+/// Whether the profile names a contest that is not on the Hub.
+fn is_local_only(contests: &[HubContest], contest: &Contest) -> bool {
+    !contest.name.is_empty()
+        && !contests
+            .iter()
+            .any(|c| c.name == contest.name && round_matches(c, contest))
 }
 
 /// Whether the profile already has the judge and number of the contest's first round.
@@ -829,6 +849,24 @@ fn recording(ui: &mut Ui, settings: &mut Settings) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_contest_missing_from_the_hub_list_is_edited_by_hand() {
+        let hub = HubContest {
+            name: "Cup".to_owned(),
+            rounds: Vec::new(),
+        };
+        let mut contest = Contest::default();
+        assert!(!is_local_only(std::slice::from_ref(&hub), &contest));
+        contest.name = "Cup".to_owned();
+        contest.platform = Platform::Other;
+        assert!(!is_local_only(std::slice::from_ref(&hub), &contest));
+        // Same name, other number: not the Hub's contest, so the fields stay.
+        contest.contest_id = "5".to_owned();
+        assert!(is_local_only(std::slice::from_ref(&hub), &contest));
+        contest.name = "Local".to_owned();
+        assert!(is_local_only(&[hub], &contest));
+    }
 
     #[test]
     fn the_sites_are_one_per_line_without_blanks() {

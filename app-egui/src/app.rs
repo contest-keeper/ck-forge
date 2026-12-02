@@ -420,12 +420,7 @@ impl Forge {
                     }
                     // The button takes its place first; the message gets what is left.
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let more = if t.classic() {
-                            self.step < MAKE
-                        } else {
-                            self.step < WRITE
-                        };
-                        if more {
+                        if self.step < WRITE {
                             let ready = self.state.profile.is_some();
                             if Btn::new(if t.classic() {
                                 "Save and continue"

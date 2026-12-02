@@ -422,7 +422,12 @@ impl Screen {
         let ready = problems.is_empty();
         widgets::card(ui, |ui| {
             if let Some(profile) = &mut state.profile {
-                forms::contest(ui, profile, self.hub_contests.as_deref());
+                forms::contest(
+                    ui,
+                    profile,
+                    state.profile_revision,
+                    self.hub_contests.as_deref(),
+                );
             }
             self.contest_buttons(ui, state, ready);
         });

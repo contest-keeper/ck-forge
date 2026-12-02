@@ -1331,6 +1331,7 @@ pub fn dialog_parts<A, B>(
     title: &str,
     body: impl FnOnce(&mut Ui) -> A,
     footer: impl FnOnce(&mut Ui) -> B,
+    closable: bool,
 ) -> (A, B, bool, bool) {
     let t = tokens(ctx);
     let width = width.min(ctx.content_rect().width() - 32.0);
@@ -1351,7 +1352,11 @@ pub fn dialog_parts<A, B>(
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.label(rich(title, Weight::Semibold, 14.0, t.c.text));
+                                // Omitted when the caller cannot honour a click on it.
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if !closable {
+                                        return;
+                                    }
                                     let (rect, close) =
                                         ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
                                     close.widget_info(|| {

@@ -120,6 +120,8 @@ impl Page {
             .and_then(|profile| profile.settings.wifi.as_ref())
             .map(|wifi| wifi.ssid.as_str());
         self.write.rebind(network, dev);
+        // Opened directly, this page must still say why writing is off without a sign-in.
+        self.write.key_ui(ui);
         self.review_card(ui, state);
         widgets::card(ui, |ui| self.write.erase_ui(ui, name, locked));
         self.write.dialog_ui(ui.ctx());
