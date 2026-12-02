@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/contest-keeper/ck-forge/compare/v0.3.0...v0.3.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* address review findings on the promotion ([c1d5f30](https://github.com/contest-keeper/ck-forge/commit/c1d5f300e90547f39a8cba7ce77c3f648eeee9bc))
+
 ## [0.3.0](https://github.com/contest-keeper/ck-forge/compare/v0.2.1...v0.3.0) (2026-12-02)
 
 
