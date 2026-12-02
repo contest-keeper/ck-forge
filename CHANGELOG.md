@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.2](https://github.com/contest-keeper/ck-forge/compare/v0.3.1...v0.3.2) (2026-12-02)
+
+
+### Bug Fixes
+
+* update the yanked pin-project-lite ([#178](https://github.com/contest-keeper/ck-forge/issues/178)) ([6d3c361](https://github.com/contest-keeper/ck-forge/commit/6d3c36172ade61edcd04b3bafe982656c4645495))
+
 ## [0.3.1](https://github.com/contest-keeper/ck-forge/compare/v0.3.0...v0.3.1) (2026-12-02)
 
 
