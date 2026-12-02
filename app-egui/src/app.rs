@@ -13,6 +13,8 @@ use crate::widgets::{self, Bevel, Btn, Tone};
 use crate::{contest, make};
 
 const SIDEBAR: f32 = 248.0;
+/// The width of the sidebar in the Modern look, from the design handoff.
+const SIDEBAR_MODERN: f32 = 232.0;
 
 struct Step {
     title: &'static str,
@@ -20,40 +22,66 @@ struct Step {
     blurb: &'static str,
 }
 
-const STEPS: [Step; 5] = [
+const STEPS: [Step; 9] = [
     Step {
-        title: "Contest profile",
+        title: "Contest",
         hint: "Name, desktop, bookmarks",
-        blurb: "",
+        blurb: "Name the profile and choose the contest it is for.",
     },
     Step {
-        title: "Connectivity",
+        title: "Branding",
+        hint: "Desktop picture, welcome text, bookmarks",
+        blurb: "What contestants see on the desktop.",
+    },
+    Step {
+        title: "Network",
         hint: "Sites, Wi-Fi, Bluetooth, USB",
-        blurb: "",
+        blurb: "Where sticks report, what they can reach and how they connect.",
     },
     Step {
         title: "Screen recording",
         hint: "Mode, upload, retention",
-        blurb: "",
+        blurb: "When sticks record the screen and how long recordings are kept.",
     },
     Step {
-        title: "Make sticks",
-        hint: "Base image, erase and write USB",
-        blurb: "",
+        title: "Base image",
+        hint: "The Keeper OS image to write",
+        blurb: "The Linux system to put on each stick.",
     },
     Step {
-        title: "Retire sticks",
+        title: "Sticks to write",
+        hint: "Find the USB sticks",
+        blurb: "Choose the USB sticks plugged into this computer.",
+    },
+    Step {
+        title: "Review and write",
+        hint: "Erase and write USB",
+        blurb: "Check the choices, confirm, then erase and write.",
+    },
+    Step {
+        title: "Retire old sticks",
         hint: "Old keys of rewritten sticks",
-        blurb: "",
+        blurb: "Keys issued to sticks you have written.",
+    },
+    Step {
+        title: "Add sticks to Hub",
+        hint: "Sticks written while offline",
+        blurb: "Check which written sticks the Hub has, and add the others.",
     },
 ];
 
 /// The steps of the profile; leaving one of them saves.
 pub const CONTEST: usize = 0;
-pub const CONNECTIVITY: usize = 1;
-pub const RECORDING: usize = 2;
-pub const MAKE: usize = 3;
-pub const RETIRE: usize = 4;
+pub const BRANDING: usize = 1;
+pub const CONNECTIVITY: usize = 2;
+pub const RECORDING: usize = 3;
+/// The first of the three pages that make sticks: the base image, the sticks, the write.
+pub const MAKE: usize = 4;
+pub const STICKS: usize = 5;
+pub const WRITE: usize = 6;
+pub const RETIRE: usize = 7;
+/// Like `RETIRE`, a page beside the steps, reached from its own button.
+pub const ADD: usize = 8;
 
 pub struct Forge {
     pub state: AppState,
@@ -69,7 +97,7 @@ pub struct Forge {
     pub update: update_prompt::Banner,
     /// A close was refused because something was running.
     close_refused: bool,
-    /// Where Back returns from Retire sticks.
+    /// Where Back returns from the pages beside the steps.
     before_retire: Option<usize>,
 }
 
@@ -120,8 +148,9 @@ impl Forge {
     /// Retiring needs the Hub only, so a broken profile does not stand in its way.
     fn go(&mut self, target: usize, ctx: &egui::Context) {
         self.leave_failure.clear();
-        let saves =
-            target != RETIRE && (target > self.step || (target == MAKE && self.step != MAKE));
+        let saves = target < RETIRE
+            && (target > self.step
+                || (target >= MAKE && (self.step < MAKE || self.step >= RETIRE)));
         if saves {
             match self.state.save_profile() {
                 Ok(path) => self.contest.sync_hub(ctx, &mut self.state, path),
@@ -138,8 +167,11 @@ impl Forge {
         if self.step == RETIRE && target != RETIRE {
             self.make.leave_retire();
         }
-        if target == RETIRE {
-            if self.step != RETIRE {
+        if target == ADD && self.step != ADD {
+            self.make.enter_add();
+        }
+        if target >= RETIRE {
+            if self.step < RETIRE {
                 self.before_retire = Some(self.step);
             }
         } else {
@@ -193,7 +225,7 @@ impl Forge {
         let window = ui.available_rect_before_wrap();
         self.sidebar(ui, &t);
         self.footer(ui, &t);
-        header(ui, &t, &STEPS[self.step]);
+        header(ui, &t, self.step);
         self.body(ui, &t);
         if t.classic() {
             // `.win`: light along the top and left, dark along the bottom and right.
@@ -229,35 +261,67 @@ impl Forge {
 
     fn sidebar(&mut self, ui: &mut Ui, t: &Tokens) {
         let shown = Panel::left("side")
-            .exact_size(SIDEBAR)
+            .exact_size(if t.classic() { SIDEBAR } else { SIDEBAR_MODERN })
             .resizable(false)
             .show_separator_line(false)
-            .frame(
-                Frame::new()
-                    .fill(t.c.side_bg)
-                    .inner_margin(Margin::symmetric(14, 20)),
-            )
+            .frame(Frame::new().fill(t.c.side_bg).inner_margin(if t.classic() {
+                Margin::symmetric(14, 20)
+            } else {
+                Margin::symmetric(8, 12)
+            }))
             .show(ui, |ui| {
                 let foot = Panel::bottom("side-foot")
                     .resizable(false)
                     .show_separator_line(false)
                     .frame(side_foot_frame(t))
                     .show(ui, |ui| self.side_foot(ui, t));
-                ui.spacing_mut().item_spacing.y = 22.0;
+                if !t.classic() {
+                    Panel::bottom("side-retire")
+                        .resizable(false)
+                        .show_separator_line(false)
+                        .frame(Frame::new().inner_margin(Margin::symmetric(0, 6)))
+                        .show(ui, |ui| {
+                            // An update that was put off stays one click away, not only in the menu.
+                            if self.update.waiting_offer()
+                                && crate::side::account::update_row(ui, t).clicked()
+                            {
+                                self.update.reopen();
+                            }
+                            if add_row(ui, self.step == ADD).clicked() {
+                                self.go(ADD, ui.ctx());
+                            }
+                            let signed_in = self.state.hub_email.is_some();
+                            let row = retire_row(ui, self.step == RETIRE, signed_in);
+                            if row.clicked() {
+                                self.go(RETIRE, ui.ctx());
+                            }
+                        });
+                }
+                ui.spacing_mut().item_spacing.y = if t.classic() { 22.0 } else { 8.0 };
                 ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 4.0;
+                    ui.spacing_mut().item_spacing.y = if t.classic() { 4.0 } else { 2.0 };
+                    if !t.classic() {
+                        brand_row(ui, t);
+                    }
                     let saved = self.state.profile_path.is_some();
                     // A settings step is done once it was looked at and the profile is saved.
                     let seen = |at: usize| saved && self.visited[at];
                     let done = [
                         saved,
+                        seen(BRANDING),
                         seen(CONNECTIVITY),
                         seen(RECORDING),
+                        false,
+                        false,
                         self.state.written,
+                        false,
                         false,
                     ];
                     // Retiring is not a step of making sticks: it has its own button in the footer.
                     for (at, step) in STEPS.iter().enumerate().take(RETIRE) {
+                        if !t.classic() && (at == CONTEST || at == MAKE) {
+                            group_title(ui, t, if at == CONTEST { "PROFILE" } else { "WRITE" });
+                        }
                         if step_button(ui, at, step, at == self.step, done[at]).clicked() {
                             self.go(at, ui.ctx());
                         }
@@ -284,6 +348,17 @@ impl Forge {
     /// Sign-in, the profile's name and the settings (`.side-foot`).
     fn side_foot(&mut self, ui: &mut Ui, t: &Tokens) {
         ui.set_width(ui.available_width());
+        if !t.classic() {
+            crate::side::account::show(
+                ui,
+                t,
+                &mut self.hub,
+                &mut self.settings,
+                &mut self.update,
+                &mut self.state,
+            );
+            return;
+        }
         ui.spacing_mut().item_spacing.y = 10.0;
         self.hub.show(ui, &self.state);
         let name = self
@@ -311,8 +386,12 @@ impl Forge {
                         height += t.s.rem * 1.35;
                     }
                     ui.set_min_height(height);
-                    if self.step > CONTEST && Btn::new("Back").show(ui).clicked() {
-                        let back = if self.step == RETIRE {
+                    if self.step > CONTEST
+                        && Btn::new(if t.classic() { "Back" } else { "Previous" })
+                            .show(ui)
+                            .clicked()
+                    {
+                        let back = if self.step >= RETIRE {
                             self.before_retire.unwrap_or(MAKE)
                         } else {
                             self.step - 1
@@ -321,25 +400,37 @@ impl Forge {
                     }
                     // In the footer so it is reachable from every step: retiring needs the Hub
                     // only, and a profile with problems must not stand in its way.
-                    if self.step != RETIRE {
+                    if self.step != RETIRE && t.classic() {
                         let retire = Btn::new("Retire old sticks…")
                             .small()
                             .enabled(self.state.hub_email.is_some())
                             .show(ui)
-                            .on_disabled_hover_text("Sign in to the Hub to retire old sticks.");
+                            .on_disabled_hover_text(
+                                "Please sign in to the Hub to retire old sticks.",
+                            );
                         if retire.clicked() {
                             self.go(RETIRE, ui.ctx());
                         }
                     }
+                    if self.step != ADD && t.classic() {
+                        let add = Btn::new("Add sticks to Hub…").small().show(ui);
+                        if add.clicked() {
+                            self.go(ADD, ui.ctx());
+                        }
+                    }
                     // The button takes its place first; the message gets what is left.
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if self.step < MAKE {
+                        if self.step < WRITE {
                             let ready = self.state.profile.is_some();
-                            if Btn::new("Save and continue")
-                                .primary()
-                                .enabled(ready)
-                                .show(ui)
-                                .clicked()
+                            if Btn::new(if t.classic() {
+                                "Save and continue"
+                            } else {
+                                "Next"
+                            })
+                            .primary()
+                            .enabled(ready)
+                            .show(ui)
+                            .clicked()
                             {
                                 self.next(ui.ctx());
                             }
@@ -368,7 +459,7 @@ impl Forge {
             widgets::note(
                 ui,
                 Tone::Warn,
-                "Something is still running. Wait for it to finish or cancel it, then close.",
+                "An operation is still in progress. Please wait for it to finish, or cancel it, before closing.",
             );
         } else if !self.leave_failure.is_empty() {
             // As wide as its text, as in the earlier window.
@@ -387,9 +478,9 @@ impl Forge {
                 });
         } else if self.step < MAKE {
             let text = match &self.state.profile_path {
-                None => "Not saved yet. Continue saves it.".to_owned(),
+                None => "Not saved yet. Selecting Next will save it.".to_owned(),
                 Some(_) if self.state.is_unsaved() => {
-                    "Unsaved changes. Continue saves them.".to_owned()
+                    "You have unsaved changes. Selecting Next will save them.".to_owned()
                 }
                 Some(_) => "\u{2713}".to_owned(),
             };
@@ -411,7 +502,7 @@ impl Forge {
         // A sync that failed after Continue is told on the way, so the profile's come first.
         let mut notices = self.contest.notices();
         match self.step {
-            MAKE => notices.extend(self.make.notices(false)),
+            MAKE | STICKS | WRITE => notices.extend(self.make.notices(false)),
             RETIRE => notices.extend(self.make.notices(true)),
             _ => {}
         }
@@ -456,14 +547,16 @@ impl Forge {
                             ui.spacing_mut().item_spacing.y = t.s.gap;
                             match self.step {
                                 CONTEST => self.contest.show(ui, &mut self.state),
+                                BRANDING => self.contest.show_branding(ui, &mut self.state),
                                 CONNECTIVITY => {
                                     self.contest.show_connectivity(ui, &mut self.state);
                                 }
                                 RECORDING => self.contest.show_recording(ui, &mut self.state),
-                                MAKE => {
-                                    self.make.show(ui, &mut self.state);
-                                }
-                                _ => self.make.show_retire(ui, &self.state),
+                                MAKE => self.make.show_image(ui, &mut self.state),
+                                STICKS => self.make.show_sticks(ui, &mut self.state),
+                                WRITE => self.make.show_write(ui, &mut self.state),
+                                RETIRE => self.make.show_retire(ui, &self.state),
+                                _ => self.make.show_add(ui, &self.state),
                             }
                         });
                     });
@@ -479,14 +572,20 @@ impl eframe::App for Forge {
 }
 
 fn side_foot_frame(t: &Tokens) -> Frame {
-    let fill = if t.classic() { t.c.input_bg } else { t.c.soft };
+    if !t.classic() {
+        // The design's footer: no box, only the account button with a line above it.
+        return Frame::new()
+            .stroke(Stroke::NONE)
+            .inner_margin(Margin::symmetric(0, 6));
+    }
     Frame::new()
-        .fill(fill)
+        .fill(t.c.input_bg)
         .corner_radius(t.s.radius)
         .inner_margin(12)
 }
 
-fn header(ui: &mut Ui, t: &Tokens, step: &Step) {
+fn header(ui: &mut Ui, t: &Tokens, at: usize) {
+    let step = &STEPS[at];
     Panel::top("head")
         .resizable(false)
         .show_separator_line(false)
@@ -497,7 +596,7 @@ fn header(ui: &mut Ui, t: &Tokens, step: &Step) {
             let (weight, spacing, height) = if t.classic() {
                 (Weight::Regular, 0.0, 1.35)
             } else {
-                (Weight::Semibold, -0.03, 1.1)
+                (Weight::Semibold, -0.01, 1.25)
             };
             let format = TextFormat {
                 font_id: font(weight, t.s.h1),
@@ -506,12 +605,20 @@ fn header(ui: &mut Ui, t: &Tokens, step: &Step) {
                 line_height: Some(height * t.s.h1),
                 ..TextFormat::default()
             };
-            ui.label(LayoutJob::single_section(step.title.to_owned(), format));
+            ui.horizontal(|ui| {
+                ui.label(LayoutJob::single_section(step.title.to_owned(), format));
+            });
             if !step.blurb.is_empty() {
                 ui.scope(|ui| {
                     ui.set_max_width(600.0);
                     widgets::paragraph(ui, step.blurb, Weight::Regular, t.s.rem, t.c.muted, 1.5);
                 });
+            }
+            if !t.classic() {
+                ui.add_space(8.0);
+                let (rect, _) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+                ui.painter().rect_filled(rect, 0.0, t.c.line);
             }
         });
 }
@@ -519,6 +626,9 @@ fn header(ui: &mut Ui, t: &Tokens, step: &Step) {
 /// One step in the sidebar: its number, or a tick when done, its title and a hint.
 fn step_button(ui: &mut Ui, at: usize, step: &Step, on: bool, done: bool) -> egui::Response {
     let t = tokens(ui.ctx());
+    if !t.classic() {
+        return modern_step(ui, &t, at, step.title, on, done);
+    }
     let wrap = ui.available_width() - 24.0 - t.s.dot - 12.0;
     let (title_color, hint_color) = match (t.classic(), on) {
         (true, _) => (t.c.text, t.c.muted),
@@ -581,6 +691,255 @@ fn step_button(ui: &mut Ui, at: usize, step: &Step, on: bool, done: bool) -> egu
             StrokeKind::Inside,
         );
     }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// The small heading above a group of steps: PROFILE, WRITE.
+fn group_title(ui: &mut Ui, t: &Tokens, text: &str) {
+    ui.add_space(6.0);
+    let job = LayoutJob::single_section(
+        text.to_owned(),
+        TextFormat {
+            font_id: font(Weight::Bold, 11.0),
+            color: t.c.muted,
+            extra_letter_spacing: 0.66,
+            ..TextFormat::default()
+        },
+    );
+    let galley = ui.painter().layout_job(job);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
+    ui.painter().galley(
+        pos2(rect.left() + 10.0, rect.bottom() - 4.0 - galley.size().y),
+        galley,
+        t.c.muted,
+    );
+}
+
+/// The brand row at the top of the Modern sidebar, with the line under it.
+fn brand_row(ui: &mut Ui, t: &Tokens) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
+    let mut text_left = rect.left() + 6.0;
+    if let Some(logo) = logo(ui) {
+        let side = 26.0;
+        let at = Rect::from_min_size(
+            pos2(rect.left() + 6.0, rect.center().y - side / 2.0),
+            vec2(side, side),
+        );
+        let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        ui.painter().image(logo.id(), at, whole, Color32::WHITE);
+        text_left = at.right() + 8.0;
+    }
+    ui.painter().text(
+        pos2(text_left, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        "Keeper Forge",
+        font(Weight::Semibold, 15.0),
+        t.c.text,
+    );
+    ui.painter()
+        .hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, t.c.line));
+    ui.add_space(4.0);
+}
+
+/// The Contest Keeper icon, the picture of the window icon, made into a texture once.
+fn logo(ui: &Ui) -> Option<egui::TextureHandle> {
+    let ctx = ui.ctx();
+    let key = ui.make_persistent_id("keeper-logo");
+    if let Some(found) = ctx.data(|data| data.get_temp::<egui::TextureHandle>(key)) {
+        return Some(found);
+    }
+    let icon = crate::icon()?;
+    let size = [icon.width as usize, icon.height as usize];
+    let picture = egui::ColorImage::from_rgba_unmultiplied(size, &icon.rgba);
+    let texture = ctx.load_texture("keeper-logo", picture, egui::TextureOptions::LINEAR);
+    ctx.data_mut(|data| data.insert_temp(key, texture.clone()));
+    Some(texture)
+}
+
+/// One step of the Modern sidebar: a numbered circle and the title, 34 points high.
+fn modern_step(
+    ui: &mut Ui,
+    t: &Tokens,
+    at: usize,
+    title: &str,
+    on: bool,
+    done: bool,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
+    response.widget_info(|| {
+        let name = if done {
+            format!("{title} (done)")
+        } else {
+            title.to_owned()
+        };
+        WidgetInfo::selected(Role::Button, true, on, name)
+    });
+    if on {
+        ui.painter().rect_filled(rect, t.s.radius, t.c.accent_soft);
+    } else if response.hovered() {
+        ui.painter().rect_filled(rect, t.s.radius, t.c.soft);
+    }
+    let dot = Rect::from_center_size(pos2(rect.left() + 20.0, rect.center().y), vec2(20.0, 20.0));
+    let c = dot.center();
+    if on {
+        ui.painter().circle_filled(c, 10.0, t.c.accent);
+    } else {
+        ui.painter()
+            .circle_stroke(c, 9.5, Stroke::new(1.0, t.c.line_strong));
+    }
+    if done {
+        let ink = if on { t.c.accent_text } else { t.c.ok };
+        ui.painter().add(egui::Shape::line(
+            vec![
+                c + vec2(-4.0, 0.0),
+                c + vec2(-1.2, 3.0),
+                c + vec2(4.2, -3.0),
+            ],
+            Stroke::new(1.6, ink),
+        ));
+    } else {
+        ui.painter().text(
+            c,
+            egui::Align2::CENTER_CENTER,
+            at + 1,
+            font(Weight::Semibold, 12.0),
+            if on { t.c.accent_text } else { t.c.muted },
+        );
+    }
+    ui.painter().text(
+        pos2(dot.right() + 10.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        title,
+        font(
+            if on {
+                Weight::Semibold
+            } else {
+                Weight::Regular
+            },
+            14.0,
+        ),
+        if on { t.c.selected_text } else { t.c.text },
+    );
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            rect,
+            t.s.radius,
+            Stroke::new(2.0, t.c.accent),
+            StrokeKind::Inside,
+        );
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// "Add sticks to Hub", above "Retire old sticks". It opens signed out too, to show what waits.
+fn add_row(ui: &mut Ui, on: bool) -> egui::Response {
+    let t = tokens(ui.ctx());
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
+    response.widget_info(|| WidgetInfo::selected(Role::Button, true, on, "Add sticks to Hub"));
+    ui.painter()
+        .hline(rect.x_range(), rect.top() - 6.0, Stroke::new(1.0, t.c.line));
+    if on {
+        ui.painter().rect_filled(rect, t.s.radius, t.c.accent_soft);
+    } else if response.hovered() {
+        ui.painter().rect_filled(rect, t.s.radius, t.c.soft);
+    }
+    let ink = if on { t.c.selected_text } else { t.c.text };
+    // A plus.
+    let c = pos2(rect.left() + 20.0, rect.center().y);
+    let stroke = Stroke::new(1.5, ink);
+    ui.painter()
+        .line_segment([c - vec2(6.0, 0.0), c + vec2(6.0, 0.0)], stroke);
+    ui.painter()
+        .line_segment([c - vec2(0.0, 6.0), c + vec2(0.0, 6.0)], stroke);
+    let weight = if on {
+        Weight::Semibold
+    } else {
+        Weight::Regular
+    };
+    ui.painter().text(
+        pos2(rect.left() + 40.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        "Add sticks to Hub",
+        font(weight, 14.0),
+        ink,
+    );
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            rect,
+            t.s.radius,
+            Stroke::new(2.0, t.c.accent),
+            StrokeKind::Inside,
+        );
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// "Retire old sticks", pinned to the bottom of the Modern sidebar. It needs the Hub, and says so.
+fn retire_row(ui: &mut Ui, on: bool, signed_in: bool) -> egui::Response {
+    let t = tokens(ui.ctx());
+    let sense = if signed_in {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), sense);
+    response.widget_info(|| WidgetInfo::selected(Role::Button, signed_in, on, "Retire old sticks"));
+    ui.painter()
+        .hline(rect.x_range(), rect.top() - 6.0, Stroke::new(1.0, t.c.line));
+    if on {
+        ui.painter().rect_filled(rect, t.s.radius, t.c.accent_soft);
+    } else if signed_in && response.hovered() {
+        ui.painter().rect_filled(rect, t.s.radius, t.c.soft);
+    }
+    let ink = if !signed_in {
+        t.c.disabled
+    } else if on {
+        t.c.selected_text
+    } else {
+        t.c.text
+    };
+    // A small archive box: lid and body.
+    let c = pos2(rect.left() + 20.0, rect.center().y);
+    let stroke = Stroke::new(1.5, ink);
+    ui.painter().rect_stroke(
+        Rect::from_center_size(c + vec2(0.0, -4.0), vec2(14.0, 4.0)),
+        1.0,
+        stroke,
+        StrokeKind::Inside,
+    );
+    ui.painter().rect_stroke(
+        Rect::from_min_max(c + vec2(-6.0, -2.0), c + vec2(6.0, 7.0)),
+        1.0,
+        stroke,
+        StrokeKind::Inside,
+    );
+    ui.painter().text(
+        pos2(rect.left() + 40.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        "Retire old sticks",
+        font(
+            if on {
+                Weight::Semibold
+            } else {
+                Weight::Regular
+            },
+            14.0,
+        ),
+        ink,
+    );
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            rect,
+            t.s.radius,
+            Stroke::new(2.0, t.c.accent),
+            StrokeKind::Inside,
+        );
+    }
+    let response = if signed_in {
+        response
+    } else {
+        response.on_hover_text("Please sign in to the Hub to retire old sticks.")
+    };
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
@@ -704,5 +1063,29 @@ mod tests {
         assert_eq!(forge.step, CONNECTIVITY);
         forge.go(RECORDING, &egui::Context::default());
         assert_eq!(forge.step, RECORDING);
+    }
+
+    #[test]
+    fn the_steps_of_the_design_come_first_and_in_order() {
+        let titles: Vec<_> = STEPS.iter().map(|step| step.title).collect();
+        assert_eq!(STEPS.len(), ADD + 1);
+        assert_eq!(
+            [
+                titles[CONTEST],
+                titles[BRANDING],
+                titles[CONNECTIVITY],
+                titles[RECORDING]
+            ],
+            ["Contest", "Branding", "Network", "Screen recording"]
+        );
+        assert_eq!(
+            [titles[MAKE], titles[STICKS], titles[WRITE], titles[RETIRE]],
+            [
+                "Base image",
+                "Sticks to write",
+                "Review and write",
+                "Retire old sticks"
+            ]
+        );
     }
 }

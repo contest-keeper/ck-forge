@@ -1,6 +1,7 @@
 //! The "Make sticks" page: the base image, the sticks, the write and the old keys, as
 //! `MakePage.svelte` of the earlier window had them.
 
+mod add_to_hub;
 mod apps_picker;
 mod format;
 pub mod images;
@@ -12,6 +13,7 @@ pub mod write;
 use eframe::egui::{Context, Ui};
 
 use crate::state::AppState;
+use crate::theme::{Weight, tokens};
 use crate::widgets::{self, Tone};
 
 #[derive(Default)]
@@ -19,6 +21,7 @@ pub struct Page {
     images: images::Screen,
     write: write::Screen,
     sticks: sticks::Screen,
+    add: add_to_hub::Screen,
     /// The admin the old keys were listed for.
     email: Option<String>,
 }
@@ -29,7 +32,12 @@ impl Page {
     pub fn poll(&mut self, ctx: &Context, state: &mut AppState) {
         self.images.receive();
         self.sticks.receive();
+        self.add.receive();
         self.write.receive(ctx);
+        // A write changes the registry file, and what the Hub has.
+        if self.write.writing() {
+            self.add.forget();
+        }
         self.follow(ctx, state);
         if let Some((previous, retire, account)) = self.write.take_finished() {
             self.sticks
@@ -42,7 +50,10 @@ impl Page {
     /// Whether something runs that the steps wait for: a write with its old keys, a download or an
     /// import. A build does not stop a write from an image that is already there.
     fn locked(&self) -> bool {
-        self.write.writing() || self.images.busy() || self.sticks.retiring_old()
+        self.write.writing()
+            || self.images.busy()
+            || self.sticks.retiring_old()
+            || self.add.adding()
     }
 
     /// Passes a new base image to the shared state, and the shared state to the steps.
@@ -54,6 +65,7 @@ impl Page {
         if self.email != state.hub_email {
             self.email.clone_from(&state.hub_email);
             self.sticks.forget();
+            self.add.forget();
             self.images.forget_account();
         }
         self.write.follow(
@@ -64,14 +76,9 @@ impl Page {
         );
     }
 
-    pub fn show(&mut self, ui: &mut Ui, state: &mut AppState) {
-        if state.profile_path.is_none() {
-            widgets::note(
-                ui,
-                Tone::Error,
-                "Go back to the Contest profile step and continue to save the profile.",
-            );
-        }
+    /// The page "Base image".
+    pub fn show_image(&mut self, ui: &mut Ui, state: &mut AppState) {
+        Self::profile_note(ui, state);
         let signed_in = state.hub_email.is_some();
         let locked = self.locked();
         widgets::card(ui, |ui| {
@@ -79,13 +86,43 @@ impl Page {
         });
         // A file chosen just now counts before the next step is drawn.
         self.follow(ui.ctx(), state);
-        let profile = state.profile.as_ref();
-        let network = profile
+        self.write.dialog_ui(ui.ctx());
+    }
+
+    /// The page "Sticks to write".
+    pub fn show_sticks(&mut self, ui: &mut Ui, state: &mut AppState) {
+        Self::profile_note(ui, state);
+        let locked = self.locked();
+        self.follow(ui.ctx(), state);
+        let network = state
+            .profile
+            .as_ref()
             .and_then(|profile| profile.settings.wifi.as_ref())
             .map(|wifi| wifi.ssid.as_str());
-        let name = profile.map_or("", |profile| profile.name.as_str());
         let dev = state.dev_tools();
         widgets::card(ui, |ui| self.write.sticks_ui(ui, network, locked, dev));
+        self.write.dialog_ui(ui.ctx());
+    }
+
+    /// The page "Review and write".
+    pub fn show_write(&mut self, ui: &mut Ui, state: &mut AppState) {
+        Self::profile_note(ui, state);
+        let locked = self.locked();
+        self.follow(ui.ctx(), state);
+        let name = state
+            .profile
+            .as_ref()
+            .map_or("", |profile| profile.name.as_str());
+        let dev = state.dev_tools();
+        let network = state
+            .profile
+            .as_ref()
+            .and_then(|profile| profile.settings.wifi.as_ref())
+            .map(|wifi| wifi.ssid.as_str());
+        self.write.rebind(network, dev);
+        // Opened directly, this page must still say why writing is off without a sign-in.
+        self.write.key_ui(ui);
+        self.review_card(ui, state);
         widgets::card(ui, |ui| self.write.erase_ui(ui, name, locked));
         self.write.dialog_ui(ui.ctx());
         // Where the window cannot write sticks, this is the only write from the saved profile.
@@ -96,6 +133,66 @@ impl Page {
                 "Write into an image file"
             };
             widgets::details(ui, title, |ui| self.write.file_ui(ui, locked));
+        }
+    }
+
+    /// What is about to be written, as the design lists it, so the admin can check before erasing.
+    fn review_card(&self, ui: &mut Ui, state: &AppState) {
+        let Some(profile) = state.profile.as_ref() else {
+            return;
+        };
+        let base = state
+            .base_path()
+            .map_or_else(|| "None chosen".to_owned(), format::file_name);
+        let wifi = profile
+            .settings
+            .wifi
+            .as_ref()
+            .map_or_else(|| "None (wired)".to_owned(), |wifi| wifi.ssid.clone());
+        let sticks = self.write.chosen.len();
+        let items = [
+            ("Profile", profile.name.clone()),
+            ("Contest", profile.settings.contest.name.clone()),
+            ("Base image", base),
+            ("Wi-Fi", wifi),
+            (
+                "Sticks",
+                if sticks == 0 {
+                    "None selected".to_owned()
+                } else {
+                    format!("{sticks} selected")
+                },
+            ),
+        ];
+        widgets::card(ui, |ui| {
+            widgets::title(ui, "Review");
+            widgets::hint(ui, "You may return to any step to make changes.");
+            for pair in items.chunks(2) {
+                ui.columns(2, |columns| {
+                    for (column, (label, value)) in columns.iter_mut().zip(pair) {
+                        widgets::hint(column, label);
+                        let shown = if value.is_empty() { "Not set" } else { value };
+                        widgets::paragraph(
+                            column,
+                            shown,
+                            Weight::Semibold,
+                            14.0,
+                            tokens(column.ctx()).c.text,
+                            1.35,
+                        );
+                    }
+                });
+            }
+        });
+    }
+
+    fn profile_note(ui: &mut Ui, state: &AppState) {
+        if state.profile_path.is_none() {
+            widgets::note(
+                ui,
+                Tone::Warn,
+                "Please save the profile first: open the Contest step and select Save.",
+            );
         }
     }
 
@@ -118,10 +215,36 @@ impl Page {
         self.sticks.leave();
     }
 
+    /// Makes the page "Add sticks to Hub" read the files and ask the Hub again.
+    pub fn enter_add(&mut self) {
+        self.add.forget();
+    }
+
+    /// The page that adds written sticks to the Hub.
+    pub fn show_add(&mut self, ui: &mut Ui, state: &AppState) {
+        // Not during a write: the files then hold sticks that are not written yet.
+        if self.write.writing() {
+            widgets::note(
+                ui,
+                Tone::Warn,
+                "Sticks are being written. Please wait until the write has finished.",
+            );
+            return;
+        }
+        let locked = self.locked();
+        let profile = state.profile_path.as_deref();
+        let email = state.hub_email.as_deref();
+        self.add.show(ui, state.data(), profile, email, locked);
+    }
+
     /// The page that retires the keys of old sticks.
     pub fn show_retire(&mut self, ui: &mut Ui, state: &AppState) {
         if state.hub_email.is_none() {
-            widgets::note(ui, Tone::Error, "Sign in to the Hub to retire old sticks.");
+            widgets::note(
+                ui,
+                Tone::Warn,
+                "Please sign in to the Hub (bottom left) to retire old sticks.",
+            );
             return;
         }
         widgets::card(ui, |ui| self.sticks.show(ui, self.locked()));

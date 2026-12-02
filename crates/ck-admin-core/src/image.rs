@@ -130,13 +130,13 @@ fn check_wallpaper(settings: &Settings, wallpaper: Option<&Wallpaper>) -> Result
     let named = settings.branding.wallpaper.as_deref();
     if named != wallpaper.map(|w| w.name.as_str()) {
         return Err(Error::Wallpaper(
-            "the picture given is not the one the profile names".to_owned(),
+            "The selected picture is not the one named in the profile.".to_owned(),
         ));
     }
     // The picture is written next to the settings file, and FAT ignores case.
     if named.is_some_and(|name| name.eq_ignore_ascii_case(ESP_CONFIG_FILE)) {
         return Err(Error::Wallpaper(format!(
-            "a picture cannot be named {ESP_CONFIG_FILE}, which is the settings file of the stick"
+            "A picture cannot be named {ESP_CONFIG_FILE}, because that is the settings file of the stick."
         )));
     }
     Ok(())

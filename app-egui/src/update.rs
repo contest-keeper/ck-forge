@@ -84,10 +84,12 @@ pub fn enabled() -> bool {
 /// feed has no build for it. An unreadable feed is an error and is never mistaken for "up to date"
 /// by the caller, which only shows it.
 pub fn newer_in(feed: &str, current: &str, os: &str) -> Result<Option<Available>, String> {
-    let feed: Feed = serde_json::from_str(feed).map_err(|e| format!("unreadable feed: {e}"))?;
-    let current =
-        Version::parse(current).map_err(|e| format!("this version is unreadable: {e}"))?;
-    let newest = Version::parse(&feed.version).map_err(|e| format!("unreadable feed: {e}"))?;
+    let feed: Feed = serde_json::from_str(feed)
+        .map_err(|e| format!("The update feed could not be read: {e}"))?;
+    let current = Version::parse(current)
+        .map_err(|e| format!("The version number could not be read: {e}"))?;
+    let newest = Version::parse(&feed.version)
+        .map_err(|e| format!("The update feed could not be read: {e}"))?;
     if newest <= current {
         return Ok(None);
     }
@@ -97,7 +99,9 @@ pub fn newer_in(feed: &str, current: &str, os: &str) -> Result<Option<Available>
     // Only a secure address, so the installer cannot be swapped on the way. The signature is
     // checked as well, but nothing is downloaded over an open connection.
     if !platform.url.starts_with("https://") {
-        return Err("the feed names an installer that is not on an https address".to_owned());
+        return Err(
+            "The update feed refers to an installer that is not at an HTTPS address.".to_owned(),
+        );
     }
     Ok(Some(Available {
         version: feed.version,
@@ -128,13 +132,13 @@ pub fn check() -> Result<Option<Available>, String> {
     let mut answer = agent()
         .get(FEED)
         .call()
-        .map_err(|e| format!("could not reach the update feed: {e}"))?;
+        .map_err(|e| format!("The update feed could not be reached: {e}"))?;
     let text = answer
         .body_mut()
         .with_config()
         .limit(MAX_FEED_BYTES)
         .read_to_string()
-        .map_err(|e| format!("could not read the update feed: {e}"))?;
+        .map_err(|e| format!("The update feed could not be read: {e}"))?;
     newer_in(&text, VERSION, std::env::consts::OS)
 }
 
@@ -148,18 +152,18 @@ fn verify(data: &mut impl Read, pubkey_b64: &str, signature_b64: &str) -> Result
     };
     let key = decode(pubkey_b64)
         .and_then(|text| PublicKey::decode(&text).ok())
-        .ok_or("the update key built into this program is unreadable")?;
+        .ok_or("The update key built into this program could not be read.")?;
     let signature = decode(signature_b64)
         .and_then(|text| Signature::decode(&text).ok())
-        .ok_or("the signature of the update is unreadable")?;
+        .ok_or("The signature of the update could not be read.")?;
     let mut verifier = key
         .verify_stream(&signature)
-        .map_err(|_| "the signature of the update is not by Contest Keeper".to_owned())?;
+        .map_err(|_| "The update was not signed by Contest Keeper.".to_owned())?;
     let mut buffer = vec![0_u8; 1024 * 1024];
     loop {
         let count = data
             .read(&mut buffer)
-            .map_err(|e| format!("could not read the download: {e}"))?;
+            .map_err(|e| format!("The download could not be read: {e}"))?;
         if count == 0 {
             break;
         }
@@ -167,7 +171,7 @@ fn verify(data: &mut impl Read, pubkey_b64: &str, signature_b64: &str) -> Result
     }
     verifier
         .finalize()
-        .map_err(|_| "the download does not match its signature".to_owned())
+        .map_err(|_| "The download does not match its signature.".to_owned())
 }
 
 /// Deletes the downloaded installer unless it was kept: every failed path leaves nothing behind.
@@ -192,23 +196,25 @@ pub fn download(
     folder: &Path,
     mut progress: impl FnMut(u64, u64),
 ) -> Result<PathBuf, String> {
-    let pubkey = PUBKEY.ok_or("this build has no update key")?;
+    let pubkey = PUBKEY.ok_or("This build does not include an update key.")?;
     let answer = agent()
         .get(&update.url)
         .call()
-        .map_err(|e| format!("could not download the update: {e}"))?;
+        .map_err(|e| format!("The update could not be downloaded: {e}"))?;
     let total = answer.body().content_length().unwrap_or(0);
     if total > MAX_INSTALLER_BYTES {
-        return Err("the update is larger than any installer should be".to_owned());
+        return Err("The update is larger than any installer should be.".to_owned());
     }
-    std::fs::create_dir_all(folder).map_err(|e| format!("could not make the folder: {e}"))?;
-    let (_, name) = target(std::env::consts::OS).ok_or("this system gets no updates")?;
+    std::fs::create_dir_all(folder).map_err(|e| format!("The folder could not be created: {e}"))?;
+    let (_, name) =
+        target(std::env::consts::OS).ok_or("Updates are not available for this system.")?;
     let setup = folder.join(name);
     let mut reader = answer
         .into_body()
         .into_reader()
         .take(MAX_INSTALLER_BYTES + 1);
-    let mut file = File::create(&setup).map_err(|e| format!("could not save the update: {e}"))?;
+    let mut file =
+        File::create(&setup).map_err(|e| format!("The update could not be saved: {e}"))?;
     let mut guard = Partial {
         path: setup.clone(),
         keep: false,
@@ -218,21 +224,21 @@ pub fn download(
     loop {
         let count = reader
             .read(&mut buffer)
-            .map_err(|e| format!("the download was interrupted: {e}"))?;
+            .map_err(|e| format!("The download was interrupted: {e}"))?;
         if count == 0 {
             break;
         }
         done += count as u64;
         if done > MAX_INSTALLER_BYTES {
-            return Err("the update is larger than any installer should be".to_owned());
+            return Err("The update is larger than any installer should be.".to_owned());
         }
         file.write_all(&buffer[..count])
-            .map_err(|e| format!("could not save the update: {e}"))?;
+            .map_err(|e| format!("The update could not be saved: {e}"))?;
         progress(done, total);
     }
     drop(file);
     let checked = File::open(&setup)
-        .map_err(|e| format!("could not read the update: {e}"))
+        .map_err(|e| format!("The update could not be read: {e}"))
         .and_then(|mut file| verify(&mut file, pubkey, &update.signature));
     checked?;
     guard.keep = true;
@@ -254,11 +260,11 @@ fn open_image(image: &Path) -> Result<(), String> {
     let status = Command::new("/usr/bin/open")
         .arg(image)
         .status()
-        .map_err(|e| format!("could not open the disk image: {e}"))?;
+        .map_err(|e| format!("The disk image could not be opened: {e}"))?;
     if status.success() {
         Ok(())
     } else {
-        Err(format!("could not open the disk image: {status}"))
+        Err(format!("The disk image could not be opened: {status}"))
     }
 }
 
@@ -278,7 +284,7 @@ fn install_and_restart(setup: &Path) -> Result<(), String> {
         .env("CK_APP", app);
     ck_writer::without_console_window(&mut powershell)
         .spawn()
-        .map_err(|e| format!("could not start the installer: {e}"))?;
+        .map_err(|e| format!("The installer could not be started: {e}"))?;
     Ok(())
 }
 

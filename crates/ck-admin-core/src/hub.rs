@@ -45,7 +45,7 @@ pub fn push_registry(
     let base = hub.trim_end_matches('/');
     if !safe_for_password(base) {
         return Err(Error::Hub(format!(
-            "{base} is not https, so the password would cross the network in the clear; use an https address"
+            "{base} does not use HTTPS, so the password would cross the network unencrypted. Please use an HTTPS address."
         )));
     }
     let body = registry_payload(registry)?;
@@ -60,16 +60,25 @@ pub fn push_registry(
     let login = agent
         .post(format!("{base}/api/v1/login"))
         .send_json(json!({ "email": user, "password": password }))
-        .map_err(|e| Error::Hub(format!("cannot reach the Hub at {base}: {e}")))?;
+        .map_err(|e| Error::Hub(format!("The Hub at {base} could not be reached: {e}")))?;
     match login.status().as_u16() {
         200 => {}
-        401 => return Err(Error::Hub("the Hub refused that name or password".into())),
-        429 => {
+        401 => {
             return Err(Error::Hub(
-                "too many wrong passwords; wait a few minutes".into(),
+                "The Hub refused that name or password. Please try again.".into(),
             ));
         }
-        code => return Err(Error::Hub(format!("the Hub answered {code} to the login"))),
+        429 => {
+            return Err(Error::Hub(
+                "There have been too many incorrect password attempts. Please wait a few minutes."
+                    .into(),
+            ));
+        }
+        code => {
+            return Err(Error::Hub(format!(
+                "The Hub responded to the login with {code}."
+            )));
+        }
     }
     let cookie = login
         .headers()
@@ -79,7 +88,7 @@ pub fn push_registry(
         .find_map(|value| value.strip_prefix("ck_session="))
         .and_then(|rest| rest.split(';').next())
         .map(|token| format!("ck_session={token}"))
-        .ok_or_else(|| Error::Hub("the Hub did not start a session".into()))?;
+        .ok_or_else(|| Error::Hub("The Hub did not start a session.".into()))?;
 
     let cookie = sensitive_header(&cookie)?;
     let url = format!("{}/sticks", org_url(&agent, base, &COOKIE, &cookie)?.0);
@@ -111,20 +120,22 @@ fn post_registry(
         .header(name, value)
         .header("content-type", "application/json")
         .send(body)
-        .map_err(|e| Error::Hub(format!("cannot reach the Hub at {base}: {e}")))?;
+        .map_err(|e| Error::Hub(format!("The Hub at {base} could not be reached: {e}")))?;
     let status = answer.status().as_u16();
     let text = answer
         .body_mut()
         .read_to_string()
-        .map_err(|e| Error::Hub(format!("unreadable answer from the Hub: {e}")))?;
+        .map_err(|e| Error::Hub(format!("The Hub returned an unreadable response: {e}")))?;
     // 409 still carries the counts: the sticks without a conflict were registered.
     match status {
         200 | 409 => serde_json::from_str(&text)
-            .map_err(|e| Error::Hub(format!("unreadable answer from the Hub: {e}"))),
-        401 => Err(Error::SignedOut("the sign-in ended; sign in again".into())),
-        403 => Err(Error::Hub("this account is not an admin".into())),
-        400 => Err(Error::Hub(format!("the Hub refused the registry: {text}"))),
-        code => Err(Error::Hub(format!("the Hub answered {code}"))),
+            .map_err(|e| Error::Hub(format!("The Hub returned an unreadable response: {e}"))),
+        401 => Err(Error::SignedOut(
+            "Your session has ended. Please sign in again.".into(),
+        )),
+        403 => Err(Error::Hub("This account is not an administrator.".into())),
+        400 => Err(Error::Hub(format!("The Hub refused the registry: {text}"))),
+        code => Err(Error::Hub(format!("The Hub responded with {code}."))),
     }
 }
 
@@ -155,18 +166,22 @@ fn org_url(
         .map_err(|e| unreachable_hub(base, &e))?;
     match answer.status().as_u16() {
         200 => {}
-        401 => return Err(Error::SignedOut("the sign-in ended; sign in again".into())),
-        code => return Err(Error::Hub(format!("the Hub answered {code}"))),
+        401 => {
+            return Err(Error::SignedOut(
+                "Your session has ended. Please sign in again.".into(),
+            ));
+        }
+        code => return Err(Error::Hub(format!("The Hub responded with {code}."))),
     }
     let me: MeAnswer = answer
         .body_mut()
         .read_json()
-        .map_err(|e| Error::Hub(format!("unreadable answer from the Hub: {e}")))?;
+        .map_err(|e| Error::Hub(format!("The Hub returned an unreadable response: {e}")))?;
     let [only] = me.organizations.as_slice() else {
         return Err(Error::Hub(if me.organizations.is_empty() {
-            "this account belongs to no organization".into()
+            "This account does not belong to any organization.".into()
         } else {
-            "this account belongs to several organizations; Forge works with one".into()
+            "This account belongs to several organizations, but Forge supports only one.".into()
         }));
     };
     if only.slug.is_empty()
@@ -176,7 +191,7 @@ fn org_url(
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
     {
         return Err(Error::Hub(
-            "the Hub sent an organization name Forge cannot use".into(),
+            "The Hub sent an organization name that Forge cannot use.".into(),
         ));
     }
     let name = if only.name.is_empty() {
@@ -197,8 +212,8 @@ pub fn organization_name(hub: &str, session: &HubSession) -> Result<String, Erro
 /// Builds a header value that carries a secret and marks it sensitive, so the HTTP stack leaves it
 /// out of `Debug` output. Every Hub header with a token or cookie is made here.
 pub(crate) fn sensitive_header(value: &str) -> Result<HeaderValue, Error> {
-    let mut header =
-        HeaderValue::from_str(value).map_err(|_| Error::Hub("sign in to the Hub again".into()))?;
+    let mut header = HeaderValue::from_str(value)
+        .map_err(|_| Error::Hub("Please sign in to the Hub again.".into()))?;
     header.set_sensitive(true);
     Ok(header)
 }
@@ -269,7 +284,7 @@ pub(crate) fn checked_base(hub: &str) -> Result<&str, Error> {
         Ok(base)
     } else {
         Err(Error::Hub(format!(
-            "{base} is not https, so the sign-in would cross the network in the clear"
+            "{base} does not use HTTPS, so the sign-in would cross the network unencrypted."
         )))
     }
 }
@@ -317,24 +332,25 @@ pub fn start_pairing(hub: &str) -> Result<Pairing, Error> {
         200 => {}
         404 | 405 => {
             return Err(Error::Hub(
-                "this Hub is too old for this Forge; ask for it to be updated".into(),
+                "This Hub is too old for this version of Forge. Please ask for it to be updated."
+                    .into(),
             ));
         }
         429 => {
             return Err(Error::Hub(
-                "too many sign-ins were started; wait a minute and try again".into(),
+                "Too many sign-ins have been started. Please wait a minute and try again.".into(),
             ));
         }
         code => {
             return Err(Error::Hub(format!(
-                "the Hub answered {code} to the sign-in"
+                "The Hub responded to the sign-in with {code}."
             )));
         }
     }
     let started: Started = answer
         .body_mut()
         .read_json()
-        .map_err(|e| Error::Hub(format!("unreadable answer from the Hub: {e}")))?;
+        .map_err(|e| Error::Hub(format!("The Hub returned an unreadable response: {e}")))?;
     // The code goes into an address; a Hub that sends anything else is not one to follow.
     if started.code.is_empty()
         || started.code.len() > 16
@@ -344,7 +360,7 @@ pub fn start_pairing(hub: &str) -> Result<Pairing, Error> {
             .all(|c| c.is_ascii_alphanumeric() || c == '-')
     {
         return Err(Error::Hub(
-            "the Hub sent a sign-in code that cannot be used".into(),
+            "The Hub sent a sign-in code that cannot be used.".into(),
         ));
     }
     Ok(Pairing {
@@ -376,10 +392,10 @@ pub fn wait_for_pairing(
     match watch_pairing(hub, pairing, wait, every, &AtomicBool::new(false))? {
         PairingEnd::Approved(session) => Ok(session),
         PairingEnd::Gone | PairingEnd::Cancelled => Err(Error::Hub(
-            "the sign-in was refused or ran out of time; try again".into(),
+            "The sign-in was refused or ran out of time. Please try again.".into(),
         )),
         PairingEnd::TimedOut => Err(Error::Hub(
-            "the sign-in in the browser was not finished in time; try again".into(),
+            "The sign-in in the browser was not finished in time. Please try again.".into(),
         )),
     }
 }
@@ -407,14 +423,14 @@ pub fn watch_pairing(
             410 => return Ok(PairingEnd::Gone),
             code => {
                 return Err(Error::Hub(format!(
-                    "the Hub answered {code} to the sign-in"
+                    "The Hub responded to the sign-in with {code}."
                 )));
             }
         }
         let polled: Polled = answer
             .body_mut()
             .read_json()
-            .map_err(|e| Error::Hub(format!("unreadable answer from the Hub: {e}")))?;
+            .map_err(|e| Error::Hub(format!("The Hub returned an unreadable response: {e}")))?;
         if let (true, Some(token), Some(email)) =
             (polled.status == "approved", polled.token, polled.email)
         {
@@ -502,7 +518,9 @@ pub fn mint_enrolment_code(
         .post(session.org_url(hub, "/enrolment-codes")?)
         .header(AUTHORIZATION, bearer)
         .send_json(&request)
-        .map_err(|_| Error::Hub("cannot reach the Hub to make an enrolment code".into()))?;
+        .map_err(|_| {
+            Error::Hub("The Hub could not be reached to create an enrolment code.".into())
+        })?;
     let message = match answer.status().as_u16() {
         201 => {
             return answer
@@ -510,13 +528,14 @@ pub fn mint_enrolment_code(
                 .with_config()
                 .limit(4096)
                 .read_json()
-                .map_err(|_| Error::Hub("the Hub returned an invalid enrolment code".into()));
+                .map_err(|_| Error::Hub("The Hub returned an invalid enrolment code.".into()));
         }
-        401 => return Err(Error::SignedOut("sign in to the Hub again".into())),
-        403 => "this account cannot make enrolment codes".into(),
-        409 => "making enrolment codes in Forge requires a sign-in with one organization".into(),
-        429 => "too many enrolment codes requested. Try again in a minute".into(),
-        status => format!("the Hub returned HTTP {status} while making an enrolment code"),
+        401 => return Err(Error::SignedOut("Please sign in to the Hub again.".into())),
+        403 => "This account is not permitted to create enrolment codes.".into(),
+        409 => "Creating enrolment codes in Forge requires an account with a single organization."
+            .into(),
+        429 => "Too many enrolment codes have been requested. Please try again in a minute.".into(),
+        status => format!("The Hub returned HTTP {status} while creating an enrolment code."),
     };
     Err(Error::Hub(message))
 }
@@ -546,10 +565,14 @@ pub fn record_stick_write(
         .map_err(|e| unreachable_hub(base, &e))?;
     match answer.status().as_u16() {
         200 => Ok(()),
-        401 => Err(Error::SignedOut("sign in again to record the disk".into())),
-        403 => Err(Error::Hub("this account cannot record disks".into())),
+        401 => Err(Error::SignedOut(
+            "Please sign in again to record the disk.".into(),
+        )),
+        403 => Err(Error::Hub(
+            "This account is not permitted to record disks.".into(),
+        )),
         status => Err(Error::Hub(format!(
-            "the Hub answered {status} while recording the disk"
+            "The Hub responded with {status} while recording the disk."
         ))),
     }
 }
@@ -584,6 +607,50 @@ pub struct HubStickDisk {
     pub write_count: u32,
 }
 
+/// One round of a judge a Hub contest follows.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct HubRound {
+    /// `codeforces` or `vjudge`.
+    pub judge: String,
+    pub round_id: u64,
+}
+
+/// A contest of the organization, as the Hub lists it. The profile takes its name, judge and
+/// contest number from the first round.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct HubContest {
+    pub name: String,
+    #[serde(default)]
+    pub rounds: Vec<HubRound>,
+}
+
+/// The contests of the organization the admin is signed in to.
+pub fn list_contests(hub: &str, session: &HubSession) -> Result<Vec<HubContest>, Error> {
+    let base = checked_base(hub)?;
+    let mut answer = agent()
+        .get(session.org_url(base, "/contests")?)
+        .header(AUTHORIZATION, session.authorization()?)
+        .call()
+        .map_err(|e| unreachable_hub(base, &e))?;
+    match answer.status().as_u16() {
+        200 => answer
+            .body_mut()
+            .with_config()
+            .limit(1024 * 1024)
+            .read_json()
+            .map_err(|e| Error::Hub(format!("The Hub returned an unreadable response: {e}"))),
+        401 => Err(Error::SignedOut(
+            "Please sign in again to view the contests.".into(),
+        )),
+        403 => Err(Error::Hub(
+            "This account is not permitted to view the contests.".into(),
+        )),
+        status => Err(Error::Hub(format!(
+            "The Hub responded with {status} while listing the contests."
+        ))),
+    }
+}
+
 /// Every stick of the organization the admin is signed in to.
 pub fn list_sticks(hub: &str, session: &HubSession) -> Result<Vec<HubStick>, Error> {
     let base = checked_base(hub)?;
@@ -598,14 +665,18 @@ pub fn list_sticks(hub: &str, session: &HubSession) -> Result<Vec<HubStick>, Err
             .with_config()
             .limit(8 * 1024 * 1024)
             .read_json()
-            .map_err(|e| Error::Hub(format!("unreadable answer from the Hub: {e}"))),
-        401 => Err(Error::SignedOut("sign in again to see the sticks".into())),
-        403 => Err(Error::Hub("this account cannot see the sticks".into())),
+            .map_err(|e| Error::Hub(format!("The Hub returned an unreadable response: {e}"))),
+        401 => Err(Error::SignedOut(
+            "Please sign in again to view the sticks.".into(),
+        )),
+        403 => Err(Error::Hub(
+            "This account is not permitted to view the sticks.".into(),
+        )),
         409 => Err(Error::Hub(
-            "listing sticks in Forge requires a sign-in with one organization".into(),
+            "Listing sticks in Forge requires an account with a single organization.".into(),
         )),
         status => Err(Error::Hub(format!(
-            "the Hub answered {status} while listing the sticks"
+            "The Hub responded with {status} while listing the sticks."
         ))),
     }
 }
@@ -641,23 +712,23 @@ pub fn sign_settings(hub: &str, session: &HubSession, settings: &[u8]) -> Result
             .limit(4096)
             .read_json::<SignAnswer>()
             .map(|answer| answer.signature)
-            .map_err(|_| Error::Hub("the Hub returned an unreadable signature".into())),
+            .map_err(|_| Error::Hub("The Hub returned an unreadable signature.".into())),
         401 => Err(Error::SignedOut(
-            "sign in again to get the settings signed".into(),
+            "Please sign in again to have the settings signed.".into(),
         )),
-        403 => Err(Error::Hub("this account cannot get settings signed".into())),
+        403 => Err(Error::Hub("This account is not permitted to have settings signed.".into())),
         409 => Err(Error::Hub(
-            "the Hub will not sign settings for a stick id that belongs to another organization"
+            "The Hub will not sign settings for a stick ID that belongs to another organization."
                 .into(),
         )),
         429 => Err(Error::Hub(
-            "too many settings signed in a minute. Try again shortly".into(),
+            "Too many settings were submitted for signing within one minute. Please try again shortly.".into(),
         )),
         503 => Err(Error::Hub(
-            "this Hub has no settings signing key yet, so it cannot sign settings".into(),
+            "This Hub has no settings signing key yet, so it cannot sign settings.".into(),
         )),
         status => Err(Error::Hub(format!(
-            "the Hub answered {status} while signing the settings"
+            "The Hub responded with {status} while signing the settings."
         ))),
     }
 }
@@ -687,18 +758,21 @@ pub fn record_config_hash(
     match answer.status().as_u16() {
         204 => Ok(()),
         401 => Err(Error::SignedOut(
-            "sign in again to record the settings".into(),
+            "Please sign in again to record the settings.".into(),
         )),
-        403 => Err(Error::Hub("this account cannot record settings".into())),
+        403 => Err(Error::Hub(
+            "This account is not permitted to record settings.".into(),
+        )),
         status => Err(Error::Hub(format!(
-            "the Hub answered {status} while recording the settings"
+            "The Hub responded with {status} while recording the settings."
         ))),
     }
 }
 
 /// Retires a previous stick key without removing its history from the Hub.
 pub fn retire_stick_credential(hub: &str, session: &HubSession, id: &str) -> Result<(), Error> {
-    let id = StickId::parse(id.trim()).map_err(|_| Error::Hub("enter a valid stick ID".into()))?;
+    let id = StickId::parse(id.trim())
+        .map_err(|_| Error::Hub("Please enter a valid stick ID.".into()))?;
     let base = checked_base(hub)?;
     let answer = agent()
         .delete(session.org_url(base, &format!("/sticks/{id}/credential"))?)
@@ -709,15 +783,17 @@ pub fn retire_stick_credential(hub: &str, session: &HubSession, id: &str) -> Res
     match status {
         204 => Ok(()),
         401 => Err(Error::SignedOut(
-            "sign in again to retire the stick key".into(),
+            "Please sign in again to retire the stick key.".into(),
         )),
-        403 => Err(Error::Hub("this account cannot retire stick keys".into())),
+        403 => Err(Error::Hub(
+            "This account is not permitted to retire stick keys.".into(),
+        )),
         404 => Err(Error::NoSuchStick),
         409 => Err(Error::Hub(
-            "retiring this key in Forge requires a sign-in with one organization".into(),
+            "Retiring this key in Forge requires an account with a single organization.".into(),
         )),
         _ => Err(Error::Hub(format!(
-            "the Hub answered {status} while retiring the stick key"
+            "The Hub responded with {status} while retiring the stick key."
         ))),
     }
 }
@@ -764,7 +840,7 @@ pub fn list_profiles(hub: &str, session: &HubSession) -> Result<Vec<ProfileSumma
     answer
         .body_mut()
         .read_json()
-        .map_err(|e| Error::Hub(format!("unreadable answer from the Hub: {e}")))
+        .map_err(|e| Error::Hub(format!("The Hub returned an unreadable response: {e}")))
 }
 
 /// One profile of the organization, with its wallpaper picture.
@@ -781,7 +857,7 @@ pub fn fetch_profile(hub: &str, session: &HubSession, id: &str) -> Result<HubPro
     let profile: ProfileAnswer = answer
         .body_mut()
         .read_json()
-        .map_err(|e| Error::Hub(format!("unreadable answer from the Hub: {e}")))?;
+        .map_err(|e| Error::Hub(format!("The Hub returned an unreadable response: {e}")))?;
     let stick_key_window = serde_json::from_value(
         profile
             .settings
@@ -789,10 +865,14 @@ pub fn fetch_profile(hub: &str, session: &HubSession, id: &str) -> Result<HubPro
             .cloned()
             .unwrap_or_default(),
     )
-    .map_err(|e| Error::Hub(format!("the Hub has an unreadable stick key window: {e}")))?;
+    .map_err(|e| {
+        Error::Hub(format!(
+            "The Hub has an unreadable stick key validity window: {e}"
+        ))
+    })?;
     let settings = serde_json::from_value(profile.settings).map_err(|e| {
         Error::Hub(format!(
-            "the Hub has settings this version cannot read: {e}"
+            "The Hub has settings that this version cannot read: {e}"
         ))
     })?;
     let wallpaper = match profile.wallpaper {
@@ -808,7 +888,9 @@ pub fn fetch_profile(hub: &str, session: &HubSession, id: &str) -> Result<HubPro
                 .with_config()
                 .limit(MAX_WALLPAPER_BYTES)
                 .read_to_vec()
-                .map_err(|e| Error::Hub(format!("unreadable wallpaper from the Hub: {e}")))?;
+                .map_err(|e| {
+                    Error::Hub(format!("The Hub returned an unreadable wallpaper: {e}"))
+                })?;
             Some(Wallpaper { name, bytes })
         }
         None => None,
@@ -841,7 +923,7 @@ pub fn upload_profile(
         wifi.password = None;
     }
     let mut settings = serde_json::to_value(&shared)
-        .map_err(|e| Error::Hub(format!("settings cannot be sent: {e}")))?;
+        .map_err(|e| Error::Hub(format!("The settings cannot be sent: {e}")))?;
     if let Some(window) = &profile.stick_key_window {
         settings["stick_key_window"] = json!(window);
     }
@@ -878,14 +960,14 @@ pub(crate) fn check_profile_id(id: &str) -> Result<(), Error> {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
     {
         return Err(Error::Hub(
-            "the Hub gave a profile id that cannot be used as a folder name".to_owned(),
+            "The Hub provided a profile ID that cannot be used as a folder name.".to_owned(),
         ));
     }
     Ok(())
 }
 
 fn unreachable_hub(base: &str, error: &ureq::Error) -> Error {
-    Error::Hub(format!("cannot reach the Hub at {base}: {error}"))
+    Error::Hub(format!("The Hub at {base} could not be reached: {error}"))
 }
 
 /// Plain words for what the Hub answers to a profile request; `Ok` for any success.
@@ -898,14 +980,15 @@ fn check_profile_status(answer: &mut ureq::http::Response<ureq::Body>) -> Result
     Err(Error::Hub(match status {
         401 => {
             return Err(Error::SignedOut(
-                "the sign-in ended; sign in again".to_owned(),
+                "Your session has ended. Please sign in again.".to_owned(),
             ));
         }
-        403 => "this account is not an admin".to_owned(),
-        404 => "the Hub has no such profile".to_owned(),
-        409 => "this account is in several organizations; profiles need exactly one".to_owned(),
-        400 | 413 => format!("the Hub refused the profile: {text}"),
-        code => format!("the Hub answered {code}"),
+        403 => "This account is not an administrator.".to_owned(),
+        404 => "The Hub has no such profile.".to_owned(),
+        409 => "This account belongs to several organizations; profiles require exactly one."
+            .to_owned(),
+        400 | 413 => format!("The Hub refused the profile: {text}"),
+        code => format!("The Hub responded with {code}."),
     }))
 }
 
@@ -969,7 +1052,7 @@ mod tests {
     #[test]
     fn a_profile_id_cannot_steer_the_request_to_another_hub_route() {
         let session = HubSession::restore("token".to_owned(), "a@example.test".to_owned());
-        // Port 1 is closed: a request that was sent would say "cannot reach", not "profile id".
+        // Port 1 is closed: a request that was sent would say "could not be reached", not "profile ID".
         let hub = "http://127.0.0.1:1";
         let profile = super::HubProfile {
             name: String::new(),
@@ -988,9 +1071,9 @@ mod tests {
                 .unwrap_err()
                 .to_string();
             assert!(
-                fetched.contains("profile id")
-                    && sent.contains("profile id")
-                    && removed.contains("profile id"),
+                fetched.contains("profile ID")
+                    && sent.contains("profile ID")
+                    && removed.contains("profile ID"),
                 "{id}"
             );
         }

@@ -48,7 +48,7 @@ fn parse_disks(text: &str) -> Result<Vec<Disk>, Error> {
         return Ok(Vec::new());
     }
     let listed: Vec<Listed> = serde_json::from_str(text)
-        .map_err(|e| Error::Listing(format!("unreadable answer: {e}")))?;
+        .map_err(|e| Error::Listing(format!("Windows returned an unreadable response: {e}")))?;
     Ok(listed
         .into_iter()
         .map(
@@ -127,7 +127,7 @@ fn powershell(script: &str, chosen: Option<&Disk>) -> Result<String, String> {
     }
     let output = crate::process::without_console_window(&mut command)
         .output()
-        .map_err(|e| format!("could not start PowerShell: {e}"))?;
+        .map_err(|e| format!("PowerShell could not be started: {e}"))?;
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     } else {

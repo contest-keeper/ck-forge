@@ -56,7 +56,7 @@ fn image_detection_reports_unsupported_root_filesystems() {
     let result = forge(&["image", "detect", "ubuntu.img"], dir.path());
 
     assert!(!result.status.success());
-    assert!(text(&result.stderr).contains("supported Linux filesystem"));
+    assert!(text(&result.stderr).contains("supported Linux file system"));
 }
 
 #[test]
@@ -323,7 +323,7 @@ fn a_wallpaper_next_to_the_profile_goes_onto_the_stick_and_a_missing_one_is_foun
     let checked = forge(&["profile", "check", "p.json"], dir.path());
     assert!(checked.status.success(), "{}", text(&checked.stderr));
     assert!(
-        text(&checked.stderr).contains("warning: no server address"),
+        text(&checked.stderr).contains("warning: No server address"),
         "an empty server address is only a warning: {}",
         text(&checked.stderr)
     );
@@ -543,7 +543,7 @@ fn an_image_made_for_one_stick_is_not_written_to_several() {
     );
     assert!(!several.status.success());
     assert!(
-        text(&several.stderr).contains("share its id"),
+        text(&several.stderr).contains("share its ID"),
         "{}",
         text(&several.stderr)
     );

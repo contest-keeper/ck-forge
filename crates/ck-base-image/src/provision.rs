@@ -82,7 +82,7 @@ pub fn provision(
         {
             if !status.success() {
                 return Err(Error::MachineStopped(format!(
-                    "QEMU stopped with {status}; see provision-qemu.err"
+                    "QEMU stopped with {status}. Please see provision-qemu.err."
                 )));
             }
             break;
@@ -91,7 +91,7 @@ pub fn provision(
             let _ = child.kill();
             let _ = child.wait();
             return Err(Error::Provision(format!(
-                "no result after {} minutes; the log is {}",
+                "No result was received after {} minutes. The log is {}",
                 machine.timeout.as_secs() / 60,
                 serial_log.display()
             )));
@@ -120,12 +120,12 @@ fn check_log(log: &str, path: &Path) -> Result<(), Error> {
         return Ok(());
     }
     let reason = if failed {
-        "the script failed"
+        "The script failed."
     } else {
-        "the machine stopped before the script finished"
+        "The machine stopped before the script finished."
     };
     Err(Error::Provision(format!(
-        "{reason}; the log is {}",
+        "{reason} The log is {}",
         path.display()
     )))
 }

@@ -120,7 +120,7 @@ fn write_all(
     report: &dyn Fn(Progress),
 ) -> Result<String, String> {
     if request.to_file.is_none() && request.disks.is_empty() {
-        return Err("choose a disk or a file to write to".to_owned());
+        return Err("Please choose a disk or a file to write to.".to_owned());
     }
     let session = vault::load();
     step(&format!(
@@ -132,7 +132,7 @@ fn write_all(
     let work = std::env::temp_dir().join(format!("ck-sticks-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&work);
     std::fs::create_dir_all(&work)
-        .map_err(|e| format!("could not make {}: {e}", work.display()))?;
+        .map_err(|e| format!("The folder {} could not be created: {e}", work.display()))?;
     let mut made = Vec::new();
     let result = make_and_write(request, session.as_ref(), cancel, &work, report, &mut made);
     let _ = std::fs::remove_dir_all(&work);
@@ -160,7 +160,7 @@ fn write_all(
         });
         if !failed.is_empty() {
             problems.push(format!(
-                "these sticks could not be retired on the Hub, so retire them there: {}",
+                "These sticks could not be retired on the Hub. Please retire them there: {}",
                 failed.join(", ")
             ));
         }
@@ -168,7 +168,7 @@ fn write_all(
     if problems.is_empty() {
         result
     } else {
-        Err(format!("{error}. {}", problems.join(". ")))
+        Err(format!("{error}\n{}", problems.join("\n")))
     }
 }
 
@@ -187,7 +187,7 @@ fn unregister(
         Vec::new()
     } else {
         vec![format!(
-            "these sticks could not be taken out of the registry file, so delete them from it before the next push: {}",
+            "These sticks could not be removed from the registry file. Please delete them from it before the next push: {}",
             failed.join(", ")
         )]
     }
@@ -365,7 +365,7 @@ fn each_image(
     Ok(images)
 }
 
-const CANCELLED_BEFORE_WRITING: &str = "cancelled: nothing was written";
+const CANCELLED_BEFORE_WRITING: &str = "The write was cancelled. Nothing was written.";
 
 /// Has the Hub sign the settings of an image, when signed in, and logs how that went.
 fn sign_logged(session: Option<&HubSession>, bytes: &[u8]) -> Result<String, AdminError> {
@@ -467,7 +467,7 @@ fn retire_minted_stick(
                 "image: could not retire unactivated stick {id} after image build failure: {retire_err}"
             ));
             format!(
-                "{message}. stick {id} could not be retired on the Hub, so retire it there: {retire_err}"
+                "{message}\nStick {id} could not be retired on the Hub. Please retire it there: {retire_err}"
             )
         }
     }
@@ -475,6 +475,15 @@ fn retire_minted_stick(
 
 /// Makes one stick image. First-boot enrolment keeps the signing key on the stick from birth.
 /// `hardware` is the disk the image goes to, when it is known, so the Hub can count rewrites.
+/// The profile as it goes onto a stick. Every stick gets the Hub address, also one written while
+/// signed out: without it the stick would stay silent even after it was added to the Hub. The
+/// address in the profile file is not used.
+fn stick_profile(profile: &Profile) -> Profile {
+    let mut profile = profile.clone();
+    HUB_URL.clone_into(&mut profile.settings.api.url);
+    profile
+}
+
 fn build_stick(
     request: &Request,
     session: Option<&HubSession>,
@@ -483,15 +492,9 @@ fn build_stick(
     hardware: Option<&HardwareId>,
     report: &dyn Fn(Progress),
 ) -> Result<MadeStick, String> {
-    let mut profile = snapshot.profile.clone();
+    let profile = stick_profile(&snapshot.profile);
     // The password of the snapshot already holds the typed one, or the one the Hub kept.
     log_wifi(&profile);
-    // The address in the profile file is not used: it is the sign-in that decides.
-    profile.settings.api.url = if session.is_some() {
-        HUB_URL.to_owned()
-    } else {
-        String::new()
-    };
     let wallpaper = snapshot.wallpaper.as_ref();
     let registry = registry_of(&request.profile);
     let now = local_now();
@@ -521,7 +524,7 @@ fn build_stick(
     ));
     if request.first_boot_enrolment {
         let Some(session) = session else {
-            return Err("sign in to the Hub to use first-boot enrolment".to_owned());
+            return Err("Please sign in to the Hub to use first-boot enrolment.".to_owned());
         };
         let options = EnrolmentBuild {
             base: &request.base,
@@ -618,7 +621,9 @@ fn write_to_file(
         });
     })
     .map_err(|e| match e {
-        ck_writer::Error::Cancelled => "cancelled: the file is only partly written".to_owned(),
+        ck_writer::Error::Cancelled => {
+            "The write was cancelled. The file is only partly written.".to_owned()
+        }
         other => other.to_string(),
     })
 }
@@ -682,17 +687,19 @@ fn outcome(finished: Option<HelperState>, permission_given: bool) -> Result<Stri
             sha256: Some(hash),
             ..
         }) if state == "done" => Ok(hash),
-        Some(HelperState { state, .. }) if state == "cancelled" => {
-            Err("cancelled: the stick is only partly written and must be written again".to_owned())
-        }
+        Some(HelperState { state, .. }) if state == "cancelled" => Err(
+            "The write was cancelled. The stick is only partly written and must be written again."
+                .to_owned(),
+        ),
         Some(HelperState {
             message: Some(why), ..
         }) => Err(explain(why, cfg!(target_os = "macos"))),
         _ if !permission_given => {
-            Err("the administrator permission was refused, so nothing was written".to_owned())
+            Err("Administrator permission was refused, so nothing was written.".to_owned())
         }
         _ => Err(
-            "the writer stopped without saying why; nothing on the stick can be trusted".to_owned(),
+            "The writer stopped without giving a reason. Nothing on the stick can be relied upon."
+                .to_owned(),
         ),
     }
 }
@@ -702,7 +709,7 @@ fn outcome(finished: Option<HelperState>, permission_given: bool) -> Result<Stri
 fn quote(path: &Path) -> Result<String, String> {
     let text = path.display().to_string();
     if text.contains('"') || text.ends_with('\\') {
-        return Err(format!("{text} cannot be used as a file name here"));
+        return Err(format!("{text} cannot be used as a file name here."));
     }
     Ok(format!("\"{text}\""))
 }
@@ -792,7 +799,7 @@ fn forge_exe() -> Result<PathBuf, String> {
     helper_places(&here, cfg!(debug_assertions))
         .into_iter()
         .find(|path| path.is_file())
-        .ok_or_else(|| format!("{HELPER} was not found next to this program"))
+        .ok_or_else(|| format!("The program {HELPER} was not found next to this program."))
 }
 
 /// `text` as one single-quoted word of a POSIX shell: only the quote itself is special inside.
@@ -829,7 +836,7 @@ fn start_elevated(exe: &Path, arguments: &[String]) -> Result<std::process::Chil
     // The elevated helper starts hidden, but PowerShell itself would still show a console.
     ck_writer::without_console_window(&mut powershell)
         .spawn()
-        .map_err(|e| format!("could not start the writer: {e}"))
+        .map_err(|e| format!("The writer could not be started: {e}"))
 }
 
 /// On macOS: the system's own password dialog, through `osascript`. The command line is the
@@ -847,12 +854,15 @@ fn start_elevated(exe: &Path, arguments: &[String]) -> Result<std::process::Chil
         ])
         .arg(shell_line(exe, arguments))
         .spawn()
-        .map_err(|e| format!("could not start the writer: {e}"))
+        .map_err(|e| format!("The writer could not be started: {e}"))
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
 fn start_elevated(_exe: &Path, _arguments: &[String]) -> Result<std::process::Child, String> {
-    Err("this system writes sticks from a terminal, with the command the window shows".to_owned())
+    Err(
+        "On this system, sticks are written from a terminal using the command shown in the window."
+            .to_owned(),
+    )
 }
 
 /// Writes `images` to the disks with `ck-forge stick write`, started through the permission prompt
@@ -1160,6 +1170,13 @@ mod tests {
         let development = helper_places(here, true);
         assert_eq!(development.len(), 2);
         assert_eq!(development[0], beside);
+    }
+
+    #[test]
+    fn a_stick_written_while_signed_out_still_knows_the_hub() {
+        let mut profile = Profile::template();
+        profile.settings.api.url.clear();
+        assert_eq!(stick_profile(&profile).settings.api.url, HUB_URL);
     }
 
     #[test]

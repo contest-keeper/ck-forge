@@ -184,7 +184,7 @@ impl Picker {
             Vec::new()
         };
         if rows.is_empty() && extra.is_empty() {
-            widgets::hint(ui, "No apps match.");
+            widgets::hint(ui, "No matching apps were found.");
         }
         egui::ScrollArea::vertical()
             .max_height(320.0)

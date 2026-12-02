@@ -1,5 +1,49 @@
 # Changelog
 
+## [0.3.2](https://github.com/contest-keeper/ck-forge/compare/v0.3.1...v0.3.2) (2026-12-02)
+
+
+### Bug Fixes
+
+* update the yanked pin-project-lite ([#178](https://github.com/contest-keeper/ck-forge/issues/178)) ([6d3c361](https://github.com/contest-keeper/ck-forge/commit/6d3c36172ade61edcd04b3bafe982656c4645495))
+
+## [0.3.1](https://github.com/contest-keeper/ck-forge/compare/v0.3.0...v0.3.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* address review findings on the promotion ([c1d5f30](https://github.com/contest-keeper/ck-forge/commit/c1d5f300e90547f39a8cba7ce77c3f648eeee9bc))
+
+## [0.3.0](https://github.com/contest-keeper/ck-forge/compare/v0.2.1...v0.3.0) (2026-12-02)
+
+
+### Features
+
+* add sticks written offline to the hub from forge ([#172](https://github.com/contest-keeper/ck-forge/issues/172)) ([200c528](https://github.com/contest-keeper/ck-forge/commit/200c5280bc2ae3eb0d781689d4d3d1f70281ea59))
+
+## [0.2.1](https://github.com/contest-keeper/ck-forge/compare/v0.2.0...v0.2.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* make user facing messages clearer and more formal ([#171](https://github.com/contest-keeper/ck-forge/issues/171)) ([a7f99fd](https://github.com/contest-keeper/ck-forge/commit/a7f99fd7c4ccf1446be97e5ec452a61e40903394))
+
+## [0.2.0](https://github.com/contest-keeper/ck-forge/compare/v0.1.0...v0.2.0) (2026-12-02)
+
+
+### Features
+
+* bring the forge window closer to the design handoff ([#165](https://github.com/contest-keeper/ck-forge/issues/165)) ([948e5a6](https://github.com/contest-keeper/ck-forge/commit/948e5a63e3792471bad2c141062fd2c1a85f6fbe))
+* match the forge sidebar to the design handoff ([#164](https://github.com/contest-keeper/ck-forge/issues/164)) ([411b1dd](https://github.com/contest-keeper/ck-forge/commit/411b1dd14f69893a6c6c8c352bd34d95c2ac0fb5))
+* restyle the forge modern look to the design handoff ([#162](https://github.com/contest-keeper/ck-forge/issues/162)) ([6b4a0be](https://github.com/contest-keeper/ck-forge/commit/6b4a0befdee67eb439f0d043550b20ded9ffdd22))
+
+
+### Bug Fixes
+
+* keep the network page inside the window, tidy notices, show the icon ([#167](https://github.com/contest-keeper/ck-forge/issues/167)) ([78bcc22](https://github.com/contest-keeper/ck-forge/commit/78bcc22f07f0d49486509675a364137c0c2e2925))
+* resolve SonarCloud findings ([#170](https://github.com/contest-keeper/ck-forge/issues/170)) ([51539be](https://github.com/contest-keeper/ck-forge/commit/51539beb40a573ff0ad0b204541561c433b3ea3a))
+* show an update that was put off as a button in the forge sidebar ([#166](https://github.com/contest-keeper/ck-forge/issues/166)) ([739efa5](https://github.com/contest-keeper/ck-forge/commit/739efa54b74c6dbe6765793b16eaffb6ab6b025b))
+
 ## 0.1.0 (2026-12-01)
 
 

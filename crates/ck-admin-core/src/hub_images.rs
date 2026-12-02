@@ -62,11 +62,11 @@ pub fn list_hub_images(hub: &str, session: &HubSession) -> Result<Vec<HubImage>,
     match answer.status() {
         StatusCode::OK => {}
         StatusCode::NOT_FOUND | StatusCode::SERVICE_UNAVAILABLE => {
-            return Err(Error::Hub("the Hub image catalogue is unavailable".into()));
+            return Err(Error::Hub("The Hub image catalogue is unavailable.".into()));
         }
         status => return Err(hub_status(status)),
     }
-    let unreadable = || Error::Hub("the Hub returned an invalid image catalogue".into());
+    let unreadable = || Error::Hub("The Hub returned an invalid image catalogue.".into());
     let mut bytes = Vec::new();
     answer
         .into_body()
@@ -112,12 +112,12 @@ pub fn prepare_hub_image_download(
     let image = list_hub_images(hub, session)?
         .into_iter()
         .find(|image| image.id == id)
-        .ok_or_else(|| Error::Hub("the selected image is no longer listed by the Hub".into()))?;
+        .ok_or_else(|| Error::Hub("The selected image is no longer listed by the Hub.".into()))?;
     let answer = hub_get(hub, session, &image.url)?;
     if answer.status() != StatusCode::FOUND {
         return Err(hub_status(answer.status()));
     }
-    let invalid = || Error::Hub("the Hub returned an invalid image download link".into());
+    let invalid = || Error::Hub("The Hub returned an invalid image download link.".into());
     let location = answer
         .headers()
         .get(LOCATION)
@@ -150,16 +150,18 @@ fn hub_get(hub: &str, session: &HubSession, path: &str) -> Result<Response<ureq:
         .get(format!("{hub}{path}"))
         .header(AUTHORIZATION, bearer)
         .call()
-        .map_err(|_| Error::Hub("cannot reach the Hub image catalogue".into()))
+        .map_err(|_| Error::Hub("The Hub image catalogue could not be reached.".into()))
 }
 
 fn hub_status(status: StatusCode) -> Error {
     let message = match status {
         StatusCode::UNAUTHORIZED => {
-            return Error::SignedOut("sign in to the Hub again".into());
+            return Error::SignedOut("Please sign in to the Hub again.".into());
         }
-        StatusCode::FORBIDDEN => "this account cannot download Keeper OS images".into(),
-        _ => format!("the Hub image request returned HTTP {}", status.as_u16()),
+        StatusCode::FORBIDDEN => {
+            "This account is not permitted to download Keeper OS images.".into()
+        }
+        _ => format!("The Hub image request returned HTTP {}.", status.as_u16()),
     };
     Error::Hub(message)
 }
@@ -214,10 +216,10 @@ fn download_archive(
         .get(location)
         .header(ACCEPT_ENCODING, "identity")
         .call()
-        .map_err(|_| Error::Hub("cannot reach Keeper OS download storage".into()))?;
+        .map_err(|_| Error::Hub("The Keeper OS download storage could not be reached.".into()))?;
     if response.status() != StatusCode::OK {
         return Err(Error::Hub(format!(
-            "Keeper OS download storage returned HTTP {}. Try downloading again",
+            "The Keeper OS download storage returned HTTP {}. Please try downloading again.",
             response.status().as_u16()
         )));
     }
@@ -227,10 +229,10 @@ fn download_archive(
         .is_some_and(|encoding| encoding != "identity")
     {
         return Err(Error::Hub(
-            "the Keeper OS download used an unexpected encoding".into(),
+            "The Keeper OS download used an unexpected encoding.".into(),
         ));
     }
-    let wrong_size = || Error::Hub("the Keeper OS download does not match its listed size".into());
+    let wrong_size = || Error::Hub("The Keeper OS download does not match its listed size.".into());
     if response
         .body()
         .content_length()
@@ -245,7 +247,7 @@ fn download_archive(
     loop {
         let count = reader
             .read(&mut buffer)
-            .map_err(|_| Error::Hub("the Keeper OS download was interrupted".into()))?;
+            .map_err(|_| Error::Hub("The Keeper OS download was interrupted.".into()))?;
         if count == 0 {
             break;
         }

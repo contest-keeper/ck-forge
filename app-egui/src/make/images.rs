@@ -17,6 +17,7 @@ use crate::make::apps_picker::Picker;
 use crate::make::format;
 use crate::make::progress::Bar;
 use crate::make::stick_job::Progress;
+use crate::theme::tokens;
 use crate::widgets::{self, Btn, Input, Tone};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -230,11 +231,69 @@ impl Screen {
     }
 
     pub fn show(&mut self, ui: &mut Ui, base: Option<&Path>, signed_in: bool, locked: bool) {
+        if !tokens(ui.ctx()).classic() {
+            self.show_modern(ui, base, signed_in, locked);
+            return;
+        }
         widgets::step_head(ui, 1, base.is_some(), "Base image", "");
         match base {
             Some(base) if self.method.is_none() => self.chosen_ui(ui, base, locked),
             _ => self.choices_ui(ui, base, signed_in, locked),
         }
+        if self.importing {
+            self.bar.show(ui);
+        }
+    }
+
+    /// The page as the design has it: the image in use, then the ways to get another one.
+    fn show_modern(&mut self, ui: &mut Ui, base: Option<&Path>, signed_in: bool, locked: bool) {
+        widgets::card(ui, |ui| {
+            widgets::title(ui, "Image in use");
+            match base {
+                Some(base) => {
+                    let full = base.display().to_string();
+                    let below = [full.as_str()];
+                    widgets::path_row(ui, &format::file_name(base), &below, |ui| {
+                        if base_exists(ui, base) {
+                            widgets::pill(ui, Tone::Ok, "Ready");
+                        } else {
+                            widgets::pill(ui, Tone::Error, "File not found");
+                        }
+                    });
+                }
+                None => {
+                    widgets::hint(ui, "No base image yet. Get one below.");
+                }
+            }
+        });
+        widgets::card(ui, |ui| {
+            widgets::title(ui, "Or obtain another image");
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let ways = [
+                    (Method::File, "Import file\u{2026}", true),
+                    (Method::Hub, "Download from Hub", signed_in),
+                    (Method::Build, "Create base image", true),
+                ];
+                for (method, label, possible) in ways {
+                    let on = self.method == Some(method);
+                    let button = Btn::new(label).enabled(!locked && possible);
+                    let clicked = button.show(ui).clicked();
+                    if clicked {
+                        self.method = if on { None } else { Some(method) };
+                    }
+                }
+            });
+            if !signed_in {
+                widgets::hint(ui, "Please sign in to the Hub to download an image.");
+            }
+            match self.method {
+                Some(Method::Hub) => widgets::inner(ui, |ui| self.hub_ui(ui, signed_in, locked)),
+                Some(Method::File) => widgets::inner(ui, |ui| self.file_ui(ui, locked)),
+                Some(Method::Build) => widgets::inner(ui, |ui| self.build_ui(ui, locked)),
+                None => {}
+            }
+        });
         if self.importing {
             self.bar.show(ui);
         }
@@ -261,7 +320,7 @@ impl Screen {
         let hub_text = if signed_in {
             "The usual way."
         } else {
-            "Sign in to the Hub first."
+            "Please sign in to the Hub first."
         };
         let choices = [
             (Method::Hub, "Download from Keeper Hub", hub_text),
@@ -318,7 +377,7 @@ impl Screen {
 
     fn file_ui(&mut self, ui: &mut Ui, locked: bool) {
         ui.horizontal(|ui| {
-            widgets::hint(ui, "Choose a disk image (.img or .img.zst).");
+            widgets::hint(ui, "Please choose a disk image (.img or .img.zst).");
             widgets::info(
                 ui,
                 "A raw disk image (.img), or the compressed download from Keeper Hub (.img.zst). \
@@ -356,7 +415,7 @@ impl Screen {
             });
             widgets::hint(
                 ui,
-                "Copy the 64 characters shown beside this download on Keeper Hub.",
+                "Copy the 64 characters shown next to this download on Keeper Hub.",
             );
         });
         let ready = !locked && is_sha256(&self.sha256);
@@ -399,7 +458,10 @@ impl Screen {
         {
             self.patch = None;
         }
-        widgets::hint(ui, "Needs 30 GB free and 15 to 40 minutes.");
+        widgets::hint(
+            ui,
+            "Requires 30 GB of free space and takes 15 to 40 minutes.",
+        );
         let button = Btn::new("Build the image\u{2026}").primary().small();
         if button.enabled(!locked).show(ui).clicked()
             && let Some(out) = choose_base_to_save()
@@ -474,7 +536,7 @@ impl Screen {
                     self.refresh(ui.ctx().clone());
                 }
                 if none {
-                    widgets::hint(ui, "The Hub has no images available.");
+                    widgets::hint(ui, "No images are available on the Hub.");
                 }
             }
             return;
@@ -541,7 +603,7 @@ impl Screen {
         let account = self.account;
         thread::spawn(move || {
             let result = vault::load()
-                .ok_or_else(|| "sign in to the Hub first".to_owned())
+                .ok_or_else(|| "Please sign in to the Hub first.".to_owned())
                 .and_then(|session| list_hub_images(HUB_URL, &session).map_err(|e| e.to_string()));
             // The window may be gone by now; then nobody needs the answer.
             let _ = sender.send(Event::Images(account, result));
@@ -561,7 +623,7 @@ impl Screen {
         thread::spawn(move || {
             let mut report = throttled(sender.clone(), ctx.clone());
             let result = vault::load()
-                .ok_or_else(|| "sign in to the Hub first".to_owned())
+                .ok_or_else(|| "Please sign in to the Hub first.".to_owned())
                 .and_then(|session| {
                     let download = prepare_hub_image_download(HUB_URL, &session, &id)
                         .map_err(|e| e.to_string())?;

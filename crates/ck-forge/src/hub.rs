@@ -15,7 +15,7 @@ const POLL_EVERY: Duration = Duration::from_secs(2);
 /// The session an earlier `hub sign-in` or the window saved, or a request to sign in.
 fn session() -> Result<HubSession, Error> {
     vault::load().ok_or_else(|| {
-        Error::Hub("sign in to the Hub first with `ck-forge hub sign-in`".to_owned())
+        Error::Hub("Please sign in to the Hub first with `ck-forge hub sign-in`.".to_owned())
     })
 }
 

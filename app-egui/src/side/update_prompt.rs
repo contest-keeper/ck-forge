@@ -58,6 +58,9 @@ pub struct Banner {
     /// The update that was offered, kept while it downloads or after it failed: a mandatory one
     /// keeps the window blocked and any one can be tried again.
     pending: Option<Available>,
+    /// The update that was put off with Later: the account menu can bring it back. A skipped
+    /// version is not kept here.
+    deferred: Option<Available>,
     /// Why the last try failed.
     failure: String,
     /// The profile could not be saved: pressing the button again updates and drops the edits.
@@ -77,6 +80,7 @@ impl Default for Banner {
         Self {
             state: State::Quiet,
             pending: None,
+            deferred: None,
             failure: String::new(),
             unsaved: false,
             shown: false,
@@ -111,6 +115,20 @@ impl Banner {
             state: State::Offer,
             pending: found,
             ..Self::quiet()
+        }
+    }
+
+    /// An update was found and is not on screen now: the account menu can bring it back.
+    pub fn waiting_offer(&self) -> bool {
+        self.deferred.is_some() && matches!(self.state, State::Quiet)
+    }
+
+    /// Puts the dialog of the update that was found back on screen.
+    pub fn reopen(&mut self) {
+        if let Some(update) = self.deferred.take() {
+            self.pending = Some(update);
+            self.state = State::Offer;
+            self.put_off = None;
         }
     }
 
@@ -150,6 +168,7 @@ impl Banner {
                         *version == update.version && Instant::now() < *until
                     });
                 if !waiting && update::worth_offering(&update, skipped.as_deref()) {
+                    self.deferred = None;
                     self.pending = Some(update);
                     self.state = State::Offer;
                 }
@@ -177,9 +196,26 @@ impl Banner {
         let first = !std::mem::replace(&mut self.shown, true);
         // Read before the dialog, which takes the key away. A click beside it does nothing.
         let escape = ctx.input(|input| input.key_pressed(Key::Escape));
-        let (act, _) = widgets::dialog(ctx, "update", 460.0, |ui| {
-            self.contents(ui, &update, app.busy, first)
-        });
+        let t = tokens(ctx);
+        let act = if t.classic() {
+            widgets::dialog(ctx, "update", 460.0, |ui| {
+                self.contents(ui, &update, app.busy, first)
+            })
+            .0
+        } else {
+            let closable = !update.mandatory && !matches!(self.state, State::Downloading(..));
+            let (body, foot, closed, _) = widgets::dialog_parts(
+                ctx,
+                "update",
+                460.0,
+                "Update Keeper Forge",
+                |ui| self.body(ui, &update, app.busy, first),
+                |ui| self.footer(ui, &update, app.busy),
+                closable,
+            );
+            // The close button does what Later does, and a mandatory update has none.
+            body.or(foot).or(closed.then_some(Act::Later))
+        };
         // A page's own dialog that opens later must not end up over a mandatory update.
         ctx.move_to_top(LayerId::new(Order::Foreground, Id::unique("update")));
         let can_put_off = !matches!(self.state, State::Downloading(..));
@@ -194,6 +230,7 @@ impl Banner {
                         let _ = update::remember_skipped(folder, &update.version);
                     }
                     self.later();
+                    self.deferred = None;
                 }
             }
             Some(Act::Later) => self.later(),
@@ -217,6 +254,7 @@ impl Banner {
             return;
         }
         self.state = State::Quiet;
+        self.deferred.clone_from(&self.pending);
         self.put_off = self
             .pending
             .take()
@@ -241,29 +279,48 @@ impl Banner {
     }
 
     fn contents(&self, ui: &mut Ui, update: &Available, busy: bool, first: bool) -> Option<Act> {
+        let body = self.body(ui, update, busy, first);
+        ui.add_space(6.0);
+        body.or(self.footer(ui, update, busy))
+    }
+
+    fn body(&self, ui: &mut Ui, update: &Available, busy: bool, first: bool) -> Option<Act> {
         let t = tokens(ui.ctx());
         let mut act = None;
         let words = |ui: &mut Ui, text: &str| {
             widgets::paragraph(ui, text, Weight::Regular, t.s.rem, t.c.text, 1.45);
         };
-        widgets::paragraph(
-            ui,
-            &format!("Keeper Forge {} is available", update.version),
-            Weight::Bold,
-            t.rem(1.05),
-            t.c.text,
-            1.35,
-        );
+        if t.classic() {
+            widgets::paragraph(
+                ui,
+                &format!("Keeper Forge {} is available", update.version),
+                Weight::Bold,
+                t.rem(1.05),
+                t.c.text,
+                1.35,
+            );
+        } else {
+            words(
+                ui,
+                &format!(
+                    "Keeper Forge {} is available. You have {}.",
+                    update.version,
+                    update::VERSION
+                ),
+            );
+        }
         if matches!(self.state, State::Opened) {
             words(
                 ui,
-                "The disk image is open. Close Keeper Forge, then drag the new Keeper Forge to Applications and replace the old one.",
+                "The disk image is open. Please close Keeper Forge, then drag the new Keeper Forge to Applications and replace the old one.",
             );
         } else if update.mandatory {
             words(
                 ui,
-                "This version is no longer supported. Update to continue.",
+                "This version is no longer supported. Please update to continue.",
             );
+        } else if !t.classic() {
+            // The title bar and the buttons already say what to do.
         } else if cfg!(target_os = "macos") {
             words(
                 ui,
@@ -284,7 +341,10 @@ impl Banner {
         }
         widgets::note(ui, Tone::Error, &self.failure);
         if busy {
-            words(ui, "Something is still running. Wait for it to finish.");
+            words(
+                ui,
+                "An operation is still in progress. Please wait for it to finish.",
+            );
         }
         if let State::Downloading(done, total) = self.state {
             const MB: u64 = 1024 * 1024;
@@ -302,7 +362,12 @@ impl Banner {
                 widgets::progress_bar(ui, done as f32 / total as f32);
             }
         }
-        ui.add_space(6.0);
+        act
+    }
+
+    /// The skip link at the left and the buttons at the right.
+    fn footer(&self, ui: &mut Ui, update: &Available, busy: bool) -> Option<Act> {
+        let mut act = None;
         ui.horizontal(|ui| {
             // The skip link sits at the left, the buttons of the earlier window at the right.
             if matches!(self.state, State::Offer)
@@ -441,11 +506,11 @@ mod tests {
 
     /// Clicks the second step in the sidebar and presses it from the keyboard.
     fn try_to_leave(harness: &mut Harness<'static, Forge>) {
-        let step = harness.get_by_role_and_label(Role::Button, "Make sticks");
+        let step = harness.get_by_role_and_label(Role::Button, "Base image");
         step.click();
         harness.run_steps(3);
         harness
-            .get_by_role_and_label(Role::Button, "Make sticks")
+            .get_by_role_and_label(Role::Button, "Base image")
             .focus();
         harness.run_steps(2);
         harness.key_press(Key::Enter);
@@ -477,11 +542,24 @@ mod tests {
         let data = tempfile::tempdir().expect("folder");
         let mut harness = window(data.path(), Banner::quiet());
         harness
-            .get_by_role_and_label(Role::Button, "Make sticks")
+            .get_by_role_and_label(Role::Button, "Base image")
             .click();
         harness.state_mut().update = Banner::offering(true);
         harness.run_steps(4);
         assert_eq!(harness.state().step, CONTEST);
+    }
+
+    #[test]
+    fn an_update_put_off_can_be_brought_back_and_a_skipped_one_cannot() {
+        let mut banner = Banner::offering(false);
+        banner.later();
+        assert!(banner.waiting_offer());
+        banner.reopen();
+        assert!(!banner.waiting_offer());
+        assert!(banner.pending.is_some());
+        banner.later();
+        banner.deferred = None;
+        assert!(!banner.waiting_offer());
     }
 
     #[test]
@@ -610,7 +688,7 @@ mod tests {
             forge.update = Banner::offering(true);
             forge.update.unsaved = true;
             forge.update.failure =
-                "the profile has problems:\n- bookmark 1 needs a title\n\nUpdating now loses these edits."
+                "The profile has the following problems:\n- bookmark 1 needs a title\n\nUpdating now loses these edits."
                     .to_owned();
         });
         capture("update-opened", 0.0, |forge| {

@@ -6,13 +6,15 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 
 use ck_admin_core::{
-    HUB_URL, LoadedProfile, Profile, ProfileSummary, delete_profile, list_profiles,
-    load_hub_profile, new_profile_id, save_hub_profile, vault,
+    HUB_URL, HubContest, LoadedProfile, Profile, ProfileSummary, delete_profile, list_contests,
+    list_profiles, load_hub_profile, new_profile_id, save_hub_profile, vault,
 };
 
 /// What the profile editor has to do after a request ended.
 pub enum Outcome {
     Listed(Vec<ProfileSummary>),
+    /// The contests the organization keeps on the Hub.
+    Contests(Vec<HubContest>),
     /// A profile was downloaded into the Forge folder: edit it, from its file.
     Loaded(Box<LoadedProfile>),
     /// The profile as it was saved on the Hub and in its file.
@@ -45,7 +47,7 @@ impl Default for Panel {
 fn as_admin<T>(
     request: impl FnOnce(&ck_admin_core::HubSession) -> Result<T, ck_admin_core::Error>,
 ) -> Result<T, String> {
-    let session = vault::load().ok_or_else(|| "sign in to the Hub first".to_owned())?;
+    let session = vault::load().ok_or_else(|| "Please sign in to the Hub first.".to_owned())?;
     request(&session).map_err(|e| e.to_string())
 }
 
@@ -79,6 +81,13 @@ impl Panel {
         });
     }
 
+    /// Asks for the organization's contests, to choose one in the profile.
+    pub fn contests(&mut self, ctx: &eframe::egui::Context) {
+        self.start(ctx, || {
+            as_admin(|session| list_contests(HUB_URL, session)).map(Outcome::Contests)
+        });
+    }
+
     pub fn list(&mut self, ctx: &eframe::egui::Context) {
         self.start(ctx, || {
             as_admin(|session| list_profiles(HUB_URL, session)).map(Outcome::Listed)
@@ -105,7 +114,7 @@ impl Panel {
         // The Hub copy is replaced before the local file is checked, so a profile with problems must
         // never be sent: the same check as a local save.
         if !profile.problems().is_empty() {
-            return Err("Fix the problems of the profile first: the Hub must not get settings that cannot be saved".to_owned());
+            return Err("Please correct the problems in the profile first. Settings that cannot be saved cannot be sent to the Hub.".to_owned());
         }
         let assigned = profile.hub_id.is_none().then(new_profile_id);
         if assigned.is_some() {
@@ -154,7 +163,7 @@ mod tests {
         let why = panel
             .save(&eframe::egui::Context::default(), profile, "p.json".into())
             .expect_err("refused");
-        assert!(why.contains("Fix the problems"));
+        assert!(why.contains("Please correct the problems"));
         assert!(!panel.busy);
     }
 

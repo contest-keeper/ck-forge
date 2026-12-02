@@ -10,21 +10,21 @@ pub enum Error {
         #[source]
         source: io::Error,
     },
-    #[error("{path} is not a valid file: {source}")]
+    #[error("The file {path} is not valid: {source}")]
     Json {
         path: String,
         #[source]
         source: serde_json::Error,
     },
-    #[error("there is no profile at {0}")]
+    #[error("No profile was found at {0}.")]
     ProfileMissing(String),
-    #[error("the profile has problems: {}", join(.0))]
+    #[error("The profile has the following problems: {}", join(.0))]
     InvalidProfile(Vec<Problem>),
-    #[error("the stick key window cannot be used: {0}")]
+    #[error("The validity window of the stick key cannot be used: {0}")]
     InvalidStickKeyWindow(&'static str),
-    #[error("make a new stick image to change the key's contest or validity window")]
+    #[error("Please create a new stick image to change the contest or validity window of the key.")]
     StickRekeyRequired,
-    #[error("stick {0} is already in the registry")]
+    #[error("Stick {0} is already in the registry.")]
     DuplicateStick(StickId),
     #[error("{0}")]
     Image(#[from] ck_image::Error),
@@ -37,34 +37,36 @@ pub enum Error {
     /// The Hub said 401: the saved sign-in is over, and the admin must sign in again.
     #[error("{0}")]
     SignedOut(String),
-    #[error("this organization has no such stick")]
+    #[error("This organization has no such stick.")]
     NoSuchStick,
     #[error(
-        "there is no Wi-Fi network to give a password to: set one in the profile or give --wifi-ssid"
+        "There is no Wi-Fi network to assign a password to. Please set one in the profile or provide --wifi-ssid."
     )]
     NoWifiNetwork,
-    #[error("the wallpaper cannot be used: {0}")]
+    #[error("The wallpaper cannot be used: {0}")]
     Wallpaper(String),
-    #[error("the image has no settings yet (no ck/config.json on its EFI partition)")]
+    #[error("The image has no settings yet (there is no ck/config.json on its EFI partition).")]
     ImageNotConfigured,
-    #[error("the settings on the image are not valid: {0}")]
+    #[error("The settings on the image are not valid: {0}")]
     ImageSettingsUnreadable(serde_json::Error),
-    #[error("this base image does not support first-boot enrolment")]
+    #[error("This base image does not support first-boot enrolment.")]
     EnrolmentUnsupported,
     #[error(
-        "this image only accepts settings the Hub signed. Sign in to the Hub in Keeper Forge to write sticks from it"
+        "This image accepts only settings signed by the Hub. Please sign in to the Hub in Keeper Forge to write sticks from it."
     )]
     SignedSettingsRequired,
-    #[error("the Hub could not sign the settings: {0}")]
+    #[error("The Hub could not sign the settings: {0}")]
     Signing(String),
-    #[error("this image uses first-boot enrolment. Build a fresh image to change its settings")]
+    #[error(
+        "This image uses first-boot enrolment. Please build a new image to change its settings."
+    )]
     EnrolmentImage,
-    #[error("the contest has no more enrolment machine numbers")]
+    #[error("The contest has no more machine numbers available for enrolment.")]
     EnrolmentNumbersExhausted,
-    #[error("the image has conflicting enrolment settings")]
+    #[error("The image has conflicting enrolment settings.")]
     AmbiguousImageConfig,
     #[error(
-        "this image is the stick {0}: written to several sticks they would all share its id and          secret and the Hub could not tell them apart. Make one image per stick, or write a plain          base image to several sticks"
+        "This image belongs to stick {0}. If it were written to several sticks, they would all share its ID and secret, and the Hub could not tell them apart. Please create one image per stick, or write a plain base image to several sticks."
     )]
     ImageForOneStick(String),
 }

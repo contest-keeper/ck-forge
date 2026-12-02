@@ -77,7 +77,7 @@ fn after_contest_upload_warns_when_the_contest_has_no_end() {
     profile.settings.recording.upload = UploadMode::AfterContest;
     assert_eq!(
         profile.warnings(),
-        ["set the contest end time to upload recordings after the contest"]
+        ["Please set the contest end time to upload recordings after the contest."]
     );
     profile.settings.contest.end = Some(time());
     assert_eq!(profile.warnings(), Vec::<String>::new());
@@ -191,7 +191,7 @@ fn an_empty_server_address_is_a_warning_not_an_error() {
     let mut profile = Profile::template();
     assert_eq!(profile.problems(), Vec::new());
     assert_eq!(profile.warnings().len(), 1);
-    assert!(profile.warnings()[0].contains("no server address"));
+    assert!(profile.warnings()[0].contains("No server address"));
 
     "https://hub.example".clone_into(&mut profile.settings.api.url);
     assert_eq!(profile.warnings(), Vec::<String>::new());
