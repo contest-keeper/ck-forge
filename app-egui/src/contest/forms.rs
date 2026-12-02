@@ -271,10 +271,19 @@ pub fn contest(ui: &mut Ui, profile: &mut Profile, hub: Option<&[HubContest]>) {
     );
     widgets::title(ui, "Contest");
     // Signed in with contests on the Hub: choose one, and its judge and number follow from it.
-    // A local contest the Hub does not list stays editable by hand; clearing its name brings the list back.
-    let listed = hub.filter(|contests| {
-        !contests.is_empty() && !is_local_only(contests, &profile.settings.contest)
-    });
+    // A local contest the Hub does not list stays editable by hand, also while its name passes a
+    // Hub name on the way; clearing the name brings the list back.
+    let manual_key = ui.make_persistent_id("contest-manual");
+    let mut manual = ui
+        .data(|data| data.get_temp::<bool>(manual_key))
+        .unwrap_or(false);
+    if profile.settings.contest.name.is_empty() {
+        manual = false;
+    } else if hub.is_some_and(|contests| is_local_only(contests, &profile.settings.contest)) {
+        manual = true;
+    }
+    ui.data_mut(|data| data.insert_temp(manual_key, manual));
+    let listed = hub.filter(|contests| !contests.is_empty() && !manual);
     grid(ui, &[0, 1], |ui, at| match at {
         0 => {
             text_field(ui, "Profile name", Some("Only for you."), &mut profile.name);

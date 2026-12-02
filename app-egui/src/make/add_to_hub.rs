@@ -412,9 +412,7 @@ impl Screen {
                 };
                 let ready = idle && email.is_some() && waiting;
                 add = Btn::new(label).small().enabled(ready).show(ui).clicked();
-                let button = Btn::new("Check again")
-                    .small()
-                    .enabled(idle && email.is_some());
+                let button = Btn::new("Check again").small().enabled(idle);
                 again = button.show(ui).clicked();
             });
         });

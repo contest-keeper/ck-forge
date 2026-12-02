@@ -31,7 +31,7 @@ try {
     $number = $new[0]
     Write-Host "The virtual disk is disk $number."
     # Split on spaces outside double or single quotes, so a quoted path with spaces stays one word.
-    $words = @([regex]::Matches($Forge, '"[^"]*"|''[^'']*''|\S+') | ForEach-Object { $_.Value -replace '^"(.*)"$|^''(.*)''$', '$1$2' })
+    $words = @([regex]::Matches($Forge, '(?:"[^"]*"|''[^'']*''|\S)+') | ForEach-Object { $_.Value -replace '"([^"]*)"|''([^'']*)''', '$1$2' })
     if ($words[0] -eq '&') { $words = $words[1..($words.Count - 1)] }
     $forgeArgs = if ($words.Count -gt 1) { $words[1..($words.Count - 1)] } else { @() }
     & $words[0] $forgeArgs stick write $Image --disk $number --allow-virtual --yes
