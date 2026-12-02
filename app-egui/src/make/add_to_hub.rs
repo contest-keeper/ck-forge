@@ -527,7 +527,7 @@ mod tests {
     #[test]
     fn profile_folders_that_cannot_be_listed_are_reported() {
         let data = tempfile::tempdir().expect("temp folder");
-        assert!(scan(Some(data.path()), None).broken.is_empty());
+        assert_eq!(scan(Some(data.path()), None).broken.len(), 0);
         // A file where the folder belongs cannot be listed.
         std::fs::write(data.path().join("profiles"), "").expect("file");
         assert_eq!(scan(Some(data.path()), None).broken.len(), 1);
