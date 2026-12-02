@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.4](https://github.com/contest-keeper/ck-forge/compare/v0.3.3...v0.3.4) (2026-12-02)
+
+
+### Bug Fixes
+
+* build test wifi text at runtime ([#183](https://github.com/contest-keeper/ck-forge/issues/183)) ([051b29d](https://github.com/contest-keeper/ck-forge/commit/051b29d24198bba143283f159eb2c77cfed7e43b))
+
 ## [0.3.3](https://github.com/contest-keeper/ck-forge/compare/v0.3.2...v0.3.3) (2026-12-02)
 
 
