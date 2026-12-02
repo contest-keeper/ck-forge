@@ -84,7 +84,7 @@ impl Default for Screen {
     }
 }
 
-fn hub_error(error: ck_admin_core::Error) -> String {
+pub(super) fn hub_error(error: ck_admin_core::Error) -> String {
     match error {
         ck_admin_core::Error::SignedOut(_) => {
             "Your Hub session has expired. Please sign out and sign in again from the sidebar."
@@ -94,7 +94,7 @@ fn hub_error(error: ck_admin_core::Error) -> String {
     }
 }
 
-fn list_sticks_on_hub() -> Result<Vec<HubStick>, String> {
+pub(super) fn list_sticks_on_hub() -> Result<Vec<HubStick>, String> {
     // A test must never reach the credential vault or the Hub.
     if cfg!(test) {
         return Err("no Hub in tests".to_owned());
@@ -103,7 +103,7 @@ fn list_sticks_on_hub() -> Result<Vec<HubStick>, String> {
     list_sticks(HUB_URL, &session).map_err(hub_error)
 }
 
-fn saved_session() -> Result<HubSession, String> {
+pub(super) fn saved_session() -> Result<HubSession, String> {
     // A test must never reach the credential vault or retire a key, whatever it clicks.
     if cfg!(test) {
         return Err("no Hub in tests".to_owned());

@@ -737,7 +737,7 @@ impl Screen {
             widgets::note(
                 ui,
                 Tone::Warn,
-                "You are not signed in to the Hub. Sticks will use a static key on disk until you sign in.",
+                "You are not signed in to the Hub. The sticks will work offline. Once you are online, you can add them on the page \"Add sticks to Hub\".",
             );
         } else if self.support.enrolment == Some(false) && self.base.is_some() {
             widgets::note(

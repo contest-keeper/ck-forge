@@ -475,6 +475,15 @@ fn retire_minted_stick(
 
 /// Makes one stick image. First-boot enrolment keeps the signing key on the stick from birth.
 /// `hardware` is the disk the image goes to, when it is known, so the Hub can count rewrites.
+/// The profile as it goes onto a stick. Every stick gets the Hub address, also one written while
+/// signed out: without it the stick would stay silent even after it was added to the Hub. The
+/// address in the profile file is not used.
+fn stick_profile(profile: &Profile) -> Profile {
+    let mut profile = profile.clone();
+    HUB_URL.clone_into(&mut profile.settings.api.url);
+    profile
+}
+
 fn build_stick(
     request: &Request,
     session: Option<&HubSession>,
@@ -483,15 +492,9 @@ fn build_stick(
     hardware: Option<&HardwareId>,
     report: &dyn Fn(Progress),
 ) -> Result<MadeStick, String> {
-    let mut profile = snapshot.profile.clone();
+    let profile = stick_profile(&snapshot.profile);
     // The password of the snapshot already holds the typed one, or the one the Hub kept.
     log_wifi(&profile);
-    // The address in the profile file is not used: it is the sign-in that decides.
-    profile.settings.api.url = if session.is_some() {
-        HUB_URL.to_owned()
-    } else {
-        String::new()
-    };
     let wallpaper = snapshot.wallpaper.as_ref();
     let registry = registry_of(&request.profile);
     let now = local_now();
@@ -1167,6 +1170,13 @@ mod tests {
         let development = helper_places(here, true);
         assert_eq!(development.len(), 2);
         assert_eq!(development[0], beside);
+    }
+
+    #[test]
+    fn a_stick_written_while_signed_out_still_knows_the_hub() {
+        let mut profile = Profile::template();
+        profile.settings.api.url.clear();
+        assert_eq!(stick_profile(&profile).settings.api.url, HUB_URL);
     }
 
     #[test]
