@@ -1,6 +1,7 @@
 //! The "Make sticks" page: the base image, the sticks, the write and the old keys, as
 //! `MakePage.svelte` of the earlier window had them.
 
+mod add_to_hub;
 mod apps_picker;
 mod format;
 pub mod images;
@@ -20,6 +21,7 @@ pub struct Page {
     images: images::Screen,
     write: write::Screen,
     sticks: sticks::Screen,
+    add: add_to_hub::Screen,
     /// The admin the old keys were listed for.
     email: Option<String>,
 }
@@ -30,7 +32,12 @@ impl Page {
     pub fn poll(&mut self, ctx: &Context, state: &mut AppState) {
         self.images.receive();
         self.sticks.receive();
+        self.add.receive();
         self.write.receive(ctx);
+        // A write changes the registry file, and what the Hub has.
+        if self.write.writing() {
+            self.add.forget();
+        }
         self.follow(ctx, state);
         if let Some((previous, retire, account)) = self.write.take_finished() {
             self.sticks
@@ -43,7 +50,10 @@ impl Page {
     /// Whether something runs that the steps wait for: a write with its old keys, a download or an
     /// import. A build does not stop a write from an image that is already there.
     fn locked(&self) -> bool {
-        self.write.writing() || self.images.busy() || self.sticks.retiring_old()
+        self.write.writing()
+            || self.images.busy()
+            || self.sticks.retiring_old()
+            || self.add.adding()
     }
 
     /// Passes a new base image to the shared state, and the shared state to the steps.
@@ -55,6 +65,7 @@ impl Page {
         if self.email != state.hub_email {
             self.email.clone_from(&state.hub_email);
             self.sticks.forget();
+            self.add.forget();
             self.images.forget_account();
         }
         self.write.follow(
@@ -200,6 +211,28 @@ impl Page {
     /// Clears transient state when leaving the Retire sticks page.
     pub fn leave_retire(&mut self) {
         self.sticks.leave();
+    }
+
+    /// Makes the page "Add sticks to Hub" read the files and ask the Hub again.
+    pub fn enter_add(&mut self) {
+        self.add.forget();
+    }
+
+    /// The page that adds written sticks to the Hub.
+    pub fn show_add(&mut self, ui: &mut Ui, state: &AppState) {
+        // Not during a write: the files then hold sticks that are not written yet.
+        if self.write.writing() {
+            widgets::note(
+                ui,
+                Tone::Warn,
+                "Sticks are being written. Please wait until the write has finished.",
+            );
+            return;
+        }
+        let locked = self.locked();
+        let profile = state.profile_path.as_deref();
+        let email = state.hub_email.as_deref();
+        self.add.show(ui, state.data(), profile, email, locked);
     }
 
     /// The page that retires the keys of old sticks.

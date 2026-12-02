@@ -22,7 +22,7 @@ struct Step {
     blurb: &'static str,
 }
 
-const STEPS: [Step; 8] = [
+const STEPS: [Step; 9] = [
     Step {
         title: "Contest",
         hint: "Name, desktop, bookmarks",
@@ -63,6 +63,11 @@ const STEPS: [Step; 8] = [
         hint: "Old keys of rewritten sticks",
         blurb: "Keys issued to sticks you have written.",
     },
+    Step {
+        title: "Add sticks to Hub",
+        hint: "Sticks written while offline",
+        blurb: "Check which written sticks the Hub has, and add the others.",
+    },
 ];
 
 /// The steps of the profile; leaving one of them saves.
@@ -75,6 +80,8 @@ pub const MAKE: usize = 4;
 pub const STICKS: usize = 5;
 pub const WRITE: usize = 6;
 pub const RETIRE: usize = 7;
+/// Like `RETIRE`, a page beside the steps, reached from its own button.
+pub const ADD: usize = 8;
 
 pub struct Forge {
     pub state: AppState,
@@ -90,7 +97,7 @@ pub struct Forge {
     pub update: update_prompt::Banner,
     /// A close was refused because something was running.
     close_refused: bool,
-    /// Where Back returns from Retire sticks.
+    /// Where Back returns from the pages beside the steps.
     before_retire: Option<usize>,
 }
 
@@ -141,9 +148,9 @@ impl Forge {
     /// Retiring needs the Hub only, so a broken profile does not stand in its way.
     fn go(&mut self, target: usize, ctx: &egui::Context) {
         self.leave_failure.clear();
-        let saves = target != RETIRE
+        let saves = target < RETIRE
             && (target > self.step
-                || (target >= MAKE && (self.step < MAKE || self.step == RETIRE)));
+                || (target >= MAKE && (self.step < MAKE || self.step >= RETIRE)));
         if saves {
             match self.state.save_profile() {
                 Ok(path) => self.contest.sync_hub(ctx, &mut self.state, path),
@@ -160,8 +167,11 @@ impl Forge {
         if self.step == RETIRE && target != RETIRE {
             self.make.leave_retire();
         }
-        if target == RETIRE {
-            if self.step != RETIRE {
+        if target == ADD && self.step != ADD {
+            self.make.enter_add();
+        }
+        if target >= RETIRE {
+            if self.step < RETIRE {
                 self.before_retire = Some(self.step);
             }
         } else {
@@ -277,6 +287,9 @@ impl Forge {
                             {
                                 self.update.reopen();
                             }
+                            if add_row(ui, self.step == ADD).clicked() {
+                                self.go(ADD, ui.ctx());
+                            }
                             let signed_in = self.state.hub_email.is_some();
                             let row = retire_row(ui, self.step == RETIRE, signed_in);
                             if row.clicked() {
@@ -301,6 +314,7 @@ impl Forge {
                         false,
                         false,
                         self.state.written,
+                        false,
                         false,
                     ];
                     // Retiring is not a step of making sticks: it has its own button in the footer.
@@ -377,7 +391,7 @@ impl Forge {
                             .show(ui)
                             .clicked()
                     {
-                        let back = if self.step == RETIRE {
+                        let back = if self.step >= RETIRE {
                             self.before_retire.unwrap_or(MAKE)
                         } else {
                             self.step - 1
@@ -396,6 +410,12 @@ impl Forge {
                             );
                         if retire.clicked() {
                             self.go(RETIRE, ui.ctx());
+                        }
+                    }
+                    if self.step != ADD && t.classic() {
+                        let add = Btn::new("Add sticks to Hub…").small().show(ui);
+                        if add.clicked() {
+                            self.go(ADD, ui.ctx());
                         }
                     }
                     // The button takes its place first; the message gets what is left.
@@ -540,7 +560,8 @@ impl Forge {
                                 MAKE => self.make.show_image(ui, &mut self.state),
                                 STICKS => self.make.show_sticks(ui, &mut self.state),
                                 WRITE => self.make.show_write(ui, &mut self.state),
-                                _ => self.make.show_retire(ui, &self.state),
+                                RETIRE => self.make.show_retire(ui, &self.state),
+                                _ => self.make.show_add(ui, &self.state),
                             }
                         });
                     });
@@ -815,6 +836,49 @@ fn modern_step(
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+/// "Add sticks to Hub", above "Retire old sticks". It opens signed out too, to show what waits.
+fn add_row(ui: &mut Ui, on: bool) -> egui::Response {
+    let t = tokens(ui.ctx());
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
+    response.widget_info(|| WidgetInfo::selected(Role::Button, true, on, "Add sticks to Hub"));
+    ui.painter()
+        .hline(rect.x_range(), rect.top() - 6.0, Stroke::new(1.0, t.c.line));
+    if on {
+        ui.painter().rect_filled(rect, t.s.radius, t.c.accent_soft);
+    } else if response.hovered() {
+        ui.painter().rect_filled(rect, t.s.radius, t.c.soft);
+    }
+    let ink = if on { t.c.selected_text } else { t.c.text };
+    // A plus.
+    let c = pos2(rect.left() + 20.0, rect.center().y);
+    let stroke = Stroke::new(1.5, ink);
+    ui.painter()
+        .line_segment([c - vec2(6.0, 0.0), c + vec2(6.0, 0.0)], stroke);
+    ui.painter()
+        .line_segment([c - vec2(0.0, 6.0), c + vec2(0.0, 6.0)], stroke);
+    let weight = if on {
+        Weight::Semibold
+    } else {
+        Weight::Regular
+    };
+    ui.painter().text(
+        pos2(rect.left() + 40.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        "Add sticks to Hub",
+        font(weight, 14.0),
+        ink,
+    );
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            rect,
+            t.s.radius,
+            Stroke::new(2.0, t.c.accent),
+            StrokeKind::Inside,
+        );
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 /// "Retire old sticks", pinned to the bottom of the Modern sidebar. It needs the Hub, and says so.
 fn retire_row(ui: &mut Ui, on: bool, signed_in: bool) -> egui::Response {
     let t = tokens(ui.ctx());
@@ -1007,9 +1071,9 @@ mod tests {
     }
 
     #[test]
-    fn the_steps_are_the_eight_of_the_design_in_order() {
+    fn the_steps_of_the_design_come_first_and_in_order() {
         let titles: Vec<_> = STEPS.iter().map(|step| step.title).collect();
-        assert_eq!(STEPS.len(), RETIRE + 1);
+        assert_eq!(STEPS.len(), ADD + 1);
         assert_eq!(
             [
                 titles[CONTEST],
