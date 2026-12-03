@@ -54,9 +54,9 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    # Only a release signs in to, and reports to, the production Hub.
+    # Until the production Hub exists, releases use the dev Hub too.
     env:
-      CK_HUB_URL: https://hub.contestkeeper.com
+      CK_HUB_URL: https://hub.dev.contestkeeper.com
     steps:
       - uses: actions/checkout@v7
         with:
@@ -178,8 +178,8 @@ jobs:
           TAG: ${{ needs.release-please.outputs.tag_name }}
           CK_UPDATE_PUBKEY: ${{ steps.key.outputs.pubkey }}
           CK_UPDATE_FEED: https://github.com/contest-keeper/ck-forge/releases/latest/download/update.json
-          # Only a release signs in to, and reports to, the production Hub.
-          CK_HUB_URL: https://hub.contestkeeper.com
+          # Until the production Hub exists, releases use the dev Hub too.
+          CK_HUB_URL: https://hub.dev.contestkeeper.com
       - name: Sign the disk image for the updater
         run: |
           cargo run --release --locked --manifest-path tools/update-signer/Cargo.toml -- sign mac/keeper-forge-macos-universal.dmg
