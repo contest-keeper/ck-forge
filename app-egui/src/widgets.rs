@@ -84,12 +84,56 @@ pub fn info(ui: &mut Ui, text: &str) -> Response {
 pub fn title(ui: &mut Ui, text: &str) -> Response {
     let t = tokens(ui.ctx());
     let response = paragraph(ui, text, Weight::Bold, t.s.h2, t.c.text, 1.35);
+    underline(ui, &t);
+    response
+}
+
+/// A line under a heading, so the sections of a page are easy to tell apart.
+fn underline(ui: &mut Ui, t: &Tokens) {
     if !t.classic() {
-        // A line under the heading, so the sections of a page are easy to tell apart.
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
         ui.painter().rect_filled(rect, 0.0, t.c.line);
     }
-    response
+}
+
+/// The heading of a dialog with its close X at the top right. True when the X was pressed.
+pub fn dialog_title(ui: &mut Ui, text: &str) -> bool {
+    let t = tokens(ui.ctx());
+    let closed = ui
+        .horizontal_top(|ui| {
+            let room = ui.available_width() - CLOSE_X - ui.spacing().item_spacing.x;
+            ui.allocate_ui(vec2(room, 0.0), |ui| {
+                ui.set_width(room);
+                paragraph(ui, text, Weight::Bold, t.s.h2, t.c.text, 1.35);
+            });
+            close_x(ui, "Close dialog").clicked()
+        })
+        .inner;
+    underline(ui, &t);
+    closed
+}
+
+pub const CLOSE_X: f32 = 28.0;
+
+/// The X that closes a dialog or a panel; Escape does the same, so there is no second button.
+pub fn close_x(ui: &mut Ui, label: &str) -> Response {
+    let t = tokens(ui.ctx());
+    let (rect, close) = ui.allocate_exact_size(vec2(CLOSE_X, CLOSE_X), Sense::click());
+    close.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
+    let c = rect.center();
+    let stroke = Stroke::new(1.5, t.c.text);
+    for (from, to) in [
+        (vec2(-4.5, -4.5), vec2(4.5, 4.5)),
+        (vec2(-4.5, 4.5), vec2(4.5, -4.5)),
+    ] {
+        ui.painter().line_segment([c + from, c + to], stroke);
+    }
+    if close.has_focus() {
+        let ring = Stroke::new(2.0, if t.classic() { t.c.text } else { t.c.accent });
+        ui.painter()
+            .rect_stroke(rect, t.s.radius, ring, StrokeKind::Inside);
+    }
+    close.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// A title inside a card (`.card h3`).
@@ -1288,7 +1332,7 @@ pub fn summary(ui: &mut Ui, rows: &[(&str, &str)]) {
 }
 
 /// A modal box over a darkened window (`<dialog>`). Returns what the contents returned and whether
-/// the admin pressed Escape or clicked beside it.
+/// the admin pressed Escape or clicked beside it. The contents draw the close X (`dialog_title`).
 pub fn dialog<R>(
     ctx: &egui::Context,
     id: &str,
@@ -1357,30 +1401,7 @@ pub fn dialog_parts<A, B>(
                                     if !closable {
                                         return;
                                     }
-                                    let (rect, close) =
-                                        ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
-                                    close.widget_info(|| {
-                                        WidgetInfo::labeled(Role::Button, true, "Close dialog")
-                                    });
-                                    let c = rect.center();
-                                    let stroke = Stroke::new(1.5, t.c.text);
-                                    ui.painter().line_segment(
-                                        [c + vec2(-4.5, -4.5), c + vec2(4.5, 4.5)],
-                                        stroke,
-                                    );
-                                    ui.painter().line_segment(
-                                        [c + vec2(-4.5, 4.5), c + vec2(4.5, -4.5)],
-                                        stroke,
-                                    );
-                                    if close.has_focus() {
-                                        ui.painter().rect_stroke(
-                                            rect,
-                                            t.s.radius,
-                                            Stroke::new(2.0, t.c.accent),
-                                            StrokeKind::Inside,
-                                        );
-                                    }
-                                    closed = close.clicked();
+                                    closed = close_x(ui, "Close dialog").clicked();
                                 });
                             });
                         });

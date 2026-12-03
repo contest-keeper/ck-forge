@@ -415,8 +415,7 @@ impl Screen {
             widgets::hint(ui, "Please choose a disk image (.img or .img.zst).");
             widgets::info(
                 ui,
-                "A raw disk image (.img), or the compressed download from Keeper Hub (.img.zst). \
-                 A download is checked against its SHA-256 and unpacked into a raw image first.",
+                "A raw image (.img) or a Keeper Hub download (.img.zst), which is checked and unpacked.",
             );
         });
         let name = self
@@ -454,7 +453,7 @@ impl Screen {
             );
         });
         let ready = !locked && is_sha256(&self.sha256);
-        let button = Btn::new("Check and unpack\u{2026}").primary().small();
+        let button = Btn::new("Check and unpack\u{2026}").small();
         if button.enabled(ready).show(ui).clicked()
             && let Some(out) = choose_base_to_save()
         {
@@ -497,7 +496,7 @@ impl Screen {
             ui,
             "Requires 30 GB of free space and takes 15 to 40 minutes.",
         );
-        let button = Btn::new("Build the image\u{2026}").primary().small();
+        let button = Btn::new("Build the image\u{2026}").small();
         if button.enabled(!locked).show(ui).clicked()
             && let Some(out) = choose_base_to_save()
         {

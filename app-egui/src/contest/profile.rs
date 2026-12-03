@@ -556,19 +556,14 @@ impl Screen {
             return;
         };
         let (open, dismissed) = widgets::dialog(ctx, "profile-preview", 520.0, |ui| {
-            widgets::title(ui, &preview.entry.name);
+            let close = widgets::dialog_title(ui, &preview.entry.name);
             for (label, value) in &preview.lines {
                 ui.horizontal_top(|ui| {
                     ui.add_sized([150.0, 0.0], egui::Label::new(*label));
                     widgets::text(ui, value);
                 });
             }
-            ui.horizontal(|ui| {
-                let open = Btn::new("Open").primary().show(ui).clicked();
-                let close = Btn::new("Close").show(ui).clicked();
-                (open, close)
-            })
-            .inner
+            (Btn::new("Open").primary().show(ui).clicked(), close)
         });
         let (open, close) = open;
         if !(open || close || dismissed) {
@@ -627,7 +622,7 @@ impl Screen {
         let mut picked = None;
         let busy = self.hub.busy();
         let (close, dismissed) = widgets::dialog(ctx, "all-profiles", 640.0, |ui| {
-            widgets::title(ui, &format!("Saved profiles ({})", entries.len()));
+            let close = widgets::dialog_title(ui, &format!("Saved profiles ({})", entries.len()));
             let before = (self.search.clone(), self.kept);
             widgets::Input::new(&mut self.search)
                 .placeholder("Search profiles by name")
@@ -682,10 +677,8 @@ impl Screen {
                 {
                     self.rows_shown = limit + PAGE;
                 }
-            } else if !matching.is_empty() {
-                widgets::hint(ui, &format!("{} shown.", matching.len()));
             }
-            Btn::new("Close").show(ui).clicked()
+            close
         });
         if close || dismissed {
             self.viewing_all = false;
@@ -720,7 +713,6 @@ impl Screen {
                     }
                 });
             });
-            widgets::hint(ui, "Open a saved profile, preview it, or delete it.");
             if entries.is_empty() {
                 let text = if state.hub_email.is_some() {
                     "There are no saved profiles yet. Save this one and it will be listed here."

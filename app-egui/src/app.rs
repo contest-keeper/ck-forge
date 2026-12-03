@@ -26,32 +26,32 @@ const STEPS: [Step; 9] = [
     Step {
         title: "Contest",
         hint: "Name, desktop, bookmarks",
-        blurb: "Name the profile and choose the contest it is for.",
+        blurb: "",
     },
     Step {
         title: "Branding",
         hint: "Desktop picture, welcome text, bookmarks",
-        blurb: "What contestants see on the desktop.",
+        blurb: "",
     },
     Step {
         title: "Network",
         hint: "Sites, Wi-Fi, Bluetooth, USB",
-        blurb: "Where sticks report, what they can reach and how they connect.",
+        blurb: "",
     },
     Step {
         title: "Screen recording",
         hint: "Mode, upload, retention",
-        blurb: "When sticks record the screen and how long recordings are kept.",
+        blurb: "",
     },
     Step {
         title: "Base image",
         hint: "The Keeper OS image to write",
-        blurb: "The Linux system to put on each stick.",
+        blurb: "",
     },
     Step {
         title: "Sticks to write",
         hint: "Find the USB sticks",
-        blurb: "Choose the USB sticks plugged into this computer.",
+        blurb: "",
     },
     Step {
         title: "Review and write",
@@ -61,12 +61,12 @@ const STEPS: [Step; 9] = [
     Step {
         title: "Retire old sticks",
         hint: "Old keys of rewritten sticks",
-        blurb: "Keys issued to sticks you have written.",
+        blurb: "",
     },
     Step {
         title: "Add sticks to Hub",
         hint: "Sticks written while offline",
-        blurb: "Check which written sticks the Hub has, and add the others.",
+        blurb: "",
     },
 ];
 

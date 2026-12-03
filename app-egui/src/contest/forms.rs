@@ -286,7 +286,7 @@ pub fn contest(ui: &mut Ui, profile: &mut Profile, revision: u64, hub: Option<&[
     let listed = hub.filter(|contests| !contests.is_empty() && !manual);
     grid(ui, &[0, 1], |ui, at| match at {
         0 => {
-            text_field(ui, "Profile name", Some("Only for you."), &mut profile.name);
+            text_field(ui, "Profile name", None, &mut profile.name);
         }
         _ => {
             if let Some(contests) = listed {
@@ -334,11 +334,10 @@ fn hub_contest_field(ui: &mut Ui, contest: &mut Contest, contests: &[HubContest]
     if current.is_none() {
         options.insert(0, (usize::MAX, "Choose a contest"));
     }
-    let hint = match current.and_then(|at| contests[at].rounds.first()) {
-        Some(round) => format!("{}, contest {}.", judge_name(&round.judge), round.round_id),
-        None => "From the Hub. Its judge and number come with it.".to_owned(),
-    };
-    field(ui, "Contest", Some(&hint), None, |ui, id| {
+    let hint = current
+        .and_then(|at| contests[at].rounds.first())
+        .map(|round| format!("{}, contest {}.", judge_name(&round.judge), round.round_id));
+    field(ui, "Contest", hint.as_deref(), None, |ui, id| {
         widgets::select(ui, "hub-contest", &mut chosen, &options).labelled_by(id);
     });
     if current != Some(chosen).filter(|at| *at != usize::MAX) && chosen != usize::MAX {
@@ -753,7 +752,7 @@ pub fn connectivity(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
             );
             widgets::info(
                 ui,
-                "Off: contestants cannot add or edit networks. On: they can add and edit network connections, including DNS. This requires a Keeper OS image that supports the setting.",
+                "Lets them add and edit networks, DNS included. Needs a Keeper OS image that supports it.",
             );
         });
     });
