@@ -445,7 +445,7 @@ pub fn team_and_site(ui: &mut Ui, settings: &mut Settings) {
                 text_field(
                     ui,
                     "Team",
-                    Some("{team} in the computer name. Empty: default team."),
+                    Some("Optional. Left empty, the stick asks for it at first start."),
                     &mut settings.team,
                 );
             }
