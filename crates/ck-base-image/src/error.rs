@@ -2,6 +2,8 @@ use std::io;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("The download was cancelled.")]
+    Cancelled,
     #[error("{context}: {source}")]
     Io {
         context: String,
