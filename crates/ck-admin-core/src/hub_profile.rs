@@ -67,6 +67,11 @@ pub fn load_hub_profile(
             )
         })?;
     }
+    let path = folder.join("contest-profile.json");
+    // The Hub does not keep the files, so the ones already added on this computer stay.
+    let files = Profile::load(&path)
+        .map(|old| old.files)
+        .unwrap_or_default();
     let profile = Profile {
         name: remote.name,
         settings,
@@ -74,8 +79,8 @@ pub fn load_hub_profile(
         stick_key_window: remote.stick_key_window,
         // The Hub keeps the settings, not what the form remembers about the bookmark.
         contest_bookmark: ContestBookmark::default(),
+        files,
     };
-    let path = folder.join("contest-profile.json");
     profile.save(&path)?;
     Ok(LoadedProfile { profile, path })
 }

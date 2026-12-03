@@ -12,10 +12,10 @@ use std::time::{Duration, Instant};
 
 use ck_admin_core::{
     EnrolmentBuild, Error as AdminError, HUB_URL, HardwareId, HubSession, Profile, Registry,
-    SignSettings, Wallpaper, build_enrolment_image, build_thin_image, enrolment_config_sha256,
-    folder_of, local_now, mint_enrolment_code, push_registry_signed_in, record_config_hash,
-    record_stick_write, retire_stick_credential, sign_settings, stick_config_sha256,
-    sync_wifi_password, vault,
+    SignSettings, StickFiles, Wallpaper, build_enrolment_image, build_thin_image,
+    enrolment_config_sha256, folder_of, local_now, mint_enrolment_code, push_registry_signed_in,
+    record_config_hash, record_stick_write, retire_stick_credential, sign_settings,
+    stick_config_sha256, sync_wifi_password, vault,
 };
 use ck_protocol::{StickId, WifiPassword};
 use serde::Deserialize;
@@ -322,6 +322,8 @@ fn keep_wifi_password_in_hub(
 struct Snapshot {
     profile: Profile,
     wallpaper: Option<Wallpaper>,
+    /// The profile's files for the Desktop and Documents, read and hashed once for every stick.
+    files: StickFiles,
 }
 
 /// Calls `build` for each stick image of the write. The profile is read once, so a profile saved
@@ -348,8 +350,22 @@ fn each_image(
             let wallpaper = Wallpaper::read(&profile.stick_settings(), folder_of(&request.profile))
                 .map_err(|e| e.to_string())?;
             let mut profile = profile;
+            // Before anything is built or minted: an image that cannot carry the files stops here.
+            let wallpaper_bytes = wallpaper.as_ref().map_or(0, |w| w.bytes.len() as u64);
+            let files = StickFiles::prepare(
+                &request.profile,
+                &mut profile,
+                &request.base,
+                wallpaper_bytes,
+            )
+            .map_err(|e| e.to_string())?;
+            log_files(&files);
             keep_wifi_password_in_hub(session, &mut profile, request.wifi_password.as_ref());
-            snapshot = Some(Snapshot { profile, wallpaper });
+            snapshot = Some(Snapshot {
+                profile,
+                wallpaper,
+                files,
+            });
         }
         let image = work.join(format!("stick-{}.img", index + 1));
         step(&format!(
@@ -378,6 +394,19 @@ fn sign_logged(session: Option<&HubSession>, bytes: &[u8]) -> Result<String, Adm
         Err(e) => step(&format!("image: the Hub did not sign the settings: {e}")),
     }
     signed
+}
+
+/// The names, sizes and checksums of the files that go on the sticks. Contents are never logged.
+fn log_files(files: &StickFiles) {
+    for file in files.entries() {
+        step(&format!(
+            "image: file {} to {}, {} bytes, sha256 {}",
+            file.name,
+            file.target.folder(),
+            file.size,
+            file.sha256
+        ));
+    }
 }
 
 /// The Wi-Fi name and whether a password is set, never the password: a wrong or missing one is the
@@ -485,6 +514,32 @@ fn stick_profile(profile: &Profile) -> Profile {
 }
 
 fn build_stick(
+    request: &Request,
+    session: Option<&HubSession>,
+    snapshot: &Snapshot,
+    out: &Path,
+    hardware: Option<&HardwareId>,
+    report: &dyn Fn(Progress),
+) -> Result<MadeStick, String> {
+    let made = build_stick_image(request, session, snapshot, out, hardware, report)?;
+    if let Err(error) = snapshot.files.write_to(out) {
+        // The settings list files that are not on the stick: it must not be written.
+        step(&format!(
+            "image: the files could not be put on the image: {error}"
+        ));
+        ck_writer::thin::remove(out);
+        let message = error.to_string();
+        return Err(match (&session, request.first_boot_enrolment) {
+            (Some(session), true) => retire_minted_stick(Some(&made.id), &error, |id| {
+                retire_stick_credential(HUB_URL, session, id)
+            }),
+            _ => message,
+        });
+    }
+    Ok(made)
+}
+
+fn build_stick_image(
     request: &Request,
     session: Option<&HubSession>,
     snapshot: &Snapshot,

@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 
 use crate::cli::ExtraSettings;
 use ck_admin_core::{
-    CreateOptions, CreateStep, Error, ImageConfiguration, Profile, Wallpaper, build_image,
-    build_thin_image, catalog, create_base_image, folder_of, image_configuration, import_image,
-    local_now, requires_signed_settings, supports_enrolment,
+    CreateOptions, CreateStep, Error, ImageConfiguration, Profile, StickFiles, Wallpaper,
+    build_image, build_thin_image, catalog, create_base_image, folder_of, image_configuration,
+    import_image, local_now, requires_signed_settings, supports_enrolment,
 };
 use ck_protocol::{LocalDateTime, Settings, StickConfig, StickId, render_computer_name};
 use indicatif::{ProgressBar, ProgressStyle};
@@ -89,6 +89,9 @@ pub(crate) fn image_build(
     let mut profile = Profile::load(profile_file)?;
     extras.apply(&mut profile)?;
     let wallpaper = Wallpaper::read(&profile.stick_settings(), folder_of(profile_file))?;
+    let wallpaper_bytes = wallpaper.as_ref().map_or(0, |w| w.bytes.len() as u64);
+    // Before the copy starts, so an image that cannot carry the files is refused at once.
+    let files = StickFiles::prepare(profile_file, &mut profile, base, wallpaper_bytes)?;
     warn(&profile);
     let bar = ProgressBar::new(0);
     bar.set_style(
@@ -124,6 +127,11 @@ pub(crate) fn image_build(
     };
     bar.finish_and_clear();
     let built = result?;
+    if let Err(error) = files.write_to(image) {
+        // A stick whose settings list files that are not on it must not be left around.
+        ck_writer::thin::remove(image);
+        return Err(error);
+    }
     Ok(format!(
         "Made {}\nRegistered in {}\n{}",
         image.display(),

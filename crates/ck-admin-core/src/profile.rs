@@ -8,6 +8,7 @@ use time::{OffsetDateTime, UtcOffset};
 use crate::error::Error;
 use crate::file::{read_json, write_json_atomically};
 use crate::registry::CredentialScope;
+use crate::stick_files::ProfileFile;
 
 const DEFAULT_BOOKMARKS: [(&str, &str); 1] = [("C++ reference", "https://en.cppreference.com")];
 
@@ -227,6 +228,10 @@ pub struct Profile {
     pub stick_key_window: Option<StickKeyWindow>,
     #[serde(default, skip_serializing_if = "ContestBookmark::is_default")]
     pub contest_bookmark: ContestBookmark,
+    /// Files for the contestant's Desktop or Documents. They are kept beside the profile file and
+    /// stay on this computer: the Hub's copy of a profile does not carry them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<ProfileFile>,
 }
 
 impl Profile {
@@ -256,6 +261,7 @@ impl Profile {
             hub_id: None,
             stick_key_window: None,
             contest_bookmark: ContestBookmark::default(),
+            files: Vec::new(),
         }
     }
 

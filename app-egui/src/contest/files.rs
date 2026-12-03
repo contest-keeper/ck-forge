@@ -1,0 +1,233 @@
+//! The "Files" card: files for the contestant's Desktop or Documents.
+
+use std::path::PathBuf;
+
+use ck_admin_core::{ProfileFile, add_file, remove_file};
+use ck_protocol::{FileTarget, MAX_STICK_FILES, MAX_STICK_FILES_TOTAL_BYTES};
+use eframe::egui::Ui;
+
+use crate::state::AppState;
+use crate::theme::tokens;
+use crate::widgets::{self, Btn, Tone};
+
+const FOLDERS: [(FileTarget, &str); 2] = [
+    (FileTarget::Desktop, "Desktop"),
+    (FileTarget::Documents, "Documents"),
+];
+
+pub struct Files {
+    /// Where the files added next go.
+    target: FileTarget,
+    failure: String,
+    /// The file whose removal waits for a second click.
+    confirming: Option<String>,
+}
+
+impl Default for Files {
+    fn default() -> Self {
+        Self {
+            target: FileTarget::Desktop,
+            failure: String::new(),
+            confirming: None,
+        }
+    }
+}
+
+/// What a row asks for.
+enum Asked {
+    Remove(String),
+    Confirm(String),
+    Cancel,
+}
+
+impl Files {
+    pub fn show(&mut self, ui: &mut Ui, state: &mut AppState) {
+        ui.spacing_mut().item_spacing.y = tokens(ui.ctx()).s.gap;
+        widgets::title(ui, "Files");
+        let Some(profile) = &state.profile else {
+            return;
+        };
+        let hint = format!(
+            "Handouts, input data, templates. Up to {MAX_STICK_FILES} files and {} MB in all. They stay on this computer. Needs a recent Keeper OS image.",
+            MAX_STICK_FILES_TOTAL_BYTES / (1024 * 1024)
+        );
+        widgets::hint(ui, &hint);
+
+        let mut asked = None;
+        for file in &profile.files {
+            let size = state
+                .profile_path
+                .as_ref()
+                .and_then(|path| std::fs::metadata(copy_of(path, file)).ok())
+                .map_or_else(String::new, |meta| size_text(meta.len()));
+            let folder = file.target.folder();
+            let confirming = self.confirming.as_deref() == Some(&file.name);
+            let below = [folder, size.as_str()];
+            widgets::path_row(ui, &file.name, &below, |ui| {
+                if confirming {
+                    if Btn::new("Remove").danger().small().show(ui).clicked() {
+                        asked = Some(Asked::Confirm(file.name.clone()));
+                    }
+                    if Btn::new("Cancel").small().show(ui).clicked() {
+                        asked = Some(Asked::Cancel);
+                    }
+                } else if Btn::new("Remove\u{2026}").small().show(ui).clicked() {
+                    asked = Some(Asked::Remove(file.name.clone()));
+                }
+            });
+        }
+
+        let mut pick = false;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = tokens(ui.ctx()).s.gap;
+            ui.allocate_ui(egui_size(ui), |ui| {
+                widgets::select(ui, "file-target", &mut self.target, &FOLDERS);
+            });
+            pick = Btn::new("Add files\u{2026}").show(ui).clicked();
+        });
+        widgets::note(ui, Tone::Error, &self.failure);
+
+        match asked {
+            Some(Asked::Remove(name)) => self.confirming = Some(name),
+            Some(Asked::Cancel) => self.confirming = None,
+            Some(Asked::Confirm(name)) => self.remove(state, &name),
+            None => {}
+        }
+        if pick && let Some(sources) = rfd::FileDialog::new().pick_files() {
+            self.add(state, &sources);
+        }
+    }
+
+    /// Copies the files next to the profile, which is saved first so that it has a place, and
+    /// saves the list.
+    fn add(&mut self, state: &mut AppState, sources: &[PathBuf]) {
+        self.failure.clear();
+        let path = match state.save_profile() {
+            Ok(path) => path,
+            Err(why) => {
+                self.failure = why;
+                return;
+            }
+        };
+        let Some(profile) = &mut state.profile else {
+            return;
+        };
+        for source in sources {
+            let added = add_file(
+                &path,
+                profile,
+                source,
+                self.target,
+                MAX_STICK_FILES_TOTAL_BYTES,
+            );
+            if let Err(error) = added {
+                self.failure = error.to_string();
+                break;
+            }
+        }
+        if let Err(why) = state.save_profile() {
+            self.failure = why;
+        }
+    }
+
+    fn remove(&mut self, state: &mut AppState, name: &str) {
+        self.failure.clear();
+        self.confirming = None;
+        let (Some(path), Some(profile)) = (state.profile_path.clone(), &mut state.profile) else {
+            return;
+        };
+        if let Err(error) = remove_file(&path, profile, name) {
+            self.failure = error.to_string();
+        }
+        if let Err(why) = state.save_profile() {
+            self.failure = why;
+        }
+    }
+}
+
+fn copy_of(profile_path: &std::path::Path, file: &ProfileFile) -> PathBuf {
+    ck_admin_core::folder_of(profile_path)
+        .join(ck_admin_core::FILES_FOLDER)
+        .join(&file.name)
+}
+
+fn size_text(bytes: u64) -> String {
+    const MB: u64 = 1024 * 1024;
+    if bytes >= MB {
+        let tenths = bytes * 10 / MB;
+        format!("{}.{} MB", tenths / 10, tenths % 10)
+    } else {
+        format!("{} KB", bytes.div_ceil(1024))
+    }
+}
+
+fn egui_size(ui: &Ui) -> eframe::egui::Vec2 {
+    eframe::egui::vec2(180.0, tokens(ui.ctx()).s.input)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ck_admin_core::Profile;
+
+    /// A window state with a saved profile and a file to add.
+    fn sample() -> (tempfile::TempDir, AppState, PathBuf) {
+        let data = tempfile::tempdir().expect("folder");
+        let mut state = AppState::load(Some(data.path().to_owned()));
+        state.use_profile(Profile::template(), None);
+        let source = data.path().join("handout.pdf");
+        std::fs::write(&source, b"%PDF").expect("source");
+        (data, state, source)
+    }
+
+    #[test]
+    fn an_added_file_is_kept_with_the_profile_and_listed_in_the_saved_file() {
+        let (_data, mut state, source) = sample();
+        let mut files = Files {
+            target: FileTarget::Documents,
+            ..Files::default()
+        };
+        files.add(&mut state, &[source]);
+        assert_eq!(files.failure, "");
+
+        let path = state.profile_path.clone().expect("saved");
+        let saved = Profile::load(&path).expect("load");
+        assert_eq!(saved.files.len(), 1);
+        assert_eq!(saved.files[0].target, FileTarget::Documents);
+        assert_eq!(
+            std::fs::read(copy_of(&path, &saved.files[0])).expect("copy"),
+            b"%PDF"
+        );
+    }
+
+    #[test]
+    fn a_refused_file_says_why_and_the_files_before_it_stay() {
+        let (data, mut state, source) = sample();
+        let mut files = Files::default();
+        let folder = data.path().join("a-folder");
+        std::fs::create_dir(&folder).expect("folder");
+        files.add(&mut state, &[source.clone(), folder, source]);
+        assert!(files.failure.contains("not a file"), "{}", files.failure);
+        assert_eq!(state.profile.as_ref().expect("profile").files.len(), 1);
+    }
+
+    #[test]
+    fn removing_deletes_the_copy_and_the_entry_from_the_saved_file() {
+        let (_data, mut state, source) = sample();
+        let mut files = Files::default();
+        files.add(&mut state, &[source]);
+        let path = state.profile_path.clone().expect("saved");
+        let copy = copy_of(&path, &state.profile.as_ref().expect("profile").files[0]);
+        files.confirming = Some("handout.pdf".to_owned());
+        files.remove(&mut state, "handout.pdf");
+        assert!(!copy.exists() && files.confirming.is_none());
+        assert_eq!(Profile::load(&path).expect("load").files.len(), 0);
+    }
+
+    #[test]
+    fn sizes_are_short() {
+        assert_eq!(size_text(1), "1 KB");
+        assert_eq!(size_text(1536), "2 KB");
+        assert_eq!(size_text(3 * 1024 * 1024 + 200_000), "3.1 MB");
+    }
+}
