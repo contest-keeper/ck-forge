@@ -236,11 +236,11 @@ impl Banner {
             Some(Act::Later) => self.later(),
             Some(Act::Install) => {
                 if !app.busy && self.ready(app) {
-                    self.download(update, ctx.clone());
+                    self.download(ctx.clone());
                 }
             }
             // Downloaded and checked again: the file left on disk is not trusted a second time.
-            Some(Act::Reopen) => self.download(update, ctx.clone()),
+            Some(Act::Reopen) => self.download(ctx.clone()),
             Some(Act::Back) => self.state = State::Offer,
             // Closing would cut off what is running.
             Some(Act::Close) if !app.busy => ctx.send_viewport_cmd(ViewportCommand::Close),
@@ -434,17 +434,27 @@ impl Banner {
         });
     }
 
-    fn download(&mut self, update: Available, ctx: Context) {
+    fn download(&mut self, ctx: Context) {
         self.state = State::Downloading(0, 0);
         self.failure.clear();
         let sender = self.sender.clone();
         thread::spawn(move || {
             let folder = std::env::temp_dir().join(format!("ck-update-{}", std::process::id()));
-            let result = update::download(&update, &folder, |done, total| {
-                let _ = sender.send(Event::Progress(done, total));
-                ctx.request_repaint();
-            })
-            .and_then(|file| update::install(&file));
+            // The feed is read again: the installer's address can serve a newer build than the one
+            // offered a while ago, which the signature of that offer does not match.
+            let result = update::check()
+                .and_then(|found| {
+                    found.ok_or_else(|| {
+                        "This update is no longer offered. Please restart Keeper Forge.".to_owned()
+                    })
+                })
+                .and_then(|update| {
+                    update::download(&update, &folder, |done, total| {
+                        let _ = sender.send(Event::Progress(done, total));
+                        ctx.request_repaint();
+                    })
+                })
+                .and_then(|file| update::install(&file));
             let _ = sender.send(Event::Started(result));
             ctx.request_repaint();
         });

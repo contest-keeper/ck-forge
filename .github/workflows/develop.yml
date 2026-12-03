@@ -30,25 +30,23 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      # The whole history and the tags are needed to count the commits since the last release.
+      # The whole history and the tags are needed to name the build.
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      # The name is <next release>-preview.<commits since the last release>, e.g. 0.2.0-preview.14, so a
-      # higher number is always a newer build. Before the first release it counts from the start. The
-      # installed app carries this version, which is how it knows a newer build exists.
+      # The name is <next minor release>-preview.<commits on develop>, e.g. 0.5.0-preview.214. The count
+      # never restarts, so a later build is always a higher version, also right after a patch release.
+      # The installed app carries this version, which is how it knows a newer build exists.
       - id: version
         run: |
           last=$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)
           if [ -z "$last" ]; then
             base=$(tr -d '[:space:]' < version.txt)
-            count=$(git rev-list --count HEAD)
           else
             IFS=. read -r major minor _ <<< "${last#v}"
             base="${major}.$((minor + 1)).0"
-            count=$(git rev-list --count "${last}..HEAD")
           fi
-          echo "version=${base}-preview.${count}" >> "$GITHUB_OUTPUT"
+          echo "version=${base}-preview.$(git rev-list --count HEAD)" >> "$GITHUB_OUTPUT"
         shell: bash
       # The key is made here when it is missing, so the two builds can run at once and never both make one.
       - id: key
