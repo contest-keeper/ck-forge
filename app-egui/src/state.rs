@@ -60,9 +60,9 @@ pub struct AppState {
     developer_tools: Option<bool>,
 }
 
-/// Whether this build came from the develop pipeline, which numbers its builds `-preview.<n>`.
+/// Whether this build came from the develop pipeline, which says so when it builds.
 fn preview_build() -> bool {
-    crate::update::VERSION.contains("-preview.")
+    option_env!("CK_FORGE_DEVELOP").is_some()
 }
 
 /// Writes beside `path` and renames, so a window that stops halfway leaves the old file whole.

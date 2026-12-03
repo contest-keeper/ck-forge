@@ -34,19 +34,19 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      # The name is <next minor release>-preview.<commits on develop>, e.g. 0.5.0-preview.214. The count
-      # never restarts, so a later build is always a higher version, also right after a patch release.
-      # The installed app carries this version, which is how it knows a newer build exists.
+      # The version is <next minor release>, with the commits on develop as its last number, e.g. 0.5.214.
+      # The count never restarts, so a later build is always a higher version, also right after a patch
+      # release. The installed app carries this version, which is how it knows a newer build exists.
       - id: version
         run: |
           last=$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)
           if [ -z "$last" ]; then
-            base=$(tr -d '[:space:]' < version.txt)
+            base=$(cut -d. -f1,2 < version.txt | tr -d '[:space:]')
           else
             IFS=. read -r major minor _ <<< "${last#v}"
-            base="${major}.$((minor + 1)).0"
+            base="${major}.$((minor + 1))"
           fi
-          echo "version=${base}-preview.$(git rev-list --count HEAD)" >> "$GITHUB_OUTPUT"
+          echo "version=${base}.$(git rev-list --count HEAD)" >> "$GITHUB_OUTPUT"
         shell: bash
       # The key is made here when it is missing, so the two builds can run at once and never both make one.
       - id: key
@@ -105,7 +105,7 @@ jobs:
       - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-about
-      # The window looks for updates in the develop feed and carries the preview version.
+      # The window looks for updates in the develop feed and carries the develop version.
       - name: Build the window and the command line tool
         run: |
           cargo build --release --locked -p ck-forge --target-dir target
@@ -115,6 +115,7 @@ jobs:
         shell: bash
         env:
           CK_FORGE_VERSION: ${{ needs.prepare.outputs.version }}
+          CK_FORGE_DEVELOP: "1"
           CK_UPDATE_PUBKEY: ${{ steps.key.outputs.pubkey }}
           CK_UPDATE_FEED: https://github.com/contest-keeper/ck-forge/releases/download/dev/update.json
       # Code signing needs the organization's certificate, which is not in this repository's secrets
@@ -210,6 +211,7 @@ jobs:
           tools/make-macos-dmg.sh "$VERSION" mac/keeper-forge-macos-universal.dmg
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
+          CK_FORGE_DEVELOP: "1"
           CK_UPDATE_PUBKEY: ${{ steps.key.outputs.pubkey }}
           CK_UPDATE_FEED: https://github.com/contest-keeper/ck-forge/releases/download/dev/update.json
       - name: Sign the disk image for the updater
