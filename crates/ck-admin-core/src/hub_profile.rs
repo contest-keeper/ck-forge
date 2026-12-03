@@ -10,9 +10,13 @@ use crate::profile::{ContestBookmark, Profile};
 use crate::wallpaper::Wallpaper;
 use ck_protocol::WifiPassword;
 
-/// Where sticks report and where admins sign in. Every build, releases included, uses this one
-/// Hub for now.
-pub const HUB_URL: &str = "https://hub.dev.contestkeeper.com";
+/// Where sticks report and where admins sign in. Every build from develop, a pull request or a
+/// local checkout uses the develop Hub; only the release workflow sets `CK_HUB_URL` to the
+/// production Hub when it compiles.
+pub const HUB_URL: &str = match option_env!("CK_HUB_URL") {
+    Some(url) => url,
+    None => "https://hub.dev.contestkeeper.com",
+};
 
 /// A profile saved from the Hub, and the file it was saved to.
 #[derive(Debug)]
