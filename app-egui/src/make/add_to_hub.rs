@@ -373,7 +373,7 @@ impl Screen {
             }
             widgets::hint(
                 ui,
-                "A stick that was written while signed out works offline and begins reporting once it has been added. Sticks written that way with an earlier version of Keeper Forge have no Hub address; please write those again.",
+                "A stick written while signed out reports once it has been added. One written that way by an earlier Keeper Forge has no Hub address: please write it again.",
             );
             if self.asking {
                 widgets::hint(ui, "Forge is checking which sticks the Hub already has.");
