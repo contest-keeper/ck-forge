@@ -224,6 +224,8 @@ fn download_archive(
         .max_redirects(0)
         .timeout_connect(Some(Duration::from_secs(30)))
         .timeout_per_read(Some(Duration::from_secs(60)))
+        // The per-read limit starts again at each read, so headers sent slowly need their own.
+        .timeout_recv_response(Some(Duration::from_secs(60)))
         .timeout_global(Some(Duration::from_secs(4 * 60 * 60)))
         .build()
         .into();
