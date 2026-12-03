@@ -1,7 +1,7 @@
 ; The Keeper Forge installer. Per machine, so the elevated helper (ck-forge.exe) sits in a folder only
 ; administrators can write: it is started with administrator rights.
 ;
-; makensis /DVERSION=0.2.0-preview.14 /DAPP=...\ck-forge-egui.exe /DHELPER=...\ck-forge.exe
+; makensis /DVERSION=0.2.14 /DAPP=...\ck-forge-egui.exe /DHELPER=...\ck-forge.exe
 ;          /DLICENCE=...\LICENSE /DTHIRDPARTY=...\THIRD-PARTY-LICENSES.txt /DOUTFILE=...\setup.exe keeper-forge.nsi
 ;
 ; It replaces the installer of the Tauri window and the "Keeper Forge New" preview. The user's data

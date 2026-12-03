@@ -345,20 +345,14 @@ mod tests {
     }
 
     #[test]
-    fn a_newer_preview_is_found_and_the_same_or_older_one_is_not() {
-        let found = newer_in(&feed("0.2.0-preview.97", None, SETUP), "0.2.0-preview.9")
+    fn a_newer_build_is_found_and_the_same_or_older_one_is_not() {
+        let found = newer_in(&feed("0.2.97", None, SETUP), "0.2.9")
             .expect("feed")
             .expect("newer");
-        assert_eq!(found.version, "0.2.0-preview.97");
+        assert_eq!(found.version, "0.2.97");
         assert!(!found.mandatory);
-        assert_eq!(
-            newer_in(&feed("0.2.0-preview.9", None, SETUP), "0.2.0-preview.9"),
-            Ok(None)
-        );
-        assert_eq!(
-            newer_in(&feed("0.1.0", None, SETUP), "0.2.0-preview.9"),
-            Ok(None)
-        );
+        assert_eq!(newer_in(&feed("0.2.9", None, SETUP), "0.2.9"), Ok(None));
+        assert_eq!(newer_in(&feed("0.1.0", None, SETUP), "0.2.9"), Ok(None));
     }
 
     #[test]
