@@ -2,6 +2,7 @@
 //!
 //! The command line and the admin window both use this crate, so they behave the same.
 
+mod admin_password;
 mod error;
 mod file;
 mod hardware;
@@ -16,6 +17,7 @@ mod stick;
 pub mod vault;
 mod wallpaper;
 
+pub use admin_password::HubSecret;
 pub use ck_base_image::{
     CatalogApp, Entry as CatalogEntry, Options as CreateOptions, Record as BaseRecord,
     Step as CreateStep, apps, catalog, create_base_image, detect_image, find as find_catalog_entry,

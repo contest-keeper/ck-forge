@@ -290,7 +290,7 @@ pub fn contest(ui: &mut Ui, profile: &mut Profile, revision: u64, hub: Option<&[
         }
         _ => {
             if let Some(contests) = listed {
-                hub_contest_field(ui, &mut profile.settings.contest, contests);
+                hub_contest_field(ui, &mut profile.settings, contests);
             } else {
                 let hint = if hub.is_some() {
                     "There are no contests on the Hub yet. Please add one on the Contests page of the Hub."
@@ -318,8 +318,10 @@ pub fn contest(ui: &mut Ui, profile: &mut Profile, revision: u64, hub: Option<&[
 }
 
 /// The contests of the Hub as a list to choose from. Choosing one sets the name, the judge and the
-/// contest number of the profile from the contest's first round.
-fn hub_contest_field(ui: &mut Ui, contest: &mut Contest, contests: &[HubContest]) {
+/// contest number of the profile from the contest's first round, and the stick's admin password
+/// from the contest's password (as a hash).
+fn hub_contest_field(ui: &mut Ui, settings: &mut Settings, contests: &[HubContest]) {
+    let contest = &mut settings.contest;
     // The name alone is not enough: a profile with the same name but another judge or number is
     // not this contest until the admin chooses it, which sets the Hub's values.
     let current = contests
@@ -334,14 +336,41 @@ fn hub_contest_field(ui: &mut Ui, contest: &mut Contest, contests: &[HubContest]
     if current.is_none() {
         options.insert(0, (usize::MAX, "Choose a contest"));
     }
-    let hint = current
+    let mut hint = current
         .and_then(|at| contests[at].rounds.first())
         .map(|round| format!("{}, contest {}.", judge_name(&round.judge), round.round_id));
+    if current.is_some_and(|at| contests[at].admin_password.is_some()) {
+        // Without this the organiser would not know the sticks have a password, or where it is.
+        let note = "Stick account: admin. Password: Hub contest page.";
+        hint = Some(hint.map_or_else(|| note.to_owned(), |text| format!("{text} {note}")));
+    }
     field(ui, "Contest", hint.as_deref(), None, |ui, id| {
         widgets::select(ui, "hub-contest", &mut chosen, &options).labelled_by(id);
     });
+    if let Some(at) = current
+        && settings.admin_password_hash.is_none()
+    {
+        // A profile saved before the contest had a password gets it once, without choosing again.
+        // A failure is retried in the next frame and shown, so it is not mistaken for "no password".
+        match hub_hash(&contests[at]) {
+            Ok(hash) => settings.admin_password_hash = hash,
+            Err(error) => {
+                widgets::hint(ui, &error.to_string());
+            }
+        }
+    }
     if current != Some(chosen).filter(|at| *at != usize::MAX) && chosen != usize::MAX {
         let picked = &contests[chosen];
+        // Only the hash is kept; a contest without a password leaves the account as the image has it.
+        // When hashing fails the choice is not taken, so the old settings stay together.
+        match hub_hash(picked) {
+            Ok(hash) => settings.admin_password_hash = hash,
+            Err(error) => {
+                widgets::hint(ui, &error.to_string());
+                return;
+            }
+        }
+        let contest = &mut settings.contest;
         contest.name.clone_from(&picked.name);
         match picked.rounds.first() {
             Some(round) if round.judge == "vjudge" => {
@@ -358,6 +387,14 @@ fn hub_contest_field(ui: &mut Ui, contest: &mut Contest, contests: &[HubContest]
             }
         }
     }
+}
+
+/// The hash of the contest's admin password, or `None` when the Hub sent none.
+fn hub_hash(hub: &HubContest) -> Result<Option<String>, ck_admin_core::Error> {
+    hub.admin_password
+        .as_ref()
+        .map(ck_admin_core::HubSecret::hash)
+        .transpose()
 }
 
 /// Whether the profile names a contest that is not on the Hub.
@@ -856,6 +893,7 @@ mod tests {
         let hub = HubContest {
             name: "Cup".to_owned(),
             rounds: Vec::new(),
+            admin_password: None,
         };
         let mut contest = Contest::default();
         assert!(!is_local_only(std::slice::from_ref(&hub), &contest));
@@ -937,6 +975,7 @@ mod tests {
                 judge: "vjudge".to_owned(),
                 round_id: 200,
             }],
+            admin_password: None,
         };
         let mut contest = Contest {
             name: "Finals".to_owned(),
