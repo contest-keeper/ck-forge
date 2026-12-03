@@ -528,15 +528,52 @@ fn build_stick(
             "image: the files could not be put on the image: {error}"
         ));
         ck_writer::thin::remove(out);
-        let message = error.to_string();
         return Err(match (&session, request.first_boot_enrolment) {
             (Some(session), true) => retire_minted_stick(Some(&made.id), &error, |id| {
                 retire_stick_credential(HUB_URL, session, id)
             }),
-            _ => message,
+            // The thin image is already in the registry file and was sent to the Hub: with no
+            // write it must leave both, or the next push would send a stick that does not exist.
+            _ => discard_unwritten(request, session, &made, error.to_string()),
         });
     }
     Ok(made)
+}
+
+/// Takes a stick whose image was built but cannot be written out of the registry file and, when the
+/// Hub knows it, retires it there. What could not be undone is added to the message.
+fn discard_unwritten(
+    request: &Request,
+    session: Option<&HubSession>,
+    made: &MadeStick,
+    message: String,
+) -> String {
+    let registry = registry_of(&request.profile);
+    let sticks = std::slice::from_ref(made);
+    let mut problems = unregister(sticks, |id| {
+        Registry::remove(&registry, id)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    });
+    if let Some(session) = session {
+        let failed = retire_unwritten(sticks, |id| {
+            match retire_stick_credential(HUB_URL, session, id) {
+                Ok(()) | Err(AdminError::NoSuchStick) => Ok(()),
+                Err(e) => Err(e.to_string()),
+            }
+        });
+        if !failed.is_empty() {
+            problems.push(format!(
+                "The stick could not be retired on the Hub. Please retire it there: {}",
+                failed.join(", ")
+            ));
+        }
+    }
+    if problems.is_empty() {
+        message
+    } else {
+        format!("{message}\n{}", problems.join("\n"))
+    }
 }
 
 fn build_stick_image(

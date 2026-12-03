@@ -197,6 +197,11 @@ pub fn add_file(
 /// An I/O error other than the copy being gone already.
 pub fn remove_file(profile_path: &Path, profile: &mut Profile, name: &str) -> Result<(), Error> {
     profile.files.retain(|file| file.name != name);
+    // A hand-edited profile can hold any text as a name; only a name a file could have been added
+    // under is joined to the folder, so nothing outside it is ever deleted.
+    if !is_valid_stick_file_name(name) {
+        return Ok(());
+    }
     let copy = stored_path(profile_path, name);
     match fs::remove_file(&copy) {
         Ok(()) => Ok(()),
@@ -218,6 +223,11 @@ pub fn copy_files(from: &Path, to: &Path, files: &[ProfileFile]) -> Result<(), E
     fs::create_dir_all(&folder)
         .map_err(|e| Error::io(format!("creating {}", folder.display()), e))?;
     for file in files {
+        // The same check as when the files are read for a stick: a hand-edited name must not lead
+        // the copy outside either folder.
+        if !is_valid_stick_file_name(&file.name) {
+            return Err(problem(format!("The name {} is not allowed.", file.name)));
+        }
         let (source, target) = (stored_path(from, &file.name), folder.join(&file.name));
         let bytes =
             fs::read(&source).map_err(|e| Error::io(format!("reading {}", source.display()), e))?;
@@ -298,6 +308,8 @@ impl StickFiles {
         wallpaper_bytes: u64,
     ) -> Result<Self, Error> {
         if profile.files.is_empty() {
+            // A list left in the settings would be signed and name files that are not on the stick.
+            profile.settings.files.clear();
             return Ok(Self::default());
         }
         let files = Self::read(profile_path, profile, MAX_STICK_FILES_TOTAL_BYTES)?;

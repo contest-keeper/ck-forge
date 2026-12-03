@@ -435,3 +435,38 @@ fn a_profile_without_files_writes_the_same_settings_as_before() {
             .contains("files")
     );
 }
+
+#[test]
+fn removing_or_copying_a_hand_edited_name_never_leaves_the_files_folder() {
+    let (dir, path, mut profile) = workspace();
+    let secret = dir.path().join("secret.txt");
+    fs::write(&secret, "not mine").expect("secret");
+    // `files/../../secret.txt` is the secret from the profile's `files` folder.
+    remove_file(&path, &mut profile, "../../secret.txt").expect("refused quietly");
+    assert!(secret.exists());
+
+    let bad = vec![ProfileFile {
+        name: "../../secret.txt".to_owned(),
+        target: FileTarget::Desktop,
+    }];
+    let elsewhere = dir.path().join("other").join("contest-profile.json");
+    assert!(matches!(
+        copy_files(&path, &elsewhere, &bad),
+        Err(Error::Files(_))
+    ));
+    assert!(!dir.path().join("other").join("secret.txt").exists());
+}
+
+#[test]
+fn a_stale_list_in_the_settings_is_cleared_when_the_profile_has_no_files() {
+    let (dir, path, mut profile) = workspace();
+    add(&dir, &path, &mut profile, "a.txt", b"x").expect("add");
+    let base = crate::support::make_image_with_config(&dir, "base.img");
+    let files = StickFiles::prepare(&path, &mut profile, &base, 0).expect("prepare");
+    assert_eq!(profile.settings.files.len(), 1);
+    assert_eq!(files.entries().len(), 1);
+
+    profile.files.clear();
+    let none = StickFiles::prepare(&path, &mut profile, &base, 0).expect("prepare");
+    assert!(none.is_empty() && profile.settings.files.is_empty());
+}

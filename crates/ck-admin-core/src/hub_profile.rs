@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::error::Error;
-use crate::file::folder_of;
+use crate::file::{folder_of, read_json};
 use crate::hub::{
     HubProfile, HubSession, check_profile_id, fetch_profile, new_profile_id, upload_profile,
 };
@@ -69,7 +69,11 @@ pub fn load_hub_profile(
     }
     let path = folder.join("contest-profile.json");
     // The Hub does not keep the files, so the ones already added on this computer stay.
-    let files = Profile::load(&path)
+    // The old profile may no longer pass the checks, and its list must survive the overwrite: the
+    // copies would stay behind with no way to add the same name again.
+    let files = read_json::<Profile>(&path)
+        .ok()
+        .flatten()
         .map(|old| old.files)
         .unwrap_or_default();
     let profile = Profile {

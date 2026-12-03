@@ -19,8 +19,9 @@ pub struct Files {
     /// Where the files added next go.
     target: FileTarget,
     failure: String,
-    /// The file whose removal waits for a second click.
-    confirming: Option<String>,
+    /// The file whose removal waits for a second click, and the profile it belongs to: another
+    /// profile with a file of the same name must not show the confirmation.
+    confirming: Option<(Option<PathBuf>, String)>,
 }
 
 impl Default for Files {
@@ -61,7 +62,10 @@ impl Files {
                 .and_then(|path| std::fs::metadata(copy_of(path, file)).ok())
                 .map_or_else(String::new, |meta| size_text(meta.len()));
             let folder = file.target.folder();
-            let confirming = self.confirming.as_deref() == Some(&file.name);
+            let confirming = self
+                .confirming
+                .as_ref()
+                .is_some_and(|(owner, name)| *owner == state.profile_path && *name == file.name);
             let below = [folder, size.as_str()];
             widgets::path_row(ui, &file.name, &below, |ui| {
                 if confirming {
@@ -88,7 +92,9 @@ impl Files {
         widgets::note(ui, Tone::Error, &self.failure);
 
         match asked {
-            Some(Asked::Remove(name)) => self.confirming = Some(name),
+            Some(Asked::Remove(name)) => {
+                self.confirming = Some((state.profile_path.clone(), name));
+            }
             Some(Asked::Cancel) => self.confirming = None,
             Some(Asked::Confirm(name)) => self.remove(state, &name),
             None => {}
@@ -218,10 +224,29 @@ mod tests {
         files.add(&mut state, &[source]);
         let path = state.profile_path.clone().expect("saved");
         let copy = copy_of(&path, &state.profile.as_ref().expect("profile").files[0]);
-        files.confirming = Some("handout.pdf".to_owned());
+        files.confirming = Some((state.profile_path.clone(), "handout.pdf".to_owned()));
         files.remove(&mut state, "handout.pdf");
         assert!(!copy.exists() && files.confirming.is_none());
         assert_eq!(Profile::load(&path).expect("load").files.len(), 0);
+    }
+
+    #[test]
+    fn a_confirmation_belongs_to_its_profile() {
+        let (data, mut state, source) = sample();
+        let mut files = Files::default();
+        files.add(&mut state, &[source]);
+        let first = state.profile_path.clone();
+        files.confirming = Some((first.clone(), "handout.pdf".to_owned()));
+        let asks = |files: &Files, state: &AppState| {
+            files
+                .confirming
+                .as_ref()
+                .is_some_and(|(owner, name)| *owner == state.profile_path && name == "handout.pdf")
+        };
+        assert!(asks(&files, &state));
+        // Another profile that has a file of the same name.
+        state.profile_path = Some(data.path().join("other").join("contest-profile.json"));
+        assert!(!asks(&files, &state));
     }
 
     #[test]

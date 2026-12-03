@@ -1021,6 +1021,9 @@ impl Screen {
                     && let Err(error) = copy_files(old, &path, &saved.files)
                 {
                     self.failure = error.to_string();
+                    // The folder was made just now by this save, so nothing else is in it. A
+                    // profile without its files must not be left to be opened later.
+                    let _ = std::fs::remove_dir_all(folder_of(&path));
                     return;
                 }
                 self.status = format!("Saved {}", path.display());
