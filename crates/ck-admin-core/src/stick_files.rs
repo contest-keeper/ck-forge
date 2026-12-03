@@ -157,7 +157,8 @@ pub fn add_file(
     let used: u64 = profile
         .files
         .iter()
-        .filter_map(|file| fs::metadata(stored_path(profile_path, &file.name)).ok())
+        .filter_map(|file| stored_path(profile_path, &file.name).ok())
+        .filter_map(|path| fs::metadata(path).ok())
         .map(|meta| meta.len())
         .sum();
     if meta.len().saturating_add(used) > limit {
@@ -166,10 +167,10 @@ pub fn add_file(
             megabytes(limit)
         )));
     }
+    let copy = stored_path(profile_path, &name)?;
     let folder = folder_of(profile_path).join(FILES_FOLDER);
     fs::create_dir_all(&folder)
         .map_err(|e| Error::io(format!("creating {}", folder.display()), e))?;
-    let copy = folder.join(&name);
     // `create_new`: a leftover of a removed file is never mistaken for this one.
     let mut input =
         File::open(source).map_err(|e| Error::io(format!("opening {}", source.display()), e))?;
@@ -202,7 +203,7 @@ pub fn remove_file(profile_path: &Path, profile: &mut Profile, name: &str) -> Re
     if !is_valid_stick_file_name(name) {
         return Ok(());
     }
-    let copy = stored_path(profile_path, name);
+    let copy = stored_path(profile_path, name)?;
     match fs::remove_file(&copy) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -228,7 +229,7 @@ pub fn copy_files(from: &Path, to: &Path, files: &[ProfileFile]) -> Result<(), E
         if !is_valid_stick_file_name(&file.name) {
             return Err(problem(format!("The name {} is not allowed.", file.name)));
         }
-        let (source, target) = (stored_path(from, &file.name), folder.join(&file.name));
+        let (source, target) = (stored_path(from, &file.name)?, stored_path(to, &file.name)?);
         let bytes =
             fs::read(&source).map_err(|e| Error::io(format!("reading {}", source.display()), e))?;
         match fs::read(&target) {
@@ -248,8 +249,21 @@ pub fn copy_files(from: &Path, to: &Path, files: &[ProfileFile]) -> Result<(), E
     Ok(())
 }
 
-fn stored_path(profile_path: &Path, name: &str) -> PathBuf {
-    folder_of(profile_path).join(FILES_FOLDER).join(name)
+/// Where the copy of the file `name` is kept.
+fn stored_path(profile_path: &Path, name: &str) -> Result<PathBuf, Error> {
+    let folder = folder_of(profile_path).join(FILES_FOLDER);
+    let path = folder.join(name);
+    // A link in place of the folder or the file would lead a read, write or delete outside the
+    // profile. Links above the profile folder are the admin's own choice of place.
+    for part in [&folder, &path] {
+        if fs::symlink_metadata(part).is_ok_and(|meta| meta.file_type().is_symlink()) {
+            return Err(problem(format!(
+                "{} is a link, which is not allowed.",
+                part.display()
+            )));
+        }
+    }
+    Ok(path)
 }
 
 /// A profile's files as they are read for one build: the entries for the settings and the bytes
@@ -279,7 +293,7 @@ impl StickFiles {
             if !is_valid_stick_file_name(&file.name) {
                 return Err(problem(format!("The name {} is not allowed.", file.name)));
             }
-            let path = stored_path(profile_path, &file.name);
+            let path = stored_path(profile_path, &file.name)?;
             let bytes = read_limited(&path, limit.saturating_sub(total), &file.name)?;
             total += bytes.len() as u64;
             files.entries.push(StickFile {

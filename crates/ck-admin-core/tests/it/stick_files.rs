@@ -441,7 +441,9 @@ fn removing_or_copying_a_hand_edited_name_never_leaves_the_files_folder() {
     let (dir, path, mut profile) = workspace();
     let secret = dir.path().join("secret.txt");
     fs::write(&secret, "not mine").expect("secret");
-    // `files/../../secret.txt` is the secret from the profile's `files` folder.
+    // `files/../../secret.txt` is the secret from the profile's `files` folder, which has to exist
+    // for that path to lead there.
+    fs::create_dir(path.with_file_name("files")).expect("files folder");
     remove_file(&path, &mut profile, "../../secret.txt").expect("refused quietly");
     assert!(secret.exists());
 
@@ -469,4 +471,43 @@ fn a_stale_list_in_the_settings_is_cleared_when_the_profile_has_no_files() {
     profile.files.clear();
     let none = StickFiles::prepare(&path, &mut profile, &base, 0).expect("prepare");
     assert!(none.is_empty() && profile.settings.files.is_empty());
+}
+
+#[test]
+fn a_linked_files_folder_is_never_followed() {
+    let (dir, path, mut profile) = workspace();
+    let outside = dir.path().join("outside");
+    fs::create_dir(&outside).expect("outside");
+    fs::write(outside.join("a.txt"), "not mine").expect("outside file");
+    let files = path.with_file_name("files");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, &files).expect("link");
+    // A junction is the link Windows lets anyone make.
+    #[cfg(windows)]
+    assert!(
+        std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .args([&files, &outside])
+            .status()
+            .expect("mklink")
+            .success()
+    );
+    profile.files.push(ProfileFile {
+        name: "a.txt".to_owned(),
+        target: FileTarget::Desktop,
+    });
+    let elsewhere = dir.path().join("other").join("contest-profile.json");
+    assert!(matches!(
+        copy_files(&path, &elsewhere, &profile.files),
+        Err(Error::Files(_))
+    ));
+    assert!(matches!(
+        StickFiles::read(&path, &profile, MB),
+        Err(Error::Files(_))
+    ));
+    assert!(matches!(
+        remove_file(&path, &mut profile, "a.txt"),
+        Err(Error::Files(_))
+    ));
+    assert_eq!(fs::read(outside.join("a.txt")).expect("kept"), b"not mine");
 }

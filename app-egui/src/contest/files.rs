@@ -62,10 +62,7 @@ impl Files {
                 .and_then(|path| std::fs::metadata(copy_of(path, file)).ok())
                 .map_or_else(String::new, |meta| size_text(meta.len()));
             let folder = file.target.folder();
-            let confirming = self
-                .confirming
-                .as_ref()
-                .is_some_and(|(owner, name)| *owner == state.profile_path && *name == file.name);
+            let confirming = self.is_confirming(state.profile_path.as_ref(), &file.name);
             let below = [folder, size.as_str()];
             widgets::path_row(ui, &file.name, &below, |ui| {
                 if confirming {
@@ -102,6 +99,13 @@ impl Files {
         if pick && let Some(sources) = rfd::FileDialog::new().pick_files() {
             self.add(state, &sources);
         }
+    }
+
+    /// Whether the row of `file` in the profile at `profile_path` waits for the second click.
+    fn is_confirming(&self, profile_path: Option<&PathBuf>, file: &str) -> bool {
+        self.confirming
+            .as_ref()
+            .is_some_and(|(owner, name)| owner.as_ref() == profile_path && name == file)
     }
 
     /// Copies the files next to the profile, which is saved first so that it has a place, and
@@ -238,10 +242,7 @@ mod tests {
         let first = state.profile_path.clone();
         files.confirming = Some((first.clone(), "handout.pdf".to_owned()));
         let asks = |files: &Files, state: &AppState| {
-            files
-                .confirming
-                .as_ref()
-                .is_some_and(|(owner, name)| *owner == state.profile_path && name == "handout.pdf")
+            files.is_confirming(state.profile_path.as_ref(), "handout.pdf")
         };
         assert!(asks(&files, &state));
         // Another profile that has a file of the same name.
