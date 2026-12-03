@@ -4,6 +4,7 @@ mod support;
 use std::path::Path;
 use std::process::{Command, Output};
 
+use ck_admin_core::{Profile, add_file, show_image};
 use tempfile::TempDir;
 
 fn forge(args: &[&str], dir: &Path) -> Output {
@@ -725,5 +726,39 @@ fn images_and_sticks_that_do_not_match_are_refused_before_anything_is_written() 
 
     for name in ["t1.img", "t2.img"] {
         assert!(!dir.path().join(name).exists(), "{name} was written");
+    }
+}
+
+#[test]
+fn configuring_a_stick_keeps_the_files_of_the_profile() {
+    let dir = TempDir::new().expect("temp dir");
+    support::make_image_with_config(&dir, "base.img");
+    assert!(
+        forge(&["profile", "new", "p.json"], dir.path())
+            .status
+            .success()
+    );
+    let path = dir.path().join("p.json");
+    let mut profile = Profile::load(&path).expect("profile");
+    let handout = dir.path().join("handout.txt");
+    std::fs::write(&handout, "read me").expect("handout");
+    add_file(
+        &path,
+        &mut profile,
+        &handout,
+        ck_protocol::FileTarget::Desktop,
+        1024,
+    )
+    .expect("add");
+    profile.save(&path).expect("save");
+
+    for args in [
+        &["image", "build", "--base", "base.img", "--out", "s.img"][..],
+        &["image", "configure", "s.img"][..],
+    ] {
+        let done = forge(&[args, &["--profile", "p.json"]].concat(), dir.path());
+        assert!(done.status.success(), "{}", text(&done.stderr));
+        let shown = show_image(&dir.path().join("s.img")).expect("settings");
+        assert_eq!(shown.settings.files.len(), 1, "{args:?}");
     }
 }

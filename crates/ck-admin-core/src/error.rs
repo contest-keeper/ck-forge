@@ -45,6 +45,8 @@ pub enum Error {
     NoWifiNetwork,
     #[error("The wallpaper cannot be used: {0}")]
     Wallpaper(String),
+    #[error("{0}")]
+    Files(String),
     #[error("The image has no settings yet (there is no ck/config.json on its EFI partition).")]
     ImageNotConfigured,
     #[error("The settings on the image are not valid: {0}")]

@@ -12,16 +12,14 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 use std::time::Duration;
 
-use ck_admin_core::{
-    CreateOptions, Error, Profile, Wallpaper, configure_image, detect_image, folder_of,
-};
+use ck_admin_core::{CreateOptions, Error, detect_image};
 use clap::Parser;
 
 use cli::{Cli, Command, ImageCommand, ProfileCommand, RegistryCommand, StickCommand};
 use hub::run_hub;
 use image::{
-    config_text, default_cache, image_build, image_catalog, image_create, image_import,
-    show_config, show_support, warn,
+    default_cache, image_build, image_catalog, image_configure, image_create, image_import,
+    show_config, show_support,
 };
 use profile::{profile_check, profile_new, profile_wallpaper};
 use registry::{registry_list, registry_push};
@@ -115,24 +113,7 @@ fn run(command: Command) -> Result<String, Error> {
             profile,
             registry,
             extras,
-        }) => {
-            let mut loaded = Profile::load(&profile)?;
-            extras.apply(&mut loaded)?;
-            let wallpaper = Wallpaper::read(&loaded.stick_settings(), folder_of(&profile))?;
-            let config = configure_image(
-                &image,
-                &loaded,
-                wallpaper.as_ref(),
-                &registry.registry,
-                None,
-            )?;
-            warn(&loaded);
-            Ok(format!(
-                "Updated {}\n{}",
-                image.display(),
-                config_text(&config)
-            ))
-        }
+        }) => image_configure(&image, &profile, &registry.registry, &extras),
         Command::Image(ImageCommand::Catalog) => image_catalog(),
         Command::Image(ImageCommand::Apps) => Ok(image_apps()),
         Command::Image(ImageCommand::Detect { image }) => {

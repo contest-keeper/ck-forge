@@ -14,6 +14,7 @@ mod image;
 mod profile;
 mod registry;
 mod stick;
+mod stick_files;
 pub mod vault;
 mod wallpaper;
 
@@ -53,4 +54,8 @@ pub use profile::{
 };
 pub use registry::{CredentialScope, Registry, RegistryEntry};
 pub use stick::{local_now, make_stick_config};
+pub use stick_files::{
+    FILES_FOLDER, ProfileFile, StickFiles, add_file, capacity as files_capacity, copy_files,
+    remove_file, sanitise_name,
+};
 pub use wallpaper::{MAX_WALLPAPER_BYTES, Wallpaper, add_wallpaper, wallpaper_data_url};
