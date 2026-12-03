@@ -105,12 +105,11 @@ mod tests {
             assert!(entry.url.starts_with("https://"), "{}", entry.id);
             assert_eq!(entry.sha256.len(), 64, "{}", entry.id);
             assert!(entry.sha256.chars().all(|c| c.is_ascii_hexdigit()));
-            assert!(
-                entry
-                    .script(&[])
-                    .expect("script")
-                    .starts_with("#!/bin/bash")
-            );
+            let script = entry.script(&[]).expect("script");
+            assert!(script.starts_with("#!/bin/bash"));
+            // Contest sticks offer VSCodium and Code::Blocks only.
+            assert!(script.contains("codeblocks") && script.contains("codium"));
+            assert!(!script.contains("geany"));
         }
     }
 
