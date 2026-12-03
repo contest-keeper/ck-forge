@@ -20,9 +20,16 @@ const MAX_CATALOGUE_BYTES: u64 = 1024 * 1024;
 const MAX_IMAGES: usize = 200;
 // The importer caps the raw image at 32 GiB. Allow for archive overhead.
 const MAX_ARCHIVE_BYTES: u64 = 33 * 1024 * 1024 * 1024;
-// Storage gives one connection only a few MB/s over a long distance, so parts are fetched at once.
-const PART_BYTES: u64 = 16 * 1024 * 1024;
+// One connection reads slowly from far-away storage, so the file is fetched in several parts at once.
 const CONNECTIONS: u64 = 8;
+// Splitting a file smaller than this per connection gains nothing.
+const MIN_PART_BYTES: u64 = 16 * 1024 * 1024;
+
+/// One part for each connection, so every request is made at the start: the storage link lasts only
+/// minutes, and a request made after that is refused.
+fn part_size(size: u64) -> u64 {
+    size.div_ceil(CONNECTIONS).max(MIN_PART_BYTES)
+}
 
 #[derive(Debug, Deserialize, Serialize)]
 pub struct HubImage {
@@ -190,7 +197,7 @@ pub fn download_hub_image(
     download_archive(
         &location,
         image.size,
-        PART_BYTES,
+        part_size(image.size),
         &mut archive,
         cancel,
         |done, total| {
@@ -475,6 +482,13 @@ mod tests {
             }
         });
         format!("http://{address}/image").parse().expect("address")
+    }
+
+    #[test]
+    fn no_file_needs_more_requests_than_there_are_connections() {
+        for size in [1, MIN_PART_BYTES * CONNECTIONS + 1, MAX_ARCHIVE_BYTES] {
+            assert!(size.div_ceil(part_size(size)) <= CONNECTIONS, "{size}");
+        }
     }
 
     #[test]
