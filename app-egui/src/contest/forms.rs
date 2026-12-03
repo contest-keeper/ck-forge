@@ -445,7 +445,7 @@ pub fn team_and_site(ui: &mut Ui, settings: &mut Settings) {
                 text_field(
                     ui,
                     "Team",
-                    Some("Optional. Left empty, the stick asks for it at first start."),
+                    Some("Optional. A current Keeper OS image asks for it at first start."),
                     &mut settings.team,
                 );
             }

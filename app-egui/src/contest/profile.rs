@@ -225,7 +225,7 @@ fn summary(profile: &Profile) -> Vec<(&'static str, String)> {
         (
             "Team",
             if s.team.trim().is_empty() {
-                "Asked on the stick".to_owned()
+                "Left to the stick".to_owned()
             } else {
                 s.team.trim().to_owned()
             },
@@ -1056,7 +1056,7 @@ mod tests {
                 .find(|(l, _)| *l == label)
                 .map(|(_, v)| v.as_str())
         };
-        assert_eq!(get("Team"), Some("Asked on the stick"));
+        assert_eq!(get("Team"), Some("Left to the stick"));
         assert_eq!(get("Site"), Some("\u{2014}"));
         assert_eq!(get("Screen recording"), Some("Off"));
         assert_eq!(get("Platform"), Some("Other"));

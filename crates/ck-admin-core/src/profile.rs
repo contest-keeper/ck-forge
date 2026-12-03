@@ -19,7 +19,7 @@ const DEFAULT_ALLOWED_DOMAINS: [&str; 1] = [".cppreference.com"];
 pub const ALWAYS_ALLOWED_DOMAINS: [&str; 2] = ["challenges.cloudflare.com", ".hcaptcha.com"];
 
 /// What a blank team or site becomes on a stick, so the computer name is never empty. The team one
-/// is the protocol's default, which a stick takes as "ask for the team at first start".
+/// is the protocol's default, which an image with the first-start question reads as "ask".
 const DEFAULT_TEAM: &str = "default team";
 const DEFAULT_SITE: &str = "default site";
 
