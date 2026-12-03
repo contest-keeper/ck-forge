@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use crate::cli::ExtraSettings;
 use ck_admin_core::{
     CreateOptions, CreateStep, Error, ImageConfiguration, Profile, StickFiles, Wallpaper,
-    build_image, build_thin_image, catalog, create_base_image, folder_of, image_configuration,
-    import_image, local_now, requires_signed_settings, supports_enrolment,
+    build_image, build_thin_image, catalog, configure_image, create_base_image, folder_of,
+    image_configuration, import_image, local_now, requires_signed_settings, supports_enrolment,
 };
 use ck_protocol::{LocalDateTime, Settings, StickConfig, StickId, render_computer_name};
 use indicatif::{ProgressBar, ProgressStyle};
@@ -137,6 +137,30 @@ pub(crate) fn image_build(
         image.display(),
         registry.display(),
         config_text(&built.config)
+    ))
+}
+
+pub(crate) fn image_configure(
+    image: &Path,
+    profile: &Path,
+    registry: &Path,
+    extras: &ExtraSettings,
+) -> Result<String, Error> {
+    let profile_file = profile;
+    let mut profile = Profile::load(profile_file)?;
+    extras.apply(&mut profile)?;
+    let wallpaper = Wallpaper::read(&profile.stick_settings(), folder_of(profile_file))?;
+    let wallpaper_bytes = wallpaper.as_ref().map_or(0, |w| w.bytes.len() as u64);
+    // Without this the new settings would list no files and the stick would silently lose them.
+    let files = StickFiles::prepare(profile_file, &mut profile, image, wallpaper_bytes)?;
+    let config = configure_image(image, &profile, wallpaper.as_ref(), registry, None)?;
+    files.write_to(image)?;
+    warn(&profile);
+    Ok(format!(
+        "Updated {}
+{}",
+        image.display(),
+        config_text(&config)
     ))
 }
 
