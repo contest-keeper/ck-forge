@@ -445,7 +445,9 @@ pub fn team_and_site(ui: &mut Ui, settings: &mut Settings) {
                 text_field(
                     ui,
                     "Team",
-                    Some("Optional. A current Keeper OS image asks for it at first start."),
+                    Some(
+                        "Optional. Newer Keeper OS images ask at first start; older ones use default team.",
+                    ),
                     &mut settings.team,
                 );
             }
