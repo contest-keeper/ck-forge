@@ -2,13 +2,15 @@
 //! (`BaseImageStep.svelte` and `HubImagePicker.svelte` of the earlier window).
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use ck_admin_core::{
     CreateOptions, CreateStep, HUB_URL, HubImage, HubImageStep, create_base_image,
-    download_hub_image, find_catalog_entry, import_image, list_hub_images,
+    download_hub_image, find_catalog_entry, import_image_cancellable, list_hub_images,
     prepare_hub_image_download, vault,
 };
 use eframe::egui::{Context, Role, Ui, WidgetInfo};
@@ -51,6 +53,10 @@ pub struct Screen {
     account: u64,
     /// A download or an import is running.
     importing: bool,
+    /// Set to stop what is running; none while it cannot be stopped.
+    cancel: Option<Arc<AtomicBool>>,
+    /// Where what can be stopped writes its image.
+    target: PathBuf,
     /// The apps to add when building here, and the Keeper OS patch to apply.
     picker: Picker,
     patch: Option<PathBuf>,
@@ -74,6 +80,8 @@ impl Default for Screen {
             loading: false,
             account: 0,
             importing: false,
+            cancel: None,
+            target: PathBuf::new(),
             picker: Picker::new(default_cache()),
             patch: None,
             bar: Bar::default(),
@@ -194,12 +202,19 @@ impl Screen {
                 Event::Finished(result) => {
                     self.importing = false;
                     self.bar.clear();
+                    let cancelled = self
+                        .cancel
+                        .take()
+                        .is_some_and(|cancel| cancel.load(Ordering::Relaxed));
                     match result {
                         Ok(out) => {
                             // An earlier failed try (a wrong hash) is over once one succeeds.
                             self.failure.clear();
                             self.adopt(out);
                         }
+                        // The admin asked for this end, so it is no failure. An image that was
+                        // saved all the same has a failure the admin must see.
+                        Err(_) if cancelled && !self.target.exists() => self.failure.clear(),
                         Err(why) => self.failure = why,
                     }
                 }
@@ -240,8 +255,30 @@ impl Screen {
             Some(base) if self.method.is_none() => self.chosen_ui(ui, base, locked),
             _ => self.choices_ui(ui, base, signed_in, locked),
         }
-        if self.importing {
-            self.bar.show(ui);
+        self.running_ui(ui);
+    }
+
+    /// The progress of what runs, and the way to stop it.
+    fn running_ui(&mut self, ui: &mut Ui) {
+        if !self.importing {
+            return;
+        }
+        self.bar.show(ui);
+        if let Some(cancel) = &self.cancel {
+            let stopping = cancel.load(Ordering::Relaxed);
+            let label = if stopping {
+                "Cancelling\u{2026}"
+            } else {
+                "Cancel"
+            };
+            if Btn::new(label)
+                .small()
+                .enabled(!stopping)
+                .show(ui)
+                .clicked()
+            {
+                cancel.store(true, Ordering::Relaxed);
+            }
         }
     }
 
@@ -294,9 +331,7 @@ impl Screen {
                 None => {}
             }
         });
-        if self.importing {
-            self.bar.show(ui);
-        }
+        self.running_ui(ui);
     }
 
     fn chosen_ui(&mut self, ui: &mut Ui, base: &Path, locked: bool) {
@@ -611,14 +646,24 @@ impl Screen {
         });
     }
 
+    /// Marks the running download or import as one that can be stopped.
+    fn stoppable(&mut self, out: &Path) -> Arc<AtomicBool> {
+        out.clone_into(&mut self.target);
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.cancel = Some(Arc::clone(&cancel));
+        cancel
+    }
+
     fn start(&mut self) {
         self.importing = true;
+        self.cancel = None;
         self.failure.clear();
         self.bar.clear();
     }
 
     fn download(&mut self, id: String, out: PathBuf, ctx: Context) {
         self.start();
+        let cancel = self.stoppable(&out);
         let sender = self.sender.clone();
         thread::spawn(move || {
             let mut report = throttled(sender.clone(), ctx.clone());
@@ -627,7 +672,7 @@ impl Screen {
                 .and_then(|session| {
                     let download = prepare_hub_image_download(HUB_URL, &session, &id)
                         .map_err(|e| e.to_string())?;
-                    download_hub_image(download, &out, |step, done, total| {
+                    download_hub_image(download, &out, &cancel, |step, done, total| {
                         let phase = match step {
                             HubImageStep::Download => "downloading",
                             HubImageStep::Import => "importing",
@@ -643,14 +688,16 @@ impl Screen {
 
     fn import(&mut self, archive: PathBuf, out: PathBuf, ctx: Context) {
         self.start();
+        let cancel = self.stoppable(&out);
         let sha256 = self.sha256.trim().to_owned();
         let sender = self.sender.clone();
         thread::spawn(move || {
             let mut report = throttled(sender.clone(), ctx.clone());
-            let result = import_image(&archive, &out, &sha256, |done, total| {
-                report("importing", done, total);
-            })
-            .map_err(|e| e.to_string());
+            let result =
+                import_image_cancellable(&archive, &out, &sha256, &cancel, |done, total| {
+                    report("importing", done, total);
+                })
+                .map_err(|e| e.to_string());
             let _ = sender.send(Event::Finished(result.map(|()| out)));
             ctx.request_repaint();
         });
@@ -731,6 +778,20 @@ mod tests {
         assert!(screen.sender.send(Event::Finished(Ok(out.clone()))).is_ok());
         screen.receive();
         assert_eq!(screen.take_new_base(), Some(out));
+    }
+
+    #[test]
+    fn a_cancel_hides_the_failure_only_when_no_image_was_saved() {
+        let saved = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        for (out, shown) in [(PathBuf::from("never-saved.img"), ""), (saved, "no")] {
+            let mut screen = Screen::default();
+            screen.start();
+            screen.stoppable(&out).store(true, Ordering::Relaxed);
+            let failed = Event::Finished(Err("no".to_owned()));
+            assert!(screen.sender.send(failed).is_ok());
+            screen.receive();
+            assert_eq!(screen.failure, shown);
+        }
     }
 
     #[test]

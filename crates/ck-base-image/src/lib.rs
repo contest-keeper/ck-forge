@@ -30,7 +30,7 @@ pub use detect::{
 };
 pub use download::sha256_file;
 pub use error::Error;
-pub use import::import_image;
+pub use import::{import_image, import_image_cancellable};
 pub use tools::Qemu;
 
 /// How many times a crashed provisioning machine is tried again from the start.

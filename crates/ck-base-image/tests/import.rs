@@ -1,6 +1,7 @@
 use std::fs;
+use std::sync::atomic::AtomicBool;
 
-use ck_base_image::{Error, import_image, sha256_file};
+use ck_base_image::{Error, import_image, import_image_cancellable, sha256_file};
 use tempfile::tempdir;
 
 #[test]
@@ -28,6 +29,10 @@ fn imports_only_a_verified_archive_and_preserves_existing_files() {
 
     let repeated = import_image(&archive, &out, &digest, |_, _| {});
     assert!(matches!(repeated, Err(Error::Exists(_))));
+    // A cancel does not hide an error while a file stands at the destination.
+    let cancel = AtomicBool::new(true);
+    let cancelled = import_image_cancellable(&archive, &out, &digest, &cancel, |_, _| {});
+    assert!(matches!(cancelled, Err(Error::Exists(_))));
     assert_eq!(fs::read(&out).expect("uncompressed image"), raw);
 }
 

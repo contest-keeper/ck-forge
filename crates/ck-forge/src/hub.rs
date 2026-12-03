@@ -149,7 +149,9 @@ fn hub_download(id: &str, out: &Path) -> Result<String, Error> {
         ProgressStyle::with_template("{msg:12} {bar:40} {bytes}/{total_bytes}")
             .unwrap_or_else(|_| ProgressStyle::default_bar()),
     );
-    ck_admin_core::download_hub_image(download, out, |step, done, total| {
+    // The command line is cancelled by ending the program.
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    ck_admin_core::download_hub_image(download, out, &cancel, |step, done, total| {
         bar.set_message(match step {
             HubImageStep::Download => "downloading",
             HubImageStep::Import => "importing",
