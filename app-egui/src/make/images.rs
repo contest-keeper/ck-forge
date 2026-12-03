@@ -55,6 +55,8 @@ pub struct Screen {
     importing: bool,
     /// Set to stop what is running; none while it cannot be stopped.
     cancel: Option<Arc<AtomicBool>>,
+    /// Where what can be stopped writes its image.
+    target: PathBuf,
     /// The apps to add when building here, and the Keeper OS patch to apply.
     picker: Picker,
     patch: Option<PathBuf>,
@@ -79,6 +81,7 @@ impl Default for Screen {
             account: 0,
             importing: false,
             cancel: None,
+            target: PathBuf::new(),
             picker: Picker::new(default_cache()),
             patch: None,
             bar: Bar::default(),
@@ -209,8 +212,9 @@ impl Screen {
                             self.failure.clear();
                             self.adopt(out);
                         }
-                        // The admin asked for this end, so it is no failure.
-                        Err(_) if cancelled => self.failure.clear(),
+                        // The admin asked for this end, so it is no failure. An image that was
+                        // saved all the same has a failure the admin must see.
+                        Err(_) if cancelled && !self.target.exists() => self.failure.clear(),
                         Err(why) => self.failure = why,
                     }
                 }
@@ -643,7 +647,8 @@ impl Screen {
     }
 
     /// Marks the running download or import as one that can be stopped.
-    fn stoppable(&mut self) -> Arc<AtomicBool> {
+    fn stoppable(&mut self, out: &Path) -> Arc<AtomicBool> {
+        out.clone_into(&mut self.target);
         let cancel = Arc::new(AtomicBool::new(false));
         self.cancel = Some(Arc::clone(&cancel));
         cancel
@@ -658,7 +663,7 @@ impl Screen {
 
     fn download(&mut self, id: String, out: PathBuf, ctx: Context) {
         self.start();
-        let cancel = self.stoppable();
+        let cancel = self.stoppable(&out);
         let sender = self.sender.clone();
         thread::spawn(move || {
             let mut report = throttled(sender.clone(), ctx.clone());
@@ -683,7 +688,7 @@ impl Screen {
 
     fn import(&mut self, archive: PathBuf, out: PathBuf, ctx: Context) {
         self.start();
-        let cancel = self.stoppable();
+        let cancel = self.stoppable(&out);
         let sha256 = self.sha256.trim().to_owned();
         let sender = self.sender.clone();
         thread::spawn(move || {
@@ -773,6 +778,20 @@ mod tests {
         assert!(screen.sender.send(Event::Finished(Ok(out.clone()))).is_ok());
         screen.receive();
         assert_eq!(screen.take_new_base(), Some(out));
+    }
+
+    #[test]
+    fn a_cancel_hides_the_failure_only_when_no_image_was_saved() {
+        let saved = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        for (out, shown) in [(PathBuf::from("never-saved.img"), ""), (saved, "no")] {
+            let mut screen = Screen::default();
+            screen.start();
+            screen.stoppable(&out).store(true, Ordering::Relaxed);
+            let failed = Event::Finished(Err("no".to_owned()));
+            assert!(screen.sender.send(failed).is_ok());
+            screen.receive();
+            assert_eq!(screen.failure, shown);
+        }
     }
 
     #[test]

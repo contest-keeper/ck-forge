@@ -40,8 +40,9 @@ pub fn import_image_cancellable(
     progress: impl FnMut(u64, u64),
 ) -> Result<(), Error> {
     import(archive, out, sha256, cancel, progress).map_err(|error| {
-        // A cancel arrives here as a failed read, whatever step it interrupted.
-        if cancel.load(Ordering::Relaxed) {
+        // A cancel arrives here as a failed read, whatever step it interrupted. With a file at
+        // `out` the error is real and is kept: it was there before, or flushing its folder failed.
+        if cancel.load(Ordering::Relaxed) && !out.exists() {
             Error::Cancelled
         } else {
             error
@@ -104,6 +105,10 @@ fn import(
         .as_file()
         .sync_all()
         .map_err(|e| Error::io("flushing the verified image", e))?;
+    // A cancel during that flush, which can be long, must still publish nothing.
+    if cancel.load(Ordering::Relaxed) {
+        return Err(Error::Cancelled);
+    }
     temporary
         .persist_noclobber(out)
         .map_err(|err| match err.error.kind() {
