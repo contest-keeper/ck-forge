@@ -446,7 +446,7 @@ pub fn team_and_site(ui: &mut Ui, settings: &mut Settings) {
                     ui,
                     "Team",
                     Some(
-                        "Optional. Newer Keeper OS images ask at first start; older ones use default team.",
+                        "Optional. When empty, newer images ask at first start; older ones use default team.",
                     ),
                     &mut settings.team,
                 );
