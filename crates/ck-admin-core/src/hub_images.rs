@@ -288,7 +288,8 @@ fn download_parts(
                 .map_err(|error| Error::io("saving the Keeper OS download", error))?,
         );
     }
-    // Part 0 is already being answered; the others are asked for as a connection comes free.
+    // Part 0 is already being answered. With `part_size` every other part is asked for at once, one
+    // to a connection; more parts than connections wait for a free one.
     let next = AtomicU64::new(1);
     let failed = AtomicBool::new(false);
     let (sender, written) = mpsc::channel();
