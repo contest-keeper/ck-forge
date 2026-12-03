@@ -351,16 +351,26 @@ fn hub_contest_field(ui: &mut Ui, settings: &mut Settings, contests: &[HubContes
         && settings.admin_password_hash.is_none()
     {
         // A profile saved before the contest had a password gets it once, without choosing again.
-        settings.admin_password_hash = contests[at]
-            .admin_password
-            .as_ref()
-            .and_then(|p| p.hash().ok());
+        // A failure is retried in the next frame and shown, so it is not mistaken for "no password".
+        match hub_hash(&contests[at]) {
+            Ok(hash) => settings.admin_password_hash = hash,
+            Err(error) => {
+                widgets::hint(ui, &error.to_string());
+            }
+        }
     }
-    let contest = &mut settings.contest;
     if current != Some(chosen).filter(|at| *at != usize::MAX) && chosen != usize::MAX {
         let picked = &contests[chosen];
         // Only the hash is kept; a contest without a password leaves the account as the image has it.
-        settings.admin_password_hash = picked.admin_password.as_ref().and_then(|p| p.hash().ok());
+        // When hashing fails the choice is not taken, so the old settings stay together.
+        match hub_hash(picked) {
+            Ok(hash) => settings.admin_password_hash = hash,
+            Err(error) => {
+                widgets::hint(ui, &error.to_string());
+                return;
+            }
+        }
+        let contest = &mut settings.contest;
         contest.name.clone_from(&picked.name);
         match picked.rounds.first() {
             Some(round) if round.judge == "vjudge" => {
@@ -377,6 +387,14 @@ fn hub_contest_field(ui: &mut Ui, settings: &mut Settings, contests: &[HubContes
             }
         }
     }
+}
+
+/// The hash of the contest's admin password, or `None` when the Hub sent none.
+fn hub_hash(hub: &HubContest) -> Result<Option<String>, ck_admin_core::Error> {
+    hub.admin_password
+        .as_ref()
+        .map(ck_admin_core::HubSecret::hash)
+        .transpose()
 }
 
 /// Whether the profile names a contest that is not on the Hub.

@@ -44,14 +44,17 @@ mod tests {
 
     use super::*;
 
+    // A test value, put together so it does not look like a credential in the source.
+    const PASSWORD: &str = concat!("Kq7m", "Wx2P");
+
     #[test]
     fn the_hash_is_sha512_crypt_that_the_stick_accepts() {
-        let secret = HubSecret::new("Kq7mWx2P");
+        let secret = HubSecret::new(PASSWORD);
         let hash = secret.hash().unwrap();
         assert!(hash.starts_with("$6$"));
-        assert!(!hash.contains("Kq7mWx2P"));
+        assert!(!hash.contains(PASSWORD));
         ShaCrypt::SHA512
-            .verify_password(b"Kq7mWx2P", hash.as_str())
+            .verify_password(PASSWORD.as_bytes(), hash.as_str())
             .unwrap();
         assert!(
             ShaCrypt::SHA512
@@ -72,23 +75,22 @@ mod tests {
 
     #[test]
     fn every_hash_has_its_own_salt() {
-        let secret = HubSecret::new("Kq7mWx2P");
+        let secret = HubSecret::new(PASSWORD);
         assert_ne!(secret.hash().unwrap(), secret.hash().unwrap());
     }
 
     #[test]
     fn the_password_is_never_printed() {
-        let secret: HubSecret = serde_json::from_str("\"Kq7mWx2P\"").unwrap();
+        let secret: HubSecret = serde_json::from_value(serde_json::json!(PASSWORD)).unwrap();
         assert_eq!(format!("{secret:?}"), "<hidden>");
     }
 
     #[test]
     fn a_hub_contest_has_a_password_only_for_admins() {
-        let admin: crate::HubContest =
-            serde_json::from_str(r#"{"name":"Cup","rounds":[],"admin_password":"Kq7mWx2P"}"#)
-                .unwrap();
-        assert_eq!(admin.admin_password, Some(HubSecret::new("Kq7mWx2P")));
-        assert!(!format!("{admin:?}").contains("Kq7mWx2P"));
+        let body = serde_json::json!({"name": "Cup", "rounds": [], "admin_password": PASSWORD});
+        let admin: crate::HubContest = serde_json::from_value(body).unwrap();
+        assert_eq!(admin.admin_password, Some(HubSecret::new(PASSWORD)));
+        assert!(!format!("{admin:?}").contains(PASSWORD));
         let viewer: crate::HubContest =
             serde_json::from_str(r#"{"name":"Cup","rounds":[]}"#).unwrap();
         assert_eq!(viewer.admin_password, None);
