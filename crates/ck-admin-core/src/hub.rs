@@ -616,7 +616,7 @@ pub struct HubRound {
 }
 
 /// A contest of the organization, as the Hub lists it. The profile takes its name, judge and
-/// contest number from the first round.
+/// contest number from its round. A contest has one; of one saved with several, the first counts.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct HubContest {
     pub name: String,

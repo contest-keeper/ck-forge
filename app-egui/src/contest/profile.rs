@@ -222,7 +222,14 @@ fn summary(profile: &Profile) -> Vec<(&'static str, String)> {
                 .end
                 .map_or_else(|| "Not set".to_owned(), |end| end.to_string()),
         ),
-        ("Team", or_dash(&s.team)),
+        (
+            "Team",
+            if s.team.trim().is_empty() {
+                "Left to the stick".to_owned()
+            } else {
+                s.team.trim().to_owned()
+            },
+        ),
         ("Site", or_dash(&s.site)),
         (
             "Wi-Fi",
@@ -1049,7 +1056,8 @@ mod tests {
                 .find(|(l, _)| *l == label)
                 .map(|(_, v)| v.as_str())
         };
-        assert_eq!(get("Team"), Some("\u{2014}"));
+        assert_eq!(get("Team"), Some("Left to the stick"));
+        assert_eq!(get("Site"), Some("\u{2014}"));
         assert_eq!(get("Screen recording"), Some("Off"));
         assert_eq!(get("Platform"), Some("Other"));
         assert_eq!(get("Wi-Fi"), Some("none"));

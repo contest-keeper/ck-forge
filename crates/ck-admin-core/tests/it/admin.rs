@@ -250,6 +250,8 @@ fn a_new_profile_prefills_nothing_and_a_stick_always_allows_the_anti_bot_check()
         (built.team.as_str(), built.site.as_str()),
         ("default team", "default site")
     );
+    // A stick knows it has to ask for the team by this exact value.
+    assert_eq!(built.team, ck_protocol::Settings::default().team);
     assert!(
         built
             .network
