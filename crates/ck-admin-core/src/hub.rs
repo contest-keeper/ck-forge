@@ -622,6 +622,9 @@ pub struct HubContest {
     pub name: String,
     #[serde(default)]
     pub rounds: Vec<HubRound>,
+    /// Password of the `admin` account on this contest's sticks. The Hub sends it only to admins.
+    #[serde(default)]
+    pub admin_password: Option<crate::HubSecret>,
 }
 
 /// The contests of the organization the admin is signed in to.
