@@ -21,7 +21,7 @@ provision() {
   apt-get install -y --no-install-recommends \
     xubuntu-core lightdm lightdm-gtk-greeter \
     build-essential gdb python3 python3-pip openjdk-21-jdk \
-    codeblocks geany vim nano \
+    codeblocks vim nano \
     squid-openssl nftables ffmpeg libnotify-bin network-manager webp-pixbuf-loader \
     curl ca-certificates software-properties-common unzip
 
