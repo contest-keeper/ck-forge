@@ -678,7 +678,7 @@ impl Screen {
                     });
                 },
             );
-            if cfg!(windows) {
+            if cfg!(any(windows, target_os = "macos")) {
                 let button = Btn::new("Use the password this PC saved").small();
                 let enabled = idle && !self.asking_host;
                 if button.enabled(enabled).show(ui).clicked() {
