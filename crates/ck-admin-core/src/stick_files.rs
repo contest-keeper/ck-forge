@@ -133,7 +133,8 @@ pub fn add_file(
         .file_name()
         .and_then(|n| n.to_str())
         .ok_or_else(|| problem("The file name is not text."))?;
-    let name = sanitise_name(raw);
+    // `raw` is already only a name: on Linux and macOS a backslash in it does not start a folder.
+    let name = sanitise_name(&raw.replace('\\', "_"));
     if name.is_empty() || !is_valid_stick_file_name(&name) {
         return Err(problem("The file has no usable name."));
     }
@@ -171,19 +172,29 @@ pub fn add_file(
     let folder = folder_of(profile_path).join(FILES_FOLDER);
     fs::create_dir_all(&folder)
         .map_err(|e| Error::io(format!("creating {}", folder.display()), e))?;
-    // `create_new`: a leftover of a removed file is never mistaken for this one.
     let mut input =
         File::open(source).map_err(|e| Error::io(format!("opening {}", source.display()), e))?;
-    let mut output = fs::OpenOptions::new()
+    // `create_new`: a copy with other bytes, left over or another profile's, is never replaced.
+    match fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&copy)
-        .map_err(|e| Error::io(format!("creating {}", copy.display()), e))?;
-    // Bounded by what was checked, so a file that grows meanwhile is not copied whole.
-    let copied = std::io::copy(&mut (&mut input).take(meta.len() + 1), &mut output);
-    if let Err(e) = copied {
-        let _ = fs::remove_file(&copy);
-        return Err(Error::io(format!("copying {}", source.display()), e));
+    {
+        Ok(mut output) => {
+            if let Err(e) = copy_whole(&mut input, &mut output, meta.len()) {
+                let _ = fs::remove_file(&copy);
+                return Err(Error::io(format!("copying {}", source.display()), e));
+            }
+        }
+        // A removed file whose copy another profile still uses can be added again.
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            if !same_content(source, &copy)? {
+                return Err(problem(format!(
+                    "The files folder already has a different file called {name}. Please rename the file and add it again."
+                )));
+            }
+        }
+        Err(e) => return Err(Error::io(format!("creating {}", copy.display()), e)),
     }
     profile.files.push(ProfileFile {
         name: name.clone(),
@@ -192,7 +203,81 @@ pub fn add_file(
     Ok(name)
 }
 
-/// Takes a file out of the profile and deletes its copy.
+/// Copies exactly `length` bytes. A source that changed since it was measured would leave a cut copy
+/// that is later hashed and put on sticks as if it were whole.
+fn copy_whole(
+    input: impl Read,
+    output: &mut impl std::io::Write,
+    length: u64,
+) -> std::io::Result<()> {
+    // One byte more than the length, so growth is noticed without copying it all.
+    if std::io::copy(&mut input.take(length + 1), output)? == length {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(
+            "The file changed while it was copied.",
+        ))
+    }
+}
+
+fn same_content(first: &Path, second: &Path) -> Result<bool, Error> {
+    let length = |path: &Path| {
+        fs::metadata(path)
+            .map(|meta| meta.len())
+            .map_err(|e| Error::io(format!("reading {}", path.display()), e))
+    };
+    // Only the first was checked against the limit: the other is not read unless it is as long.
+    if length(first)? != length(second)? {
+        return Ok(false);
+    }
+    let read = |path: &Path| {
+        fs::read(path).map_err(|e| Error::io(format!("reading {}", path.display()), e))
+    };
+    Ok(read(first)? == read(second)?)
+}
+
+/// Whether another profile saved beside this one lists `name`: they share the `files` folder.
+fn used_by_another_profile(profile_path: &Path, name: &str) -> Result<bool, Error> {
+    // Only the names are read: a profile that no longer passes the checks still needs its files.
+    #[derive(Deserialize)]
+    struct Listing {
+        files: Vec<Listed>,
+    }
+    #[derive(Deserialize)]
+    struct Listed {
+        name: String,
+    }
+    let folder = folder_of(profile_path);
+    let failed = |e| Error::io(format!("reading {}", folder.display()), e);
+    for entry in fs::read_dir(folder).map_err(failed)? {
+        let path = entry.map_err(failed)?.path();
+        if path.file_name() == profile_path.file_name() || !path.is_file() {
+            continue;
+        }
+        let file =
+            File::open(&path).map_err(|e| Error::io(format!("reading {}", path.display()), e))?;
+        // Read as a stream, whatever the size: an image beside the profile fails at its first byte.
+        match serde_json::from_reader::<_, Listing>(std::io::BufReader::new(file)) {
+            Ok(other) => {
+                if other
+                    .files
+                    .iter()
+                    .any(|f| f.name.eq_ignore_ascii_case(name))
+                {
+                    return Ok(true);
+                }
+            }
+            Err(e) if e.is_io() => {
+                return Err(Error::io(format!("reading {}", path.display()), e.into()));
+            }
+            Err(_) => {}
+        }
+    }
+    Ok(false)
+}
+
+/// Takes a file out of the profile and deletes its copy, unless another profile in the same folder
+/// uses it.
 ///
 /// # Errors
 /// An I/O error other than the copy being gone already.
@@ -204,6 +289,9 @@ pub fn remove_file(profile_path: &Path, profile: &mut Profile, name: &str) -> Re
         return Ok(());
     }
     let copy = stored_path(profile_path, name)?;
+    if used_by_another_profile(profile_path, name)? {
+        return Ok(());
+    }
     match fs::remove_file(&copy) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -379,8 +467,8 @@ impl StickFiles {
         Ok(())
     }
 
-    /// Writes the bytes onto the `CKCONFIG` partition of `image` as `file-1`, `file-2`, ... Names
-    /// left by an earlier set of files that this set does not use are emptied, so they take no room.
+    /// Writes the bytes onto the `CKCONFIG` partition of `image` as `file-1`, `file-2`, ... The
+    /// files of an earlier set are emptied first.
     ///
     /// # Errors
     /// [`Error::Files`] when the image has no `CKCONFIG` partition; or an error of the writer.
@@ -392,14 +480,16 @@ impl StickFiles {
                 Err(problem("This image has no settings partition for files."))
             };
         }
-        for (entry, bytes) in self.entries.iter().zip(&self.contents) {
-            write_config_file(image, &entry.stored, bytes)?;
-        }
-        for number in self.entries.len() + 1..=MAX_STICK_FILES {
+        // All of them before any new one: old bytes still on the partition would take the room the
+        // capacity check counted on, and the write would stop half way.
+        for number in 1..=MAX_STICK_FILES {
             let name = stored_name(number);
             if read_config_file(image, &name).is_ok_and(|old| !old.is_empty()) {
                 write_config_file(image, &name, &[])?;
             }
+        }
+        for (entry, bytes) in self.entries.iter().zip(&self.contents) {
+            write_config_file(image, &entry.stored, bytes)?;
         }
         Ok(())
     }
@@ -428,4 +518,17 @@ fn read_limited(path: &Path, room: u64, name: &str) -> Result<Vec<u8>, Error> {
         return Err(problem(format!("{name} grew while it was read.")));
     }
     Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_source_that_changed_since_it_was_measured_is_not_taken() {
+        for length in [3, 5] {
+            assert!(copy_whole(&b"four"[..], &mut Vec::new(), length).is_err());
+        }
+        copy_whole(&b"four"[..], &mut Vec::new(), 4).expect("unchanged");
+    }
 }
