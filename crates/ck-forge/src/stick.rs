@@ -76,7 +76,11 @@ fn stick_write(
     failed_targets: &mut Vec<usize>,
 ) -> Result<String, Error> {
     // `--to` skips every disk check, so a raw disk named there would be overwritten whatever it is.
-    if let Some(device) = to.iter().find(|path| is_device(path)) {
+    // The second test catches what the name does not tell: a link or a relative path to a device.
+    if let Some(device) = to
+        .iter()
+        .find(|path| is_device(path) || std::fs::metadata(path).is_ok_and(|m| !m.is_file()))
+    {
         return Err(Error::io(
             format!("--to {}", device.display()),
             io::Error::other("This is a device, not a file. Please name a disk with --disk."),
@@ -197,6 +201,20 @@ mod device_tests {
         for file in ["copy.img", r"C:\work\copy.img", "/home/a/dev/copy.img"] {
             assert!(!is_device(Path::new(file)), "{file}");
         }
+    }
+
+    #[test]
+    fn a_target_that_exists_and_is_not_a_file_is_refused() {
+        let folder = tempfile::tempdir().expect("folder");
+        let control = Control {
+            progress: None,
+            cancel: None,
+            confirmed: &[],
+        };
+        let to = vec![folder.path().to_path_buf()];
+        let error = stick_write(&[], &[], to, false, true, &control, &mut Vec::new())
+            .expect_err("a folder is no file");
+        assert!(error.to_string().contains("--to"), "{error}");
     }
 }
 
