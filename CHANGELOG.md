@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.3](https://github.com/contest-keeper/ck-forge/compare/v0.4.2...v0.4.3) (2026-12-04)
+
+
+### Bug Fixes
+
+* bound the reused copy comparison to the measured length ([#212](https://github.com/contest-keeper/ck-forge/issues/212)) ([45abd5f](https://github.com/contest-keeper/ck-forge/commit/45abd5f7aa22f3fe75325999f72271047972c75d))
+
 ## [0.4.2](https://github.com/contest-keeper/ck-forge/compare/v0.4.1...v0.4.2) (2026-12-04)
 
 
