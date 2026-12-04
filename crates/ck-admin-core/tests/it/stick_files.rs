@@ -521,6 +521,10 @@ fn a_copy_that_another_profile_uses_is_kept() {
     let other = path.with_file_name("other.json");
     let mut second = first.clone();
     second.save(&other).expect("second");
+    // Nothing limits a profile's size, so a large one still counts.
+    let mut large = fs::read(&path).expect("first");
+    large.extend(vec![b' '; 2 * 1024 * 1024]);
+    fs::write(&path, large).expect("large");
     let copy = path.with_file_name("files").join("a.txt");
 
     remove_file(&other, &mut second, "a.txt").expect("remove");

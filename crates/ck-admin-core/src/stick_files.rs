@@ -221,6 +221,15 @@ fn copy_whole(
 }
 
 fn same_content(first: &Path, second: &Path) -> Result<bool, Error> {
+    let length = |path: &Path| {
+        fs::metadata(path)
+            .map(|meta| meta.len())
+            .map_err(|e| Error::io(format!("reading {}", path.display()), e))
+    };
+    // Only the first was checked against the limit: the other is not read unless it is as long.
+    if length(first)? != length(second)? {
+        return Ok(false);
+    }
     let read = |path: &Path| {
         fs::read(path).map_err(|e| Error::io(format!("reading {}", path.display()), e))
     };
@@ -229,30 +238,39 @@ fn same_content(first: &Path, second: &Path) -> Result<bool, Error> {
 
 /// Whether another profile saved beside this one lists `name`: they share the `files` folder.
 fn used_by_another_profile(profile_path: &Path, name: &str) -> Result<bool, Error> {
+    // Only the names are read: a profile that no longer passes the checks still needs its files.
+    #[derive(Deserialize)]
+    struct Listing {
+        files: Vec<Listed>,
+    }
+    #[derive(Deserialize)]
+    struct Listed {
+        name: String,
+    }
     let folder = folder_of(profile_path);
     let failed = |e| Error::io(format!("reading {}", folder.display()), e);
     for entry in fs::read_dir(folder).map_err(failed)? {
         let path = entry.map_err(failed)?.path();
-        // Profiles are small; this skips the images that may lie in the same folder.
-        let small = fs::metadata(&path).is_ok_and(|meta| meta.is_file() && meta.len() <= 1 << 20);
-        if path.file_name() == profile_path.file_name() || !small {
+        if path.file_name() == profile_path.file_name() || !path.is_file() {
             continue;
         }
-        // Read as plain JSON: a profile that no longer passes the checks still needs its files.
-        let bytes =
-            fs::read(&path).map_err(|e| Error::io(format!("reading {}", path.display()), e))?;
-        let Ok(json) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
-            continue;
-        };
-        let listed = json["files"].as_array().is_some_and(|files| {
-            files.iter().any(|file| {
-                file["name"]
-                    .as_str()
-                    .is_some_and(|other| other.eq_ignore_ascii_case(name))
-            })
-        });
-        if listed {
-            return Ok(true);
+        let file =
+            File::open(&path).map_err(|e| Error::io(format!("reading {}", path.display()), e))?;
+        // Read as a stream, whatever the size: an image beside the profile fails at its first byte.
+        match serde_json::from_reader::<_, Listing>(std::io::BufReader::new(file)) {
+            Ok(other) => {
+                if other
+                    .files
+                    .iter()
+                    .any(|f| f.name.eq_ignore_ascii_case(name))
+                {
+                    return Ok(true);
+                }
+            }
+            Err(e) if e.is_io() => {
+                return Err(Error::io(format!("reading {}", path.display()), e.into()));
+            }
+            Err(_) => {}
         }
     }
     Ok(false)
