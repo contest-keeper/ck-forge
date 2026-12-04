@@ -37,16 +37,16 @@ Keeper Forge is a window and a command line (`ck-forge`) that do the same work t
 ## Download
 
 The tagged releases have no files yet: signing them needs the production Azure setup, which is not
-in place (see [docs/releasing.md](docs/releasing.md)). Until then, take the preview build of `develop` from the
-[`dev` pre-release](https://github.com/contest-keeper/ck-forge/releases/tag/dev). It is replaced on
-every merge and signs in to the develop Hub (`hub.dev.contestkeeper.com`). The names never change, so
+in place (see [docs/releasing.md](docs/releasing.md)). Until then, take the preview build of
+`develop` from the [`dev` pre-release](https://github.com/contest-keeper/ck-forge/releases/tag/dev).
+It is replaced on every merge and signs in to the develop Hub (`hub.dev.contestkeeper.com`). The names never change, so
 `.../releases/download/dev/<file>` gives the newest preview:
 
 | File | What it is |
 |---|---|
 | `keeper-forge-setup-x64.exe` | Windows installer (Windows 10 or newer, installs for all users) |
 | `ck-forge-windows-x64.exe` | The command line tool alone |
-| `keeper-forge-macos-universal.dmg` | The window for macOS (Intel and Apple silicon) |
+| `keeper-forge-macos-universal.dmg` | The window for macOS (Intel and Apple silicon), when the macOS build of that preview succeeded |
 | `SHA256SUMS.txt` | The checksum of every file |
 
 The files are not code-signed yet. Windows SmartScreen may warn ("More info", then "Run anyway"). On
@@ -79,9 +79,8 @@ does not carry them, and they need a recent Keeper OS image. When you choose a H
 admin password, the sticks' `admin` account gets it; the profile keeps only its hash.
 
 The Hub sign-in and the appearance settings are in the account menu at the foot of the sidebar (in the
-default Modern look). Writing
-a stick opens the system's permission prompt (on Windows and macOS); the window itself runs without
-administrator rights.
+default Modern look). Writing a stick opens the system's permission prompt (on Windows and macOS);
+the window itself runs without administrator rights.
 
 ## The command line
 
