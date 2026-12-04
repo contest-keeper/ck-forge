@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.1](https://github.com/contest-keeper/ck-forge/compare/v0.4.0...v0.4.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* make the admin password hash one the stick accepts ([#206](https://github.com/contest-keeper/ck-forge/issues/206)) ([8ab1d5f](https://github.com/contest-keeper/ck-forge/commit/8ab1d5fd2ed5a75997f3f15687c0bcfe272c039e))
+
 ## [0.4.0](https://github.com/contest-keeper/ck-forge/compare/v0.3.4...v0.4.0) (2026-12-04)
 
 
