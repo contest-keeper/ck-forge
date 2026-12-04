@@ -777,7 +777,7 @@ pub fn connectivity(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
             // An answer still on its way would replace what was just typed.
             typed.host = None;
         }
-        if cfg!(windows) {
+        if cfg!(any(windows, target_os = "macos")) {
             host_wifi_ui(ui, settings, typed);
         }
         widgets::check(ui, &mut settings.block_bluetooth, "Block Bluetooth");

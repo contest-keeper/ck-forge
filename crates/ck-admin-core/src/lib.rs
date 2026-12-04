@@ -7,6 +7,7 @@ mod error;
 mod file;
 mod hardware;
 mod host_wifi;
+mod host_wifi_macos;
 mod hub;
 mod hub_images;
 mod hub_profile;
