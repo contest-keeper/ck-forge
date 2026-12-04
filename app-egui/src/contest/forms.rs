@@ -4,7 +4,9 @@
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use ck_admin_core::{HostWifi, HubContest, Profile};
-use ck_protocol::{Bookmark, Contest, Platform, RecordingMode, Settings, UploadMode, Wifi};
+use ck_protocol::{
+    Bookmark, Contest, IdentityRequired, Platform, RecordingMode, Settings, UploadMode, Wifi,
+};
 use eframe::egui::{self, Align, Layout, Ui, vec2};
 
 use crate::theme::tokens;
@@ -793,12 +795,41 @@ pub fn connectivity(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
             );
         });
     });
+    identity_card(ui, settings);
     widgets::card(ui, |ui| {
         widgets::title(ui, "USB storage");
         widgets::check(
             ui,
             &mut settings.block_usb_storage,
             "Block contestant USB storage",
+        );
+    });
+}
+
+/// What a stick asks for before the desktop appears.
+fn identity_card(ui: &mut Ui, settings: &mut Settings) {
+    widgets::card(ui, |ui| {
+        widgets::title(ui, "Contestant sign-in");
+        let options = [
+            (IdentityRequired::None, "Nothing"),
+            (IdentityRequired::Name, "Contestant name"),
+            (IdentityRequired::Team, "Team name"),
+        ];
+        // One select, so a stick can never ask for both.
+        field(
+            ui,
+            "Ask before the desktop appears",
+            Some("Typed on the stick at startup."),
+            None,
+            |ui, id| {
+                widgets::select(
+                    ui,
+                    "identity-required",
+                    &mut settings.identity_required,
+                    &options,
+                )
+                .labelled_by(id);
+            },
         );
     });
 }

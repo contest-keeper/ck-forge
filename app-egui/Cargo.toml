@@ -28,7 +28,7 @@ missing_errors_doc = "allow"
 [dependencies]
 ck-admin-core = { path = "../crates/ck-admin-core" }
 ck-writer = { path = "../crates/ck-writer" }
-ck-protocol = { git = "https://github.com/contest-keeper/ck-protocol", rev = "22e70a599c9e0d428d0099010ff8b3762b6b3bf3", version = "0.1.0" }
+ck-protocol = { git = "https://github.com/contest-keeper/ck-protocol", branch = "feature/identity-alerts-firewall", version = "0.1.0" }
 eframe = { version = "0.37", default-features = false, features = ["clipboard", "default_fonts", "glow", "wayland", "x11"] }
 base64 = "0.23.1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "ico"] }
