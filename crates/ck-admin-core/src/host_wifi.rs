@@ -198,7 +198,7 @@ public static class CkWlan {
 "#;
 
 fn powershell(script: &str) -> Result<String, String> {
-    let mut command = std::process::Command::new("powershell.exe");
+    let mut command = ck_writer::powershell_command();
     command.args(["-NoProfile", "-NonInteractive", "-Command", script]);
     let output = ck_writer::without_console_window(&mut command)
         .output()
