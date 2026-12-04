@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.4.2](https://github.com/contest-keeper/ck-forge/compare/v0.4.1...v0.4.2) (2026-12-04)
+
+
+### Bug Fixes
+
+* check the opened handle before a file write ([#207](https://github.com/contest-keeper/ck-forge/issues/207)) ([b918cfc](https://github.com/contest-keeper/ck-forge/commit/b918cfca86db0453c21877401e188acd1faf90ac))
+* keep profiles and the registry true when a stick file step fails ([#209](https://github.com/contest-keeper/ck-forge/issues/209)) ([d0d7a8f](https://github.com/contest-keeper/ck-forge/commit/d0d7a8fc74552451db3049805c6258339bfe97c9))
+* keep stick files intact when adding, removing and replacing them ([#208](https://github.com/contest-keeper/ck-forge/issues/208)) ([54b45ee](https://github.com/contest-keeper/ck-forge/commit/54b45ee04dad7da816f528fc313e0aff5025402e))
+
 ## [0.4.1](https://github.com/contest-keeper/ck-forge/compare/v0.4.0...v0.4.1) (2026-12-04)
 
 
