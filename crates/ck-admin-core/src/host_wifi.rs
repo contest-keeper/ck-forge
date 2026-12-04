@@ -1,4 +1,5 @@
-//! The Wi-Fi network this PC is on, so the admin can give the sticks the same one. It asks the
+//! The Wi-Fi network this PC is on, so the admin can give the sticks the same one. On macOS see
+//! `host_wifi_macos`. On Windows it asks the
 //! Windows WLAN service through PowerShell: the unsafe calls stay out of our crates, no answer
 //! depends on the system language, and the password never goes to a file.
 
@@ -22,9 +23,29 @@ pub struct HostWifi {
 /// # Errors
 /// A sentence for the admin: no Wi-Fi, not connected, or a network a stick cannot join.
 pub fn host_wifi() -> Result<HostWifi, String> {
+    if cfg!(target_os = "macos") {
+        return crate::host_wifi_macos::host_wifi(true);
+    }
+    host_wifi_any()
+}
+
+/// Like [`host_wifi`], but on macOS it does not read the password, so the admin gets no keychain
+/// prompt just to take the network's name.
+///
+/// # Errors
+/// As [`host_wifi`].
+pub fn host_wifi_name() -> Result<HostWifi, String> {
+    if cfg!(target_os = "macos") {
+        return crate::host_wifi_macos::host_wifi(false);
+    }
+    host_wifi_any()
+}
+
+fn host_wifi_any() -> Result<HostWifi, String> {
     if !cfg!(windows) {
         return Err(
-            "Forge can read the Wi-Fi settings of this computer only on Windows.".to_owned(),
+            "Forge can read the Wi-Fi settings of this computer only on Windows and macOS."
+                .to_owned(),
         );
     }
     parse(&powershell(&format!("{DESCRIBE}\n{CONNECTED}"))?)
