@@ -22,6 +22,7 @@
 <p align="center">
   <a href="https://github.com/contest-keeper/ck-forge/releases/tag/dev">Download</a> ·
   <a href="https://github.com/contest-keeper">Contest Keeper</a> ·
+  <a href="#how-it-fits">How it fits</a> ·
   <a href="docs/cli.md">Command line</a>
 </p>
 
@@ -32,7 +33,39 @@
 </p>
 
 Keeper Forge is a window and a command line (`ck-forge`) that do the same work through the same code
-(`crates/ck-admin-core`, `crates/ck-writer`). It is a work in progress.
+(`crates/ck-admin-core`, `crates/ck-writer`). It is for contest organizers who prepare the sticks. It is a
+work in progress: see [Known limits](#known-limits).
+
+## How it fits
+
+```mermaid
+flowchart LR
+    Forge["Keeper Forge"] -->|writes| Stick["USB stick<br/>Keeper OS + ck-agent"]
+    Forge -->|registers sticks| Hub["Keeper Hub"]
+    Stick -->|signed reports| Hub
+    Hub -->|commands| Stick
+    Stick -->|submissions| Judge["Judge<br/>Codeforces, vJudge"]
+    Judge -->|submission list| Hub
+```
+
+[Keeper Forge](https://github.com/contest-keeper/ck-forge) prepares the sticks,
+[Keeper OS](https://github.com/contest-keeper/ck-os) runs on them,
+[Keeper Hub](https://github.com/contest-keeper/ck-hub) collects what they report and compares it with
+the judge. They share the code in [ck-protocol](https://github.com/contest-keeper/ck-protocol); the Hub is
+deployed with [ck-infra](https://github.com/contest-keeper/ck-infra).
+
+## Forging a stick
+
+```mermaid
+flowchart LR
+    Input["Base image<br/>+ contest profile"] --> Build["One image<br/>per stick"]
+    Build --> Write["Write to USB"]
+    Write --> Check["Read back<br/>and compare"]
+    Build -.->|if signed in:<br/>register, sign settings| Hub["Keeper Hub"]
+```
+
+Each stick gets its own identity. Sticks made while signed out reach the Hub later with
+**Add sticks to Hub**.
 
 ## Download
 
@@ -97,6 +130,42 @@ ck-forge hub images                          # then: ck-forge hub download <id> 
 A stick is written, read back and compared by SHA-256. Only USB disks are written, never the disk the
 computer runs from. Making a base image, thin images and writing several sticks at once are in
 [docs/cli.md](docs/cli.md).
+
+## First use
+
+1. Install the preview build (above) and sign in to the Hub from the window.
+2. Fill in the profile and the contest.
+3. Under **Base image**, import a file, download one from the Hub or create one. Base images are not
+   distributed here; creating one is described in [docs/cli.md](docs/cli.md).
+4. Choose the USB sticks and write them. **Writing erases the stick.**
+5. Boot a computer from a stick and check that it appears in the Hub.
+
+## Security and privacy
+
+- Contact for privacy, security, legal matters and abuse: [support@contestkeeper.com](mailto:support@contestkeeper.com).
+- The registry file next to a profile holds the sticks' secrets. Keep it private; on Windows it takes the
+  folder's permissions.
+- A kept Hub sign-in goes into the operating system's credential vault, never into a file.
+- The window runs without administrator rights; only the write asks for them. Only USB disks are written,
+  never the disk the computer runs from.
+- Sticks record the screen and report logins and submissions: see
+  [ck-os](https://github.com/contest-keeper/ck-os/blob/develop/README.md#security-and-privacy) before using them with contestants.
+
+## Troubleshooting
+
+| Problem | Check |
+|---|---|
+| Windows or macOS refuses to start it | The files are not code-signed yet: see [Download](#download). |
+| A disk is not offered | Only external USB disks are listed. `ck-forge stick list` says which may be written. |
+| A stick is missing in the Hub | Sign in and use **Add sticks to Hub**, or `ck-forge registry push --hub <address> --user <you>` (add `--registry <file>` for another registry file). |
+| Added files do not show on the stick | They need a recent Keeper OS image. |
+
+## Known limits
+
+- The tagged releases have no files; only the `dev` preview can be downloaded, and it signs in to the
+  develop Hub.
+- No code signing or notarization.
+- Not tested end to end on a real stick and contest computer.
 
 ## Build and test
 
