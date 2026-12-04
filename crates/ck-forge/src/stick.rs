@@ -75,6 +75,17 @@ fn stick_write(
     control: &Control<'_>,
     failed_targets: &mut Vec<usize>,
 ) -> Result<String, Error> {
+    // `--to` skips every disk check, so a raw disk named there would be overwritten whatever it is.
+    // The second test catches what the name does not tell: a link or a relative path to a device.
+    if let Some(device) = to
+        .iter()
+        .find(|path| is_device(path) || std::fs::metadata(path).is_ok_and(|m| !m.is_file()))
+    {
+        return Err(Error::io(
+            format!("--to {}", device.display()),
+            io::Error::other("This is a device, not a file. Please name a disk with --disk."),
+        ));
+    }
     let count = disks.len().max(to.len());
     let images = images_for(images, count)?;
     // Before anything is erased: the images must fit together, and a base that moved is found now.
@@ -164,6 +175,61 @@ fn stick_write(
         );
     }
     Ok(text)
+}
+
+/// Whether `path` names a device: `\\.\PhysicalDrive0`, a volume such as `\\.\E:` or `/dev/disk0`.
+fn is_device(path: &Path) -> bool {
+    let text = path.to_string_lossy().replace('/', r"\").to_lowercase();
+    // Behind `\\?\` only a drive letter or a share leads to a file; the rest names devices.
+    if let Some(rest) = text.strip_prefix(r"\\?\") {
+        return !(rest.starts_with(r"unc\") || rest.get(1..3) == Some(r":\"));
+    }
+    [r"\\.\", r"\??\", r"\dev\"]
+        .iter()
+        .any(|prefix| text.starts_with(prefix))
+}
+
+#[cfg(test)]
+mod device_tests {
+    use super::*;
+
+    #[test]
+    fn a_device_is_never_taken_for_a_file_target() {
+        for device in [
+            r"\\.\PhysicalDrive0",
+            "//./PhysicalDrive1",
+            r"\\?\PhysicalDrive0",
+            r"\\.\E:",
+            r"\\?\GLOBALROOT\Device\Harddisk0\Partition0",
+            r"\??\PhysicalDrive0",
+            "/dev/rdisk0",
+        ] {
+            assert!(is_device(Path::new(device)), "{device}");
+        }
+        for file in [
+            "copy.img",
+            r"C:\work\copy.img",
+            r"\\?\C:\work\copy.img",
+            "./physicaldrive-backup.img",
+            "/home/a/dev/copy.img",
+        ] {
+            assert!(!is_device(Path::new(file)), "{file}");
+        }
+    }
+
+    #[test]
+    fn a_target_that_exists_and_is_not_a_file_is_refused() {
+        let folder = tempfile::tempdir().expect("folder");
+        let control = Control {
+            progress: None,
+            cancel: None,
+            confirmed: &[],
+        };
+        let to = vec![folder.path().to_path_buf()];
+        let error = stick_write(&[], &[], to, false, true, &control, &mut Vec::new())
+            .expect_err("a folder is no file");
+        assert!(error.to_string().contains("--to"), "{error}");
+    }
 }
 
 fn format_write_failures(failures: &[String], total: usize, succeeded: &str) -> String {
