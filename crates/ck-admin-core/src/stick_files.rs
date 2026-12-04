@@ -188,7 +188,7 @@ pub fn add_file(
         }
         // A removed file whose copy another profile still uses can be added again.
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            if !same_content(source, &copy)? {
+            if !same_content(source, &copy, meta.len())? {
                 return Err(problem(format!(
                     "The files folder already has a different file called {name}. Please rename the file and add it again."
                 )));
@@ -220,20 +220,19 @@ fn copy_whole(
     }
 }
 
-fn same_content(first: &Path, second: &Path) -> Result<bool, Error> {
-    let length = |path: &Path| {
-        fs::metadata(path)
-            .map(|meta| meta.len())
-            .map_err(|e| Error::io(format!("reading {}", path.display()), e))
-    };
-    // Only the first was checked against the limit: the other is not read unless it is as long.
-    if length(first)? != length(second)? {
-        return Ok(false);
-    }
+/// Whether `source` and `copy` both hold exactly `length` bytes, the same ones. `length` is what the
+/// limit was checked against: a source that grew since then is not taken.
+fn same_content(source: &Path, copy: &Path, length: u64) -> Result<bool, Error> {
     let read = |path: &Path| {
-        fs::read(path).map_err(|e| Error::io(format!("reading {}", path.display()), e))
+        let mut bytes = Vec::new();
+        // One byte more than the length, so growth is noticed without reading it all.
+        File::open(path)
+            .and_then(|file| file.take(length + 1).read_to_end(&mut bytes))
+            .map_err(|e| Error::io(format!("reading {}", path.display()), e))?;
+        Ok::<_, Error>(bytes)
     };
-    Ok(read(first)? == read(second)?)
+    let (source, copy) = (read(source)?, read(copy)?);
+    Ok(source.len() as u64 == length && source == copy)
 }
 
 /// Whether another profile saved beside this one lists `name`: they share the `files` folder.
@@ -530,5 +529,25 @@ mod tests {
             assert!(copy_whole(&b"four"[..], &mut Vec::new(), length).is_err());
         }
         copy_whole(&b"four"[..], &mut Vec::new(), 4).expect("unchanged");
+    }
+
+    #[test]
+    fn a_stored_copy_is_reused_only_while_the_source_keeps_its_measured_length() {
+        let folder = std::env::temp_dir().join(format!("ck-same-content-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let (source, copy) = (folder.join("source"), folder.join("copy"));
+        fs::write(&source, b"four").unwrap();
+        fs::write(&copy, b"four").unwrap();
+        assert!(same_content(&source, &copy, 4).unwrap(), "unchanged");
+        // The source grew after it was measured, onto a copy that is as long.
+        fs::write(&copy, b"fourfour").unwrap();
+        fs::write(&source, b"fourfour").unwrap();
+        assert!(
+            !same_content(&source, &copy, 4).unwrap(),
+            "grown past the measured length"
+        );
+        fs::write(&copy, b"fouR").unwrap();
+        assert!(!same_content(&source, &copy, 4).unwrap());
+        let _ = fs::remove_dir_all(&folder);
     }
 }
