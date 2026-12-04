@@ -827,6 +827,8 @@ mod profiles {
         replies.push(reply("200 OK", "", "PNGBYTES"));
         replies.push(profile_reply("../w.png"));
         replies.push(reply("200 OK", "", "PNGBYTES"));
+        replies.push(profile_reply("Contest-Profile.json."));
+        replies.push(reply("200 OK", "", "PNGBYTES"));
         let (hub, _handle) = fake_hub(replies);
         let session = paired(&hub);
 
@@ -844,7 +846,30 @@ mod profiles {
 
         assert!(load_hub_profile(&hub, &session, "p1", dir.path()).is_err());
         assert!(!dir.path().join("w.png").exists());
+        assert!(load_hub_profile(&hub, &session, "p1", dir.path()).is_err());
+        assert_eq!(Profile::load(&loaded.path).expect("kept").name, "Round");
         assert!(load_hub_profile(&hub, &session, "../p1", dir.path()).is_err());
+    }
+
+    #[test]
+    fn a_saved_profile_that_cannot_be_read_is_not_replaced_by_the_hub_one() {
+        let settings = serde_json::to_value(&Profile::template().settings).expect("json");
+        let mut replies = signed_in_replies();
+        replies.push(reply(
+            "200 OK",
+            "",
+            &format!(r#"{{"id":"p1","name":"Round","settings":{settings}}}"#),
+        ));
+        let (hub, _handle) = fake_hub(replies);
+        let session = paired(&hub);
+        let dir = tempfile::TempDir::new().expect("dir");
+        let path = dir.path().join("p1").join("contest-profile.json");
+        std::fs::create_dir(dir.path().join("p1")).expect("folder");
+        // The list of local files is only in this file: the Hub cannot give it back.
+        std::fs::write(&path, "{ cut off").expect("damaged");
+
+        assert!(load_hub_profile(&hub, &session, "p1", dir.path()).is_err());
+        assert_eq!(std::fs::read(&path).expect("kept"), b"{ cut off");
     }
 
     #[test]

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::cli::ExtraSettings;
 use ck_admin_core::{
-    CreateOptions, CreateStep, Error, ImageConfiguration, Profile, StickFiles, Wallpaper,
+    CreateOptions, CreateStep, Error, ImageConfiguration, Profile, Registry, StickFiles, Wallpaper,
     build_image, build_thin_image, catalog, configure_image, create_base_image, folder_of,
     image_configuration, import_image, local_now, requires_signed_settings, supports_enrolment,
 };
@@ -128,8 +128,15 @@ pub(crate) fn image_build(
     bar.finish_and_clear();
     let built = result?;
     if let Err(error) = files.write_to(image) {
-        // A stick whose settings list files that are not on it must not be left around.
+        // A stick whose settings list files that are not on it must not be left around, nor stay
+        // in the registry: the next push would send it to the Hub.
         ck_writer::thin::remove(image);
+        if let Err(left) = Registry::remove(registry, &built.config.stick_id) {
+            eprintln!(
+                "warning: stick {} is still in the registry file: {left}",
+                built.config.stick_id
+            );
+        }
         return Err(error);
     }
     Ok(format!(

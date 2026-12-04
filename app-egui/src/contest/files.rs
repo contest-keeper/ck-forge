@@ -143,6 +143,12 @@ impl Files {
     fn remove(&mut self, state: &mut AppState, name: &str) {
         self.failure.clear();
         self.confirming = None;
+        // Saved first: when the profile cannot be saved, the file on disk still lists this copy,
+        // so it must not be deleted.
+        if let Err(why) = state.save_profile() {
+            self.failure = why;
+            return;
+        }
         let (Some(path), Some(profile)) = (state.profile_path.clone(), &mut state.profile) else {
             return;
         };
@@ -232,6 +238,20 @@ mod tests {
         files.remove(&mut state, "handout.pdf");
         assert!(!copy.exists() && files.confirming.is_none());
         assert_eq!(Profile::load(&path).expect("load").files.len(), 0);
+    }
+
+    #[test]
+    fn nothing_is_removed_while_the_profile_cannot_be_saved() {
+        let (_data, mut state, source) = sample();
+        let mut files = Files::default();
+        files.add(&mut state, &[source]);
+        let path = state.profile_path.clone().expect("saved");
+        let copy = copy_of(&path, &state.profile.as_ref().expect("profile").files[0]);
+        state.blocked = Some("fix the contest end".to_owned());
+        files.remove(&mut state, "handout.pdf");
+        assert_eq!(files.failure, "fix the contest end");
+        assert!(copy.exists());
+        assert_eq!(state.profile.as_ref().expect("profile").files.len(), 1);
     }
 
     #[test]
