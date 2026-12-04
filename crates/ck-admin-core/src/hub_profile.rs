@@ -70,10 +70,9 @@ pub fn load_hub_profile(
     let path = folder.join("contest-profile.json");
     // The Hub does not keep the files, so the ones already added on this computer stay.
     // The old profile may no longer pass the checks, and its list must survive the overwrite: the
-    // copies would stay behind with no way to add the same name again.
-    let files = read_json::<Profile>(&path)
-        .ok()
-        .flatten()
+    // copies would stay behind with no way to add the same name again. So a file that cannot be
+    // read is not overwritten.
+    let files = read_json::<Profile>(&path)?
         .map(|old| old.files)
         .unwrap_or_default();
     let profile = Profile {

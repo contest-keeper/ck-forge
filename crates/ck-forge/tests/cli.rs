@@ -752,13 +752,23 @@ fn configuring_a_stick_keeps_the_files_of_the_profile() {
     .expect("add");
     profile.save(&path).expect("save");
 
-    for args in [
-        &["image", "build", "--base", "base.img", "--out", "s.img"][..],
-        &["image", "configure", "s.img"][..],
+    for (args, text_of_file) in [
+        (
+            &["image", "build", "--base", "base.img", "--out", "s.img"][..],
+            "read me",
+        ),
+        (&["image", "configure", "s.img"][..], "read me again"),
     ] {
+        std::fs::write(dir.path().join("files/handout.txt"), text_of_file).expect("copy");
         let done = forge(&[args, &["--profile", "p.json"]].concat(), dir.path());
         assert!(done.status.success(), "{}", text(&done.stderr));
         let shown = show_image(&dir.path().join("s.img")).expect("settings");
         assert_eq!(shown.settings.files.len(), 1, "{args:?}");
+        let entry = &shown.settings.files[0];
+        let on_stick = ck_image::read_config_file(&dir.path().join("s.img"), &entry.stored)
+            .expect("stored file");
+        assert_eq!(on_stick, text_of_file.as_bytes(), "{args:?}");
+        assert_eq!(entry.size, on_stick.len() as u64, "{args:?}");
+        assert_eq!(entry.sha256, ck_crypto::sha256_hex(&on_stick), "{args:?}");
     }
 }

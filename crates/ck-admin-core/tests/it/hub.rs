@@ -848,6 +848,27 @@ mod profiles {
     }
 
     #[test]
+    fn a_saved_profile_that_cannot_be_read_is_not_replaced_by_the_hub_one() {
+        let settings = serde_json::to_value(&Profile::template().settings).expect("json");
+        let mut replies = signed_in_replies();
+        replies.push(reply(
+            "200 OK",
+            "",
+            &format!(r#"{{"id":"p1","name":"Round","settings":{settings}}}"#),
+        ));
+        let (hub, _handle) = fake_hub(replies);
+        let session = paired(&hub);
+        let dir = tempfile::TempDir::new().expect("dir");
+        let path = dir.path().join("p1").join("contest-profile.json");
+        std::fs::create_dir(dir.path().join("p1")).expect("folder");
+        // The list of local files is only in this file: the Hub cannot give it back.
+        std::fs::write(&path, "{ cut off").expect("damaged");
+
+        assert!(load_hub_profile(&hub, &session, "p1", dir.path()).is_err());
+        assert_eq!(std::fs::read(&path).expect("kept"), b"{ cut off");
+    }
+
+    #[test]
     fn retiring_a_key_uses_the_signed_in_admin_and_the_exact_stick_id() {
         let mut replies = signed_in_replies();
         replies.push(me());

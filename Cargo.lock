@@ -199,6 +199,7 @@ name = "ck-forge"
 version = "0.1.0"
 dependencies = [
  "ck-admin-core",
+ "ck-crypto",
  "ck-image",
  "ck-protocol",
  "ck-writer",
