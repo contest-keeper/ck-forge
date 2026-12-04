@@ -24,8 +24,24 @@ pub struct HostWifi {
 /// A sentence for the admin: no Wi-Fi, not connected, or a network a stick cannot join.
 pub fn host_wifi() -> Result<HostWifi, String> {
     if cfg!(target_os = "macos") {
-        return crate::host_wifi_macos::host_wifi();
+        return crate::host_wifi_macos::host_wifi(true);
     }
+    host_wifi_any()
+}
+
+/// Like [`host_wifi`], but on macOS it does not read the password, so the admin gets no keychain
+/// prompt just to take the network's name.
+///
+/// # Errors
+/// As [`host_wifi`].
+pub fn host_wifi_name() -> Result<HostWifi, String> {
+    if cfg!(target_os = "macos") {
+        return crate::host_wifi_macos::host_wifi(false);
+    }
+    host_wifi_any()
+}
+
+fn host_wifi_any() -> Result<HostWifi, String> {
     if !cfg!(windows) {
         return Err(
             "Forge can read the Wi-Fi settings of this computer only on Windows and macOS."

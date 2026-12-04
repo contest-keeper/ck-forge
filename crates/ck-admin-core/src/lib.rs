@@ -28,7 +28,7 @@ pub use ck_base_image::{
 pub use error::Error;
 pub use file::folder_of;
 pub use hardware::HardwareId;
-pub use host_wifi::{HostWifi, host_wifi};
+pub use host_wifi::{HostWifi, host_wifi, host_wifi_name};
 pub use hub::{
     HubContest, HubProfile, HubRound, HubSession, HubStick, HubStickDisk, MintedEnrolmentCode,
     Pairing, PairingEnd, ProfileSummary, Pushed, delete_profile, fetch_profile, list_contests,

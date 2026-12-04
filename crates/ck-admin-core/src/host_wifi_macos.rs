@@ -10,7 +10,8 @@ use serde_json::Value;
 
 use crate::host_wifi::HostWifi;
 
-pub(crate) fn host_wifi() -> Result<HostWifi, String> {
+/// `with_password` false skips the keychain, so no prompt appears when only the name is wanted.
+pub(crate) fn host_wifi(with_password: bool) -> Result<HostWifi, String> {
     let output = Command::new("/usr/sbin/system_profiler")
         .args(["SPAirPortDataType", "-json"])
         .output()
@@ -18,6 +19,8 @@ pub(crate) fn host_wifi() -> Result<HostWifi, String> {
     let (ssid, open) = connected(&String::from_utf8_lossy(&output.stdout))?;
     let password = if open {
         Ok(None)
+    } else if !with_password {
+        Err("The password was not asked for.")
     } else {
         keychain_password(&ssid)
     };

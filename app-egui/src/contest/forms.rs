@@ -140,7 +140,7 @@ fn host_wifi_ui(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
         let ctx = ui.ctx().clone();
         std::thread::spawn(move || {
             // The page may be gone by now; then nobody needs the answer.
-            let _ = sender.send(ck_admin_core::host_wifi());
+            let _ = sender.send(ck_admin_core::host_wifi_name());
             ctx.request_repaint();
         });
         typed.host = Some(receiver);
