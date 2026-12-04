@@ -31,7 +31,13 @@ jobs:
     concurrency:
       group: forge-production-update-key
       cancel-in-progress: false
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
+      - id: version
+        run: echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+        env:
+          TAG: ${{ needs.release-please.outputs.tag_name }}
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.release-please.outputs.tag_name }}
@@ -241,3 +247,17 @@ jobs:
     with:
       tag_name: ${{ needs.release-please.outputs.tag_name }}
       artifact_name: forge-release
+
+  # The production Hub links to these from its private storage.
+  azure:
+    needs: [release-please, prepare, publish]
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    permissions:
+      contents: read
+      id-token: write
+    uses: contest-keeper/ck-infra/.github/workflows/publish-download.yml@main
+    with:
+      environment: production
+      artifact: forge-release
+      folder: forge
+      version: ${{ needs.prepare.outputs.version }}
