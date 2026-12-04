@@ -36,8 +36,8 @@ Keeper Forge is a window and a command line (`ck-forge`) that do the same work t
 
 ## Download
 
-The tagged releases have no files yet: releasing needs the production Hub (see
-[docs/releasing.md](docs/releasing.md)). Until then, take the preview build of `develop` from the
+The tagged releases have no files yet: signing them needs the production Azure setup, which is not
+in place (see [docs/releasing.md](docs/releasing.md)). Until then, take the preview build of `develop` from the
 [`dev` pre-release](https://github.com/contest-keeper/ck-forge/releases/tag/dev). It is replaced on
 every merge and signs in to the develop Hub (`hub.dev.contestkeeper.com`). The names never change, so
 `.../releases/download/dev/<file>` gives the newest preview:
@@ -78,7 +78,8 @@ on the contestant's Desktop or in Documents. They stay on this computer, so the 
 does not carry them, and they need a recent Keeper OS image. When you choose a Hub contest that has an
 admin password, the sticks' `admin` account gets it; the profile keeps only its hash.
 
-The Hub sign-in and the appearance settings are in the account menu at the foot of the sidebar. Writing
+The Hub sign-in and the appearance settings are in the account menu at the foot of the sidebar (in the
+default Modern look). Writing
 a stick opens the system's permission prompt (on Windows and macOS); the window itself runs without
 administrator rights.
 
