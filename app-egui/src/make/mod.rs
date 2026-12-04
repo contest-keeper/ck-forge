@@ -166,7 +166,6 @@ impl Page {
         ];
         widgets::card(ui, |ui| {
             widgets::title(ui, "Review");
-            widgets::hint(ui, "You may return to any step to make changes.");
             for pair in items.chunks(2) {
                 ui.columns(2, |columns| {
                     for (column, (label, value)) in columns.iter_mut().zip(pair) {

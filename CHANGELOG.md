@@ -1,5 +1,44 @@
 # Changelog
 
+## [0.4.2](https://github.com/contest-keeper/ck-forge/compare/v0.4.1...v0.4.2) (2026-12-04)
+
+
+### Bug Fixes
+
+* check the opened handle before a file write ([#207](https://github.com/contest-keeper/ck-forge/issues/207)) ([b918cfc](https://github.com/contest-keeper/ck-forge/commit/b918cfca86db0453c21877401e188acd1faf90ac))
+* keep profiles and the registry true when a stick file step fails ([#209](https://github.com/contest-keeper/ck-forge/issues/209)) ([d0d7a8f](https://github.com/contest-keeper/ck-forge/commit/d0d7a8fc74552451db3049805c6258339bfe97c9))
+* keep stick files intact when adding, removing and replacing them ([#208](https://github.com/contest-keeper/ck-forge/issues/208)) ([54b45ee](https://github.com/contest-keeper/ck-forge/commit/54b45ee04dad7da816f528fc313e0aff5025402e))
+
+## [0.4.1](https://github.com/contest-keeper/ck-forge/compare/v0.4.0...v0.4.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* make the admin password hash one the stick accepts ([#206](https://github.com/contest-keeper/ck-forge/issues/206)) ([8ab1d5f](https://github.com/contest-keeper/ck-forge/commit/8ab1d5fd2ed5a75997f3f15687c0bcfe272c039e))
+
+## [0.4.0](https://github.com/contest-keeper/ck-forge/compare/v0.3.4...v0.4.0) (2026-12-04)
+
+
+### Features
+
+* add files for the contestant's desktop and documents to a stick ([#196](https://github.com/contest-keeper/ck-forge/issues/196)) ([2704061](https://github.com/contest-keeper/ck-forge/commit/27040615609fa6b58ec6161e1ca3b9f66bb9aafe))
+* cancel an image download and fetch it over several connections ([#188](https://github.com/contest-keeper/ck-forge/issues/188)) ([7dd3f90](https://github.com/contest-keeper/ck-forge/commit/7dd3f900ee301b5020e7df8375b29d0d99c8e99a))
+* leave geany out of the standard contest apps ([#190](https://github.com/contest-keeper/ck-forge/issues/190)) ([0d366f5](https://github.com/contest-keeper/ck-forge/commit/0d366f5634d97126e59d2965cff105399aeeffb4))
+* use the hub's admin password for the stick account ([#194](https://github.com/contest-keeper/ck-forge/issues/194)) ([8a14510](https://github.com/contest-keeper/ck-forge/commit/8a14510bb02a59e3f413a5f6924dcd2bd8e40fe7))
+
+
+### Bug Fixes
+
+* build releases against the dev hub ([#195](https://github.com/contest-keeper/ck-forge/issues/195)) ([8bc636e](https://github.com/contest-keeper/ck-forge/commit/8bc636e76772526b44dfbf23d8714d1e481d2306))
+* build releases against the production hub and keep one sign-in per hub ([#200](https://github.com/contest-keeper/ck-forge/issues/200)) ([a007a9b](https://github.com/contest-keeper/ck-forge/commit/a007a9bb24466286137b48b103d83a79f65f582f))
+* bump ck-protocol to 0.8.0 ([#203](https://github.com/contest-keeper/ck-forge/issues/203)) ([cf44128](https://github.com/contest-keeper/ck-forge/commit/cf441283a804f5332bd2c2f11427b9a94b74d61c))
+* close dialogs with one x and match the hub's appearance options ([#193](https://github.com/contest-keeper/ck-forge/issues/193)) ([1b7d925](https://github.com/contest-keeper/ck-forge/commit/1b7d92539ae425ba0cec2a9aa659262c8d9098ea))
+* give develop builds rising versions without a preview suffix and re-read the update feed before installing ([#187](https://github.com/contest-keeper/ck-forge/issues/187)) ([a7a8c97](https://github.com/contest-keeper/ck-forge/commit/a7a8c979ad60dd8e7b0f5f182faa931de6e5b077))
+* install the webp picture loader in images built here ([#186](https://github.com/contest-keeper/ck-forge/issues/186)) ([12623f2](https://github.com/contest-keeper/ck-forge/commit/12623f287ee33fe2df04e19b97edc2e9cde87af8))
+* open an existing release page from the what's new link ([#198](https://github.com/contest-keeper/ck-forge/issues/198)) ([9ebecdf](https://github.com/contest-keeper/ck-forge/commit/9ebecdf3966f6180c7a6b8869d80044b02ab04a2))
+* start powershell by its full path and refuse a device as a file target ([#201](https://github.com/contest-keeper/ck-forge/issues/201)) ([4fca6ef](https://github.com/contest-keeper/ck-forge/commit/4fca6ef1e872a116c24b25253ac592c66806ce7a))
+* tell the admin a blank team is asked for on the stick ([#191](https://github.com/contest-keeper/ck-forge/issues/191)) ([ce12078](https://github.com/contest-keeper/ck-forge/commit/ce12078ed4f403d24eaf7328d2b26745d15bc2f9))
+
 ## [0.3.4](https://github.com/contest-keeper/ck-forge/compare/v0.3.3...v0.3.4) (2026-12-02)
 
 

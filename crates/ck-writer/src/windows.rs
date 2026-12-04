@@ -3,7 +3,6 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
 use std::path::PathBuf;
-use std::process::Command;
 
 use crate::backend::DiskBackend;
 use crate::{Disk, Error};
@@ -118,7 +117,7 @@ if (!$removable) {
 
 /// Runs a PowerShell command and returns what it printed, or what it complained about.
 fn powershell(script: &str, chosen: Option<&Disk>) -> Result<String, String> {
-    let mut command = Command::new("powershell.exe");
+    let mut command = crate::process::powershell_command();
     command.args(["-NoProfile", "-NonInteractive", "-Command", script]);
     if let Some(disk) = chosen {
         let expected =

@@ -37,6 +37,34 @@ pub const VERSION: &str = match option_env!("CK_FORGE_VERSION") {
     None => env!("CARGO_PKG_VERSION"),
 };
 
+const RELEASES: &str = "https://github.com/contest-keeper/ck-forge/releases";
+
+impl Available {
+    /// The page that tells what is new: the release the installer is downloaded from. Previews are
+    /// all published under the `dev` tag, so the version does not name it.
+    pub fn notes_page(&self) -> String {
+        let tag = self
+            .url
+            .strip_prefix(RELEASES)
+            .and_then(|rest| rest.strip_prefix("/download/"))
+            .and_then(|rest| rest.split_once('/'))
+            .map(|(tag, _file)| tag)
+            // The feed is not signed and this address is opened, so only a plain tag of our own
+            // releases is taken over: `..` or `?` could lead the browser somewhere else.
+            .filter(|tag| {
+                !tag.starts_with('.')
+                    && tag
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || ".-_".contains(c))
+                    && !tag.is_empty()
+            });
+        match tag {
+            Some(tag) => format!("{RELEASES}/tag/{tag}"),
+            None => RELEASES.to_owned(),
+        }
+    }
+}
+
 /// This system's key in the feed's `platforms` and the name its download is saved under. None for a
 /// system that gets no updates this way.
 fn target(os: &str) -> Option<(&'static str, &'static str)> {
@@ -277,7 +305,7 @@ fn install_and_restart(setup: &Path) -> Result<(), String> {
     let script = "Start-Sleep -Seconds 2; \
         Start-Process -FilePath $env:CK_SETUP -ArgumentList '/S' -Verb RunAs -Wait; \
         Start-Process -FilePath $env:CK_APP";
-    let mut powershell = Command::new("powershell.exe");
+    let mut powershell = ck_writer::powershell_command();
     powershell
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
         .env("CK_SETUP", setup)
@@ -345,20 +373,14 @@ mod tests {
     }
 
     #[test]
-    fn a_newer_preview_is_found_and_the_same_or_older_one_is_not() {
-        let found = newer_in(&feed("0.2.0-preview.97", None, SETUP), "0.2.0-preview.9")
+    fn a_newer_build_is_found_and_the_same_or_older_one_is_not() {
+        let found = newer_in(&feed("0.2.97", None, SETUP), "0.2.9")
             .expect("feed")
             .expect("newer");
-        assert_eq!(found.version, "0.2.0-preview.97");
+        assert_eq!(found.version, "0.2.97");
         assert!(!found.mandatory);
-        assert_eq!(
-            newer_in(&feed("0.2.0-preview.9", None, SETUP), "0.2.0-preview.9"),
-            Ok(None)
-        );
-        assert_eq!(
-            newer_in(&feed("0.1.0", None, SETUP), "0.2.0-preview.9"),
-            Ok(None)
-        );
+        assert_eq!(newer_in(&feed("0.2.9", None, SETUP), "0.2.9"), Ok(None));
+        assert_eq!(newer_in(&feed("0.1.0", None, SETUP), "0.2.9"), Ok(None));
     }
 
     #[test]
@@ -406,6 +428,30 @@ mod tests {
         let found = newer_in(text, "0.1.0").expect("feed").expect("newer");
         assert_eq!(found.version, "0.3.0");
         assert!(found.mandatory);
+    }
+
+    #[test]
+    fn whats_new_opens_the_release_the_installer_comes_from() {
+        let page = |url: &str| {
+            newer_in(&feed("0.4.189", None, url), "0.1.0")
+                .expect("feed")
+                .expect("newer")
+                .notes_page()
+        };
+        // A preview is published under `dev`, whatever its version says.
+        assert_eq!(page(SETUP), format!("{RELEASES}/tag/dev"));
+        assert_eq!(
+            page(&format!("{RELEASES}/download/v0.4.0/setup.exe")),
+            format!("{RELEASES}/tag/v0.4.0")
+        );
+        for odd in [
+            "https://example.org/releases/download/dev/setup.exe".to_owned(),
+            format!("{RELEASES}/download//setup.exe"),
+            format!("{RELEASES}/download/../setup.exe"),
+            format!("{RELEASES}/download/dev?x=/setup.exe"),
+        ] {
+            assert_eq!(page(&odd), RELEASES);
+        }
     }
 
     #[test]

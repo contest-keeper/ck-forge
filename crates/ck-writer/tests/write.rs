@@ -167,6 +167,18 @@ fn one_target_that_cannot_be_opened_does_not_stop_the_others() {
     assert_eq!(fs::read(&good).unwrap(), fs::read(&source).unwrap());
 }
 
+#[test]
+fn a_file_write_refuses_a_target_that_opens_as_a_device() {
+    let dir = tempdir().unwrap();
+    let source = image(dir.path(), 1024);
+    let device = PathBuf::from(if cfg!(windows) { "NUL" } else { "/dev/null" });
+
+    let results = write_images(&[(source, device)], |_, _, _, _| {}).unwrap();
+
+    let error = format!("{:?}", results[0]);
+    assert!(error.contains("not a regular file"), "{error}");
+}
+
 /// A thin image of `base` whose start has `mark` written into it, as the settings of a stick would.
 fn stick(dir: &Path, base: &Path, name: &str, head_len: u64, mark: u8) -> PathBuf {
     let path = dir.join(name);

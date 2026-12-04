@@ -60,7 +60,7 @@ impl Panel {
     }
 
     /// The open panel, above `anchor`, for a control that is not the Settings button: the account
-    /// menu opens it. A press anywhere else, Escape or Done closes it.
+    /// menu opens it. A press anywhere else, Escape or the X closes it.
     pub fn show_above(&mut self, ui: &mut Ui, state: &mut AppState, anchor: Rect) {
         if !self.open {
             return;
@@ -83,7 +83,7 @@ impl Panel {
         }
     }
 
-    /// The panel itself. True when Done was pressed.
+    /// The panel itself. True when the X was pressed.
     fn panel(&mut self, ui: &mut Ui, t: &Tokens, state: &mut AppState, take_focus: bool) -> bool {
         let pad: i8 = if t.classic() { 12 } else { 16 };
         let mut frame = Frame::new()
@@ -134,14 +134,14 @@ impl Panel {
     }
 }
 
-/// The title and the groups. Returns whether Done was pressed and the controls in the order
+/// The title and the groups. Returns whether the X was pressed and the controls in the order
 /// Tab visits them.
 fn contents(ui: &mut Ui, t: &Tokens, state: &mut AppState) -> (bool, [Response; 8]) {
-    // As high as the button, so the title is centred beside it.
-    let size = vec2(ui.available_width(), t.s.button_small);
+    // As high as the X, so the title is centred beside it.
+    let size = vec2(ui.available_width(), widgets::CLOSE_X);
     let done = ui
         .allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
-            let done = Btn::new("Done").small().show(ui);
+            let done = widgets::close_x(ui, "Close settings");
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 widgets::paragraph(ui, "Appearance", Weight::Bold, t.rem(1.0), t.c.text, 1.35);
             });
@@ -169,17 +169,11 @@ fn contents(ui: &mut Ui, t: &Tokens, state: &mut AppState) -> (bool, [Response; 
             },
         ],
     );
-    let [system, light, dark] = group(
+    let [light, dark, system] = group(
         ui,
         t,
         "Theme",
         [
-            Opt {
-                on: follow_system,
-                preview: None,
-                name: "System",
-                sub: "",
-            },
             Opt {
                 on: !follow_system && look.mode == Mode::Light,
                 preview: None,
@@ -190,6 +184,12 @@ fn contents(ui: &mut Ui, t: &Tokens, state: &mut AppState) -> (bool, [Response; 
                 on: !follow_system && look.mode == Mode::Dark,
                 preview: None,
                 name: "Dark",
+                sub: "",
+            },
+            Opt {
+                on: follow_system,
+                preview: None,
+                name: "System",
                 sub: "",
             },
         ],
@@ -216,7 +216,7 @@ fn contents(ui: &mut Ui, t: &Tokens, state: &mut AppState) -> (bool, [Response; 
     (
         done.clicked(),
         [
-            done, modern, classic, system, light, dark, tools_off, tools_on,
+            done, modern, classic, light, dark, system, tools_off, tools_on,
         ],
     )
 }

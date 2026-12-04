@@ -4,6 +4,7 @@ mod support;
 use std::path::Path;
 use std::process::{Command, Output};
 
+use ck_admin_core::{Profile, add_file, show_image};
 use tempfile::TempDir;
 
 fn forge(args: &[&str], dir: &Path) -> Output {
@@ -726,4 +727,103 @@ fn images_and_sticks_that_do_not_match_are_refused_before_anything_is_written() 
     for name in ["t1.img", "t2.img"] {
         assert!(!dir.path().join(name).exists(), "{name} was written");
     }
+}
+
+#[test]
+fn configuring_a_stick_keeps_the_files_of_the_profile() {
+    let dir = TempDir::new().expect("temp dir");
+    support::make_image_with_config(&dir, "base.img");
+    assert!(
+        forge(&["profile", "new", "p.json"], dir.path())
+            .status
+            .success()
+    );
+    let path = dir.path().join("p.json");
+    let mut profile = Profile::load(&path).expect("profile");
+    let handout = dir.path().join("handout.txt");
+    std::fs::write(&handout, "read me").expect("handout");
+    add_file(
+        &path,
+        &mut profile,
+        &handout,
+        ck_protocol::FileTarget::Desktop,
+        1024,
+    )
+    .expect("add");
+    profile.save(&path).expect("save");
+
+    for (args, text_of_file) in [
+        (
+            &["image", "build", "--base", "base.img", "--out", "s.img"][..],
+            "read me",
+        ),
+        (&["image", "configure", "s.img"][..], "read me again"),
+    ] {
+        std::fs::write(dir.path().join("files/handout.txt"), text_of_file).expect("copy");
+        let done = forge(&[args, &["--profile", "p.json"]].concat(), dir.path());
+        assert!(done.status.success(), "{}", text(&done.stderr));
+        let shown = show_image(&dir.path().join("s.img")).expect("settings");
+        assert_eq!(shown.settings.files.len(), 1, "{args:?}");
+        let entry = &shown.settings.files[0];
+        let on_stick = ck_image::read_config_file(&dir.path().join("s.img"), &entry.stored)
+            .expect("stored file");
+        assert_eq!(on_stick, text_of_file.as_bytes(), "{args:?}");
+        assert_eq!(entry.size, on_stick.len() as u64, "{args:?}");
+        assert_eq!(entry.sha256, ck_crypto::sha256_hex(&on_stick), "{args:?}");
+    }
+}
+
+#[test]
+fn a_stick_whose_files_cannot_be_written_leaves_the_registry() {
+    let dir = TempDir::new().expect("temp dir");
+    let base = support::make_image_with_config(&dir, "base.img");
+    assert!(
+        forge(&["profile", "new", "p.json"], dir.path())
+            .status
+            .success()
+    );
+    let path = dir.path().join("p.json");
+    let mut profile = Profile::load(&path).expect("profile");
+    let big = dir.path().join("big.bin");
+    std::fs::write(&big, vec![1; 4 * 1024 * 1024]).expect("file");
+    add_file(
+        &path,
+        &mut profile,
+        &big,
+        ck_protocol::FileTarget::Desktop,
+        8 * 1024 * 1024,
+    )
+    .expect("add");
+    profile.save(&path).expect("save");
+    let build = |out: &str| {
+        forge(
+            &[
+                "image",
+                "build",
+                "--base",
+                "base.img",
+                "--out",
+                out,
+                "--profile",
+                "p.json",
+            ],
+            dir.path(),
+        )
+    };
+    let first = build("a.img");
+    assert!(first.status.success(), "{}", text(&first.stderr));
+    let registry = dir.path().join("ck-registry.json");
+    let before = std::fs::read_to_string(&registry).expect("registry");
+
+    // The room check counts the partition's size, not what a base already holds, so this makes the
+    // write of the files fail after the stick is built and registered.
+    ck_image::write_config_file(&base, "junk", &vec![1; 13 * 1024 * 1024]).expect("fill");
+    let second = build("b.img");
+    assert!(!second.status.success());
+    assert!(text(&second.stdout).is_empty(), "{}", text(&second.stdout));
+    assert!(!dir.path().join("b.img").exists());
+    assert_eq!(
+        std::fs::read_to_string(&registry).expect("registry"),
+        before
+    );
 }

@@ -616,12 +616,15 @@ pub struct HubRound {
 }
 
 /// A contest of the organization, as the Hub lists it. The profile takes its name, judge and
-/// contest number from the first round.
+/// contest number from its round. A contest has one; of one saved with several, the first counts.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct HubContest {
     pub name: String,
     #[serde(default)]
     pub rounds: Vec<HubRound>,
+    /// Password of the `admin` account on this contest's sticks. The Hub sends it only to admins.
+    #[serde(default)]
+    pub admin_password: Option<crate::HubSecret>,
 }
 
 /// The contests of the organization the admin is signed in to.

@@ -21,7 +21,6 @@ use crate::widgets::{self, Btn, Tone};
 const CHECK_EVERY: Duration = Duration::from_secs(5 * 60);
 /// How long a build that was put off stays quiet, so the frequent checks do not nag.
 const ASK_AGAIN_AFTER: Duration = Duration::from_secs(6 * 60 * 60);
-const RELEASES: &str = "https://github.com/contest-keeper/ck-forge/releases/tag/v";
 
 /// What a worker thread reports.
 enum Event {
@@ -197,13 +196,22 @@ impl Banner {
         // Read before the dialog, which takes the key away. A click beside it does nothing.
         let escape = ctx.input(|input| input.key_pressed(Key::Escape));
         let t = tokens(ctx);
+        // A mandatory update and a running download cannot be put off, so they have no X.
+        let closable = !update.mandatory && !matches!(self.state, State::Downloading(..));
         let act = if t.classic() {
             widgets::dialog(ctx, "update", 460.0, |ui| {
+                let size = eframe::egui::vec2(ui.available_width(), widgets::CLOSE_X);
+                let closed = closable
+                    && ui
+                        .allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
+                            widgets::close_x(ui, "Close dialog").clicked()
+                        })
+                        .inner;
                 self.contents(ui, &update, app.busy, first)
+                    .or(closed.then_some(Act::Later))
             })
             .0
         } else {
-            let closable = !update.mandatory && !matches!(self.state, State::Downloading(..));
             let (body, foot, closed, _) = widgets::dialog_parts(
                 ctx,
                 "update",
@@ -213,7 +221,7 @@ impl Banner {
                 |ui| self.footer(ui, &update, app.busy),
                 closable,
             );
-            // The close button does what Later does, and a mandatory update has none.
+            // The X puts the update off, and a mandatory update has none.
             body.or(foot).or(closed.then_some(Act::Later))
         };
         // A page's own dialog that opens later must not end up over a mandatory update.
@@ -221,8 +229,7 @@ impl Banner {
         let can_put_off = !matches!(self.state, State::Downloading(..));
         match act.or((escape && can_put_off).then_some(Act::Later)) {
             Some(Act::Notes) => {
-                // The page names only the version, which was read as a version number.
-                let _ = open::that(format!("{RELEASES}{}", update.version));
+                let _ = open::that(update.notes_page());
             }
             Some(Act::Skip) => {
                 if !update.mandatory {
@@ -236,11 +243,11 @@ impl Banner {
             Some(Act::Later) => self.later(),
             Some(Act::Install) => {
                 if !app.busy && self.ready(app) {
-                    self.download(update, ctx.clone());
+                    self.download(ctx.clone());
                 }
             }
             // Downloaded and checked again: the file left on disk is not trusted a second time.
-            Some(Act::Reopen) => self.download(update, ctx.clone()),
+            Some(Act::Reopen) => self.download(ctx.clone()),
             Some(Act::Back) => self.state = State::Offer,
             // Closing would cut off what is running.
             Some(Act::Close) if !app.busy => ctx.send_viewport_cmd(ViewportCommand::Close),
@@ -414,9 +421,11 @@ impl Banner {
         let ready = !installing && !busy;
         button(ui, Btn::new(label).primary().enabled(ready), Act::Install);
         if mandatory {
-            button(ui, Btn::new("Close").enabled(ready), Act::Close);
-        } else {
-            button(ui, Btn::new("Later").enabled(!installing), Act::Later);
+            button(
+                ui,
+                Btn::new("Close Keeper Forge").enabled(ready),
+                Act::Close,
+            );
         }
         act
     }
@@ -434,17 +443,27 @@ impl Banner {
         });
     }
 
-    fn download(&mut self, update: Available, ctx: Context) {
+    fn download(&mut self, ctx: Context) {
         self.state = State::Downloading(0, 0);
         self.failure.clear();
         let sender = self.sender.clone();
         thread::spawn(move || {
             let folder = std::env::temp_dir().join(format!("ck-update-{}", std::process::id()));
-            let result = update::download(&update, &folder, |done, total| {
-                let _ = sender.send(Event::Progress(done, total));
-                ctx.request_repaint();
-            })
-            .and_then(|file| update::install(&file));
+            // The feed is read again: the installer's address can serve a newer build than the one
+            // offered a while ago, which the signature of that offer does not match.
+            let result = update::check()
+                .and_then(|found| {
+                    found.ok_or_else(|| {
+                        "This update is no longer offered. Please restart Keeper Forge.".to_owned()
+                    })
+                })
+                .and_then(|update| {
+                    update::download(&update, &folder, |done, total| {
+                        let _ = sender.send(Event::Progress(done, total));
+                        ctx.request_repaint();
+                    })
+                })
+                .and_then(|file| update::install(&file));
             let _ = sender.send(Event::Started(result));
             ctx.request_repaint();
         });
@@ -490,6 +509,7 @@ mod tests {
 
     use super::*;
     use crate::app::{CONTEST, Forge, MAKE};
+    use crate::theme::Theme;
 
     /// A window that saves into `data`, so that leaving the profile works.
     fn window(data: &Path, update: Banner) -> Harness<'static, Forge> {
@@ -530,7 +550,7 @@ mod tests {
         assert_eq!(blocked.state().step, CONTEST);
         blocked.key_press(Key::Escape);
         blocked.run_steps(3);
-        assert!(blocked.query_by_label("Later").is_none());
+        assert!(blocked.query_by_label("Close dialog").is_none());
         assert!(blocked.query_by_label("Skip this version").is_none());
         assert!(
             blocked.query_by_label("Update and restart").is_some() || cfg!(target_os = "macos")
@@ -563,6 +583,31 @@ mod tests {
     }
 
     #[test]
+    fn the_x_puts_an_optional_update_off_in_both_looks_and_a_mandatory_one_has_none() {
+        for theme in [Theme::Modern, Theme::Classic] {
+            let data = tempfile::tempdir().expect("folder");
+            let show = |banner| {
+                let mut harness = window(data.path(), banner);
+                harness.state_mut().state.set_theme(theme);
+                harness.run_steps(3);
+                // Only the modern dialog has a title bar, so this proves which look was drawn.
+                let title = harness.query_by_label("Update Keeper Forge");
+                assert_eq!(title.is_some(), theme == Theme::Modern);
+                harness
+            };
+            let mut harness = show(Banner::offering(false));
+            harness.get_by_label("Close dialog").click();
+            harness.run_steps(3);
+            assert!(harness.query_by_label("Close dialog").is_none());
+            assert!(harness.state().update.waiting_offer());
+            assert_eq!(update::skipped_version(data.path()), None);
+
+            let harness = show(Banner::offering(true));
+            assert!(harness.query_by_label("Close dialog").is_none());
+        }
+    }
+
+    #[test]
     fn close_waits_for_running_work() {
         let mut app = AppState::load(None);
         app.busy = true;
@@ -579,7 +624,8 @@ mod tests {
                 }
             });
         harness.run_steps(4);
-        assert!(harness.get_by_label("Close").accesskit_node().is_disabled());
+        let close = harness.get_by_label("Close Keeper Forge");
+        assert!(close.accesskit_node().is_disabled());
     }
 
     #[test]
@@ -610,13 +656,13 @@ mod tests {
         let mut harness = window(data.path(), Banner::offering(false));
         harness.key_press(Key::Escape);
         harness.run_steps(3);
-        assert!(harness.query_by_label("Later").is_none());
+        assert!(harness.query_by_label("Close dialog").is_none());
         assert_eq!(update::skipped_version(data.path()), None);
 
         let mut harness = window(data.path(), Banner::offering(false));
         harness.get_by_label("Skip this version").click();
         harness.run_steps(3);
-        assert!(harness.query_by_label("Later").is_none());
+        assert!(harness.query_by_label("Close dialog").is_none());
         assert_eq!(
             update::skipped_version(data.path()).as_deref(),
             Some("0.5.0")

@@ -2,6 +2,7 @@
 //!
 //! The command line and the admin window both use this crate, so they behave the same.
 
+mod admin_password;
 mod error;
 mod file;
 mod hardware;
@@ -13,13 +14,15 @@ mod image;
 mod profile;
 mod registry;
 mod stick;
+mod stick_files;
 pub mod vault;
 mod wallpaper;
 
+pub use admin_password::HubSecret;
 pub use ck_base_image::{
     CatalogApp, Entry as CatalogEntry, Options as CreateOptions, Record as BaseRecord,
     Step as CreateStep, apps, catalog, create_base_image, detect_image, find as find_catalog_entry,
-    icons_dir, import_image, load_app_catalog, valid_package,
+    icons_dir, import_image, import_image_cancellable, load_app_catalog, valid_package,
 };
 pub use error::Error;
 pub use file::folder_of;
@@ -51,4 +54,8 @@ pub use profile::{
 };
 pub use registry::{CredentialScope, Registry, RegistryEntry};
 pub use stick::{local_now, make_stick_config};
+pub use stick_files::{
+    FILES_FOLDER, ProfileFile, StickFiles, add_file, capacity as files_capacity, copy_files,
+    remove_file, sanitise_name,
+};
 pub use wallpaper::{MAX_WALLPAPER_BYTES, Wallpaper, add_wallpaper, wallpaper_data_url};

@@ -110,8 +110,7 @@ impl Picker {
         }
         widgets::hint(
             ui,
-            "The standard contest apps are always installed. Apps you add here are installed \
-             from Ubuntu and make an image for your own use, not one to publish.",
+            "Added to the standard apps. Such an image is for your own use, not for publishing.",
         );
         if self.loading {
             widgets::hint(ui, &format!("{}\u{2026}", self.status));
@@ -209,12 +208,10 @@ impl Picker {
                                 widgets::hint(ui, &app.summary);
                             });
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                let text = if chosen { "Selected" } else { "Not selected" };
-                                let mut button = Btn::new(text).small();
-                                if chosen {
-                                    button = button.primary();
-                                }
-                                button.enabled(!locked).show(ui).clicked()
+                                let mut on = chosen;
+                                ui.add_enabled_ui(!locked, |ui| widgets::check(ui, &mut on, "Add"))
+                                    .inner
+                                    .changed()
                             })
                             .inner
                         })
@@ -231,9 +228,8 @@ impl Picker {
                 for package in extra {
                     ui.horizontal(|ui| {
                         widgets::strong(ui, &package);
-                        if Btn::new("Selected")
+                        if Btn::new("Remove")
                             .small()
-                            .primary()
                             .enabled(!locked)
                             .show(ui)
                             .clicked()

@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use ck_admin_core::{HUB_URL, Profile, ProfileSummary, add_wallpaper, folder_of};
+use ck_admin_core::{HUB_URL, Profile, ProfileSummary, add_wallpaper, copy_files, folder_of};
 use eframe::egui::{self, Ui};
 
 use crate::contest::forms::{self, Typed};
@@ -30,6 +30,7 @@ pub struct Screen {
     revision: Option<u64>,
     typed: Typed,
     picture: Picture,
+    files: super::files::Files,
     hub: Panel,
     /// The profiles on the Hub, listed when the admin signs in and after every save.
     /// None until the Hub has answered, so a failed request is not read as an empty list.
@@ -222,7 +223,14 @@ fn summary(profile: &Profile) -> Vec<(&'static str, String)> {
                 .end
                 .map_or_else(|| "Not set".to_owned(), |end| end.to_string()),
         ),
-        ("Team", or_dash(&s.team)),
+        (
+            "Team",
+            if s.team.trim().is_empty() {
+                "Left to the stick".to_owned()
+            } else {
+                s.team.trim().to_owned()
+            },
+        ),
         ("Site", or_dash(&s.site)),
         (
             "Wi-Fi",
@@ -445,6 +453,7 @@ impl Screen {
         self.follow(ui.ctx(), state);
         if state.profile.is_some() {
             widgets::card(ui, |ui| self.desktop(ui, state));
+            widgets::card(ui, |ui| self.files.show(ui, state));
         }
     }
 
@@ -549,19 +558,14 @@ impl Screen {
             return;
         };
         let (open, dismissed) = widgets::dialog(ctx, "profile-preview", 520.0, |ui| {
-            widgets::title(ui, &preview.entry.name);
+            let close = widgets::dialog_title(ui, &preview.entry.name);
             for (label, value) in &preview.lines {
                 ui.horizontal_top(|ui| {
                     ui.add_sized([150.0, 0.0], egui::Label::new(*label));
                     widgets::text(ui, value);
                 });
             }
-            ui.horizontal(|ui| {
-                let open = Btn::new("Open").primary().show(ui).clicked();
-                let close = Btn::new("Close").show(ui).clicked();
-                (open, close)
-            })
-            .inner
+            (Btn::new("Open").primary().show(ui).clicked(), close)
         });
         let (open, close) = open;
         if !(open || close || dismissed) {
@@ -620,7 +624,7 @@ impl Screen {
         let mut picked = None;
         let busy = self.hub.busy();
         let (close, dismissed) = widgets::dialog(ctx, "all-profiles", 640.0, |ui| {
-            widgets::title(ui, &format!("Saved profiles ({})", entries.len()));
+            let close = widgets::dialog_title(ui, &format!("Saved profiles ({})", entries.len()));
             let before = (self.search.clone(), self.kept);
             widgets::Input::new(&mut self.search)
                 .placeholder("Search profiles by name")
@@ -675,10 +679,8 @@ impl Screen {
                 {
                     self.rows_shown = limit + PAGE;
                 }
-            } else if !matching.is_empty() {
-                widgets::hint(ui, &format!("{} shown.", matching.len()));
             }
-            Btn::new("Close").show(ui).clicked()
+            close
         });
         if close || dismissed {
             self.viewing_all = false;
@@ -713,7 +715,6 @@ impl Screen {
                     }
                 });
             });
-            widgets::hint(ui, "Open a saved profile, preview it, or delete it.");
             if entries.is_empty() {
                 let text = if state.hub_email.is_some() {
                     "There are no saved profiles yet. Save this one and it will be listed here."
@@ -955,6 +956,14 @@ impl Screen {
                 .clone_into(&mut self.failure);
             return;
         }
+        // Files go first as well, for the same reason.
+        if let (Some(old), Some(profile), None) =
+            (&state.profile_path, &state.profile, &state.blocked)
+            && let Err(error) = copy_files(old, path, &profile.files)
+        {
+            self.failure = error.to_string();
+            return;
+        }
         // The picture goes first: if it cannot be copied, the editor stays on the old file, which
         // has it. Nothing is copied while saving is blocked.
         let mut before = None;
@@ -1007,6 +1016,16 @@ impl Screen {
         });
         match crate::folder::save_in(data, profile, wallpaper.as_deref()) {
             Ok((path, saved)) => {
+                // The files lie beside the file the profile was opened from: they go along.
+                if let Some(old) = &state.profile_path
+                    && let Err(error) = copy_files(old, &path, &saved.files)
+                {
+                    self.failure = error.to_string();
+                    // The folder was made just now by this save, so nothing else is in it. A
+                    // profile without its files must not be left to be opened later.
+                    let _ = std::fs::remove_dir_all(folder_of(&path));
+                    return;
+                }
                 self.status = format!("Saved {}", path.display());
                 // The wallpaper of the copy may have another name than the one the editor had.
                 state.use_profile(saved, Some(path));
@@ -1049,7 +1068,8 @@ mod tests {
                 .find(|(l, _)| *l == label)
                 .map(|(_, v)| v.as_str())
         };
-        assert_eq!(get("Team"), Some("\u{2014}"));
+        assert_eq!(get("Team"), Some("Left to the stick"));
+        assert_eq!(get("Site"), Some("\u{2014}"));
         assert_eq!(get("Screen recording"), Some("Off"));
         assert_eq!(get("Platform"), Some("Other"));
         assert_eq!(get("Wi-Fi"), Some("none"));
@@ -1192,6 +1212,45 @@ mod tests {
         assert_eq!(screen.failure, "");
         assert!(free.path().join("wallpaper.png").is_file());
         assert!(!state.is_unsaved());
+    }
+
+    #[test]
+    fn save_as_takes_the_files_along_and_replaces_no_other() {
+        let (data, mut state, mut screen) = sample();
+        let ctx = egui::Context::default();
+        let source = data.path().join("handout.pdf");
+        std::fs::write(&source, b"%PDF").expect("source");
+        let first = state.save_profile().expect("saved");
+        ck_admin_core::add_file(
+            &first,
+            state.profile.as_mut().expect("profile"),
+            &source,
+            ck_protocol::FileTarget::Desktop,
+            1024,
+        )
+        .expect("added");
+        screen.poll(&ctx, &mut state);
+
+        let free = tempfile::tempdir().expect("folder");
+        screen.save_as(&mut state, &free.path().join("contest-profile.json"));
+        assert_eq!(screen.failure, "");
+        assert_eq!(
+            std::fs::read(free.path().join("files/handout.pdf")).expect("copied"),
+            b"%PDF"
+        );
+
+        // A folder with another profile's file of that name is refused, and the editor stays put.
+        let other = tempfile::tempdir().expect("folder");
+        std::fs::create_dir(other.path().join("files")).expect("files");
+        std::fs::write(other.path().join("files/handout.pdf"), b"theirs").expect("theirs");
+        let before = state.profile_path.clone();
+        screen.save_as(&mut state, &other.path().join("contest-profile.json"));
+        assert!(
+            screen.failure.contains("different file"),
+            "{}",
+            screen.failure
+        );
+        assert_eq!(state.profile_path, before);
     }
 
     #[test]

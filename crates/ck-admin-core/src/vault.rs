@@ -9,7 +9,7 @@ mod store {
     use super::HubSession;
 
     fn entry() -> Option<keyring::Entry> {
-        keyring::Entry::new("Keeper Forge", "hub-session").ok()
+        keyring::Entry::new("Keeper Forge", &super::account(crate::HUB_URL)).ok()
     }
 
     pub fn save(session: &HubSession) {
@@ -50,6 +50,13 @@ mod store {
 }
 
 use std::sync::Mutex;
+
+/// The vault entry of one Hub. A develop build and a release share the computer's vault, and a
+/// session must never be sent to a Hub other than the one that gave it.
+#[cfg(any(windows, target_os = "macos", test))]
+fn account(hub: &str) -> String {
+    format!("hub-session {hub}")
+}
 
 /// What this run knows of the saved session: not asked yet (`None`), or the answer of the vault, as
 /// the account and the secret. Asking the macOS Keychain shows a permission question for each read
@@ -108,6 +115,14 @@ mod tests {
             assert_eq!(session.expect("session").email, "a@b.c");
         }
         assert_eq!(asked, 1);
+    }
+
+    #[test]
+    fn each_hub_has_its_own_entry() {
+        assert_ne!(
+            account("https://hub.contestkeeper.com"),
+            account("https://hub.dev.contestkeeper.com")
+        );
     }
 
     #[test]

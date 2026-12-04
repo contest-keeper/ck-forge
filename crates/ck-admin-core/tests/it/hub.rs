@@ -85,6 +85,8 @@ fn me() -> String {
 }
 
 mod hub_images {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
     use super::{fake_hub, reply};
     use ck_admin_core::{
         HubImageStep, HubSession, download_hub_image, list_hub_images, prepare_hub_image_download,
@@ -140,9 +142,14 @@ mod hub_images {
         let dir = TempDir::new().expect("dir");
         let out = dir.path().join("base.img");
         let mut stages = Vec::new();
-        download_hub_image(download, &out, |step, done, total| {
-            stages.push((step, done, total));
-        })
+        download_hub_image(
+            download,
+            &out,
+            &AtomicBool::new(false),
+            |step, done, total| {
+                stages.push((step, done, total));
+            },
+        )
         .expect("verified image");
         assert_eq!(std::fs::read(&out).expect("raw image"), b"abc");
         assert_eq!(dir.path().read_dir().expect("files").count(), 1);
@@ -174,6 +181,33 @@ mod hub_images {
         assert!(seen[0].starts_with(&format!("GET {BLOB_PATH} HTTP/1.1")));
         assert!(!seen[0].to_ascii_lowercase().contains("authorization:"));
         assert!(!seen[0].to_ascii_lowercase().contains("cookie:"));
+    }
+
+    #[test]
+    fn a_cancel_during_either_step_leaves_nothing_behind() {
+        for at in [HubImageStep::Download, HubImageStep::Import] {
+            let (blob, _) = fake_hub(vec![archive_reply("200 OK", "")]);
+            let list = catalogue(PATH, ARCHIVE.len(), &ck_crypto::sha256_hex(ARCHIVE));
+            let location = format!("Location: {blob}{BLOB_PATH}\r\n");
+            let (hub, _) = fake_hub(vec![list, reply("302 Found", &location, "")]);
+            let download = prepare_hub_image_download(&hub, &session(), "keeper-os-fixture")
+                .expect("location");
+            let dir = TempDir::new().expect("dir");
+            let cancel = AtomicBool::new(false);
+            let error = download_hub_image(
+                download,
+                &dir.path().join("base.img"),
+                &cancel,
+                |step, _, _| {
+                    if step == at {
+                        cancel.store(true, Ordering::Relaxed);
+                    }
+                },
+            )
+            .unwrap_err();
+            assert_eq!(error.to_string(), "The download was cancelled.");
+            assert_eq!(dir.path().read_dir().expect("files").count(), 0);
+        }
     }
 
     #[test]
@@ -224,7 +258,8 @@ mod hub_images {
                 .expect("location");
             let dir = TempDir::new().expect("dir");
             let out = dir.path().join("base.img");
-            let error = download_hub_image(download, &out, |_, _, _| {}).unwrap_err();
+            let error = download_hub_image(download, &out, &AtomicBool::new(false), |_, _, _| {})
+                .unwrap_err();
             assert!(!error.to_string().contains("fixture-signed-value"));
             if status == "302 Found" {
                 assert!(error.to_string().contains("storage returned HTTP 302"));
@@ -792,6 +827,8 @@ mod profiles {
         replies.push(reply("200 OK", "", "PNGBYTES"));
         replies.push(profile_reply("../w.png"));
         replies.push(reply("200 OK", "", "PNGBYTES"));
+        replies.push(profile_reply("Contest-Profile.json."));
+        replies.push(reply("200 OK", "", "PNGBYTES"));
         let (hub, _handle) = fake_hub(replies);
         let session = paired(&hub);
 
@@ -809,7 +846,30 @@ mod profiles {
 
         assert!(load_hub_profile(&hub, &session, "p1", dir.path()).is_err());
         assert!(!dir.path().join("w.png").exists());
+        assert!(load_hub_profile(&hub, &session, "p1", dir.path()).is_err());
+        assert_eq!(Profile::load(&loaded.path).expect("kept").name, "Round");
         assert!(load_hub_profile(&hub, &session, "../p1", dir.path()).is_err());
+    }
+
+    #[test]
+    fn a_saved_profile_that_cannot_be_read_is_not_replaced_by_the_hub_one() {
+        let settings = serde_json::to_value(&Profile::template().settings).expect("json");
+        let mut replies = signed_in_replies();
+        replies.push(reply(
+            "200 OK",
+            "",
+            &format!(r#"{{"id":"p1","name":"Round","settings":{settings}}}"#),
+        ));
+        let (hub, _handle) = fake_hub(replies);
+        let session = paired(&hub);
+        let dir = tempfile::TempDir::new().expect("dir");
+        let path = dir.path().join("p1").join("contest-profile.json");
+        std::fs::create_dir(dir.path().join("p1")).expect("folder");
+        // The list of local files is only in this file: the Hub cannot give it back.
+        std::fs::write(&path, "{ cut off").expect("damaged");
+
+        assert!(load_hub_profile(&hub, &session, "p1", dir.path()).is_err());
+        assert_eq!(std::fs::read(&path).expect("kept"), b"{ cut off");
     }
 
     #[test]

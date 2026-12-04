@@ -3,6 +3,7 @@
 use std::fs::File;
 use std::io::{self, Read, Seek, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
@@ -23,6 +24,39 @@ pub fn import_image(
     sha256: &str,
     progress: impl FnMut(u64, u64),
 ) -> Result<(), Error> {
+    import_image_cancellable(archive, out, sha256, &AtomicBool::new(false), progress)
+}
+
+/// Like [`import_image`], but stops with [`Error::Cancelled`] soon after `cancel` is set. Nothing
+/// is left at `out` then.
+///
+/// # Errors
+/// [`Error::Cancelled`], or any error of [`import_image`].
+pub fn import_image_cancellable(
+    archive: &Path,
+    out: &Path,
+    sha256: &str,
+    cancel: &AtomicBool,
+    progress: impl FnMut(u64, u64),
+) -> Result<(), Error> {
+    import(archive, out, sha256, cancel, progress).map_err(|error| {
+        // A cancel arrives here as a failed read, whatever step it interrupted. With a file at
+        // `out` the error is real and is kept: it was there before, or flushing its folder failed.
+        if cancel.load(Ordering::Relaxed) && !out.exists() {
+            Error::Cancelled
+        } else {
+            error
+        }
+    })
+}
+
+fn import(
+    archive: &Path,
+    out: &Path,
+    sha256: &str,
+    cancel: &AtomicBool,
+    progress: impl FnMut(u64, u64),
+) -> Result<(), Error> {
     let sha256 = sha256.trim();
     if sha256.len() != 64 || !sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(Error::InvalidChecksum);
@@ -41,6 +75,7 @@ pub fn import_image(
         hash: Sha256::new(),
         done: 0,
         total: total.saturating_mul(2),
+        cancel,
         progress,
     };
     // Reject a bad download before it can consume any space in the destination folder.
@@ -70,6 +105,10 @@ pub fn import_image(
         .as_file()
         .sync_all()
         .map_err(|e| Error::io("flushing the verified image", e))?;
+    // A cancel during that flush, which can be long, must still publish nothing.
+    if cancel.load(Ordering::Relaxed) {
+        return Err(Error::Cancelled);
+    }
     temporary
         .persist_noclobber(out)
         .map_err(|err| match err.error.kind() {
@@ -101,7 +140,8 @@ fn expand_image(reader: &mut impl Read, out: &mut impl Write, limit: u64) -> Res
     Ok(())
 }
 
-struct ArchiveReader<F> {
+struct ArchiveReader<'a, F> {
+    cancel: &'a AtomicBool,
     file: File,
     hash: Sha256,
     done: u64,
@@ -109,7 +149,7 @@ struct ArchiveReader<F> {
     progress: F,
 }
 
-impl<F> ArchiveReader<F> {
+impl<F> ArchiveReader<'_, F> {
     fn verify_checksum(&mut self, expected: &str) -> Result<(), Error> {
         let actual = hex(&std::mem::take(&mut self.hash).finalize());
         if !expected.eq_ignore_ascii_case(&actual) {
@@ -122,8 +162,12 @@ impl<F> ArchiveReader<F> {
     }
 }
 
-impl<F: FnMut(u64, u64)> Read for ArchiveReader<F> {
+impl<F: FnMut(u64, u64)> Read for ArchiveReader<'_, F> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        if self.cancel.load(Ordering::Relaxed) {
+            // Not `ErrorKind::Interrupted`, which `io::copy` retries for ever.
+            return Err(io::Error::other("cancelled"));
+        }
         let count = self.file.read(buffer)?;
         if count > 0 {
             self.hash.update(&buffer[..count]);

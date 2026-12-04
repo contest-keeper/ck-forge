@@ -8,6 +8,7 @@ use time::{OffsetDateTime, UtcOffset};
 use crate::error::Error;
 use crate::file::{read_json, write_json_atomically};
 use crate::registry::CredentialScope;
+use crate::stick_files::ProfileFile;
 
 const DEFAULT_BOOKMARKS: [(&str, &str); 1] = [("C++ reference", "https://en.cppreference.com")];
 
@@ -18,7 +19,8 @@ const DEFAULT_ALLOWED_DOMAINS: [&str; 1] = [".cppreference.com"];
 /// judge does not load. They only serve that check: no search, no code, no answers.
 pub const ALWAYS_ALLOWED_DOMAINS: [&str; 2] = ["challenges.cloudflare.com", ".hcaptcha.com"];
 
-/// What a blank team or site becomes on a stick, so the computer name is never empty.
+/// What a blank team or site becomes on a stick, so the computer name is never empty. The team one
+/// is the protocol's default, which an image with the first-start question reads as "ask".
 const DEFAULT_TEAM: &str = "default team";
 const DEFAULT_SITE: &str = "default site";
 
@@ -226,6 +228,10 @@ pub struct Profile {
     pub stick_key_window: Option<StickKeyWindow>,
     #[serde(default, skip_serializing_if = "ContestBookmark::is_default")]
     pub contest_bookmark: ContestBookmark,
+    /// Files for the contestant's Desktop or Documents. They are kept beside the profile file and
+    /// stay on this computer: the Hub's copy of a profile does not carry them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<ProfileFile>,
 }
 
 impl Profile {
@@ -255,6 +261,7 @@ impl Profile {
             hub_id: None,
             stick_key_window: None,
             contest_bookmark: ContestBookmark::default(),
+            files: Vec::new(),
         }
     }
 

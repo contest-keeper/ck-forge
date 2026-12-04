@@ -21,8 +21,8 @@ provision() {
   apt-get install -y --no-install-recommends \
     xubuntu-core lightdm lightdm-gtk-greeter \
     build-essential gdb python3 python3-pip openjdk-21-jdk \
-    codeblocks geany vim nano \
-    squid-openssl nftables ffmpeg libnotify-bin network-manager \
+    codeblocks vim nano \
+    squid-openssl nftables ffmpeg libnotify-bin network-manager webp-pixbuf-loader \
     curl ca-certificates software-properties-common unzip
 
   # Ubuntu's Firefox is a snap, which needs the snap store; the Mozilla team's deb does not.
