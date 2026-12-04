@@ -511,3 +511,68 @@ fn a_linked_files_folder_is_never_followed() {
     ));
     assert_eq!(fs::read(outside.join("a.txt")).expect("kept"), b"not mine");
 }
+
+#[test]
+fn a_copy_that_another_profile_uses_is_kept() {
+    let (dir, path, mut first) = workspace();
+    add(&dir, &path, &mut first, "a.txt", b"x").expect("add");
+    first.save(&path).expect("first");
+    // "Save as" in the same folder.
+    let other = path.with_file_name("other.json");
+    let mut second = first.clone();
+    second.save(&other).expect("second");
+    let copy = path.with_file_name("files").join("a.txt");
+
+    remove_file(&other, &mut second, "a.txt").expect("remove");
+    second.save(&other).expect("second");
+    assert_eq!(second.files.len(), 0);
+    assert_eq!(fs::read(&copy).expect("the first profile's file"), b"x");
+
+    assert!(add(&dir, &other, &mut second, "a.txt", b"y").is_err());
+    assert_eq!(fs::read(&copy).expect("never replaced"), b"x");
+    add(&dir, &other, &mut second, "a.txt", b"x").expect("the same file again");
+    remove_file(&other, &mut second, "a.txt").expect("remove");
+
+    // The last profile that lists it takes the copy along.
+    remove_file(&path, &mut first, "a.txt").expect("remove");
+    assert!(!copy.exists());
+}
+
+#[test]
+fn a_new_set_of_files_fits_where_the_old_one_was() {
+    let dir = TempDir::new().expect("temp dir");
+    let image = crate::support::make_image_with_config(&dir, "stick.img");
+    let (workdir, path, mut profile) = workspace();
+    let size = |megabytes: u64| vec![1; usize::try_from(megabytes * MB).expect("fits")];
+    add(&workdir, &path, &mut profile, "small.bin", &size(1)).expect("add");
+    add(&workdir, &path, &mut profile, "large.bin", &size(9)).expect("add");
+    StickFiles::read(&path, &profile, MAX_STICK_FILES_TOTAL_BYTES)
+        .expect("read")
+        .write_to(&image)
+        .expect("first set");
+
+    for name in ["small.bin", "large.bin"] {
+        remove_file(&path, &mut profile, name).expect("remove");
+    }
+    add(&workdir, &path, &mut profile, "new.bin", &size(10)).expect("add");
+    StickFiles::read(&path, &profile, MAX_STICK_FILES_TOTAL_BYTES)
+        .expect("read")
+        .write_to(&image)
+        .expect("second set");
+    assert_eq!(
+        ck_image::read_config_file(&image, "file-1")
+            .expect("file-1")
+            .len() as u64,
+        10 * MB
+    );
+}
+
+// Windows does not allow a backslash in a file name.
+#[cfg(unix)]
+#[test]
+fn a_backslash_in_a_file_name_is_not_a_folder() {
+    let (dir, path, mut profile) = workspace();
+    add(&dir, &path, &mut profile, "b.txt", b"x").expect("add");
+    let name = add(&dir, &path, &mut profile, "a\\b.txt", b"y").expect("add");
+    assert_eq!(name, "a_b.txt");
+}
