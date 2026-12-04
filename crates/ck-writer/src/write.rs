@@ -43,10 +43,9 @@ pub fn disk_path(number: u32) -> PathBuf {
 /// Copies `image` to `target`, then reads `target` back and compares. Returns the image's SHA-256
 /// as hex. `progress` gets the phase, the bytes done and the total.
 ///
-/// `target` can be a device (see [`disk_path`]), which must already be prepared by
-/// [`crate::prepare_disk`], or a file, which is created if it does not exist. The last block is
-/// padded to a whole sector. A device may be larger than the image; only the image's bytes are
-/// written and checked. `image` can be a thin image, see [`crate::thin`].
+/// `target` is a file, which is created if it does not exist; a device is refused, because disks
+/// go through [`write_disk_images`]. The last block is padded to a whole sector. `image` can be a
+/// thin image, see [`crate::thin`].
 pub fn write_image(
     image: &Path,
     target: &Path,
@@ -185,6 +184,14 @@ fn write_targets(
             .open(target)
         {
             Ok(mut out) => {
+                // The opened handle, not the path: a link swapped in after the caller looked would
+                // lead a file write onto a raw disk, past every disk check.
+                if disks.is_none() && !out.metadata().is_ok_and(|meta| meta.is_file()) {
+                    let context = format!("opening {} for writing", target.display());
+                    let why = io::Error::other("This is not a regular file.");
+                    results[index] = Some(Err(Error::io(context, why)));
+                    continue;
+                }
                 let compare = holds_the_image(&mut out, &tail, head_len, total);
                 // The probe moved the file; writing starts at its beginning.
                 match out.rewind() {
