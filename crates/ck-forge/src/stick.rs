@@ -180,7 +180,13 @@ fn stick_write(
 /// Whether `path` names a device: `\\.\PhysicalDrive0`, a volume such as `\\.\E:` or `/dev/disk0`.
 fn is_device(path: &Path) -> bool {
     let text = path.to_string_lossy().replace('/', r"\").to_lowercase();
-    text.starts_with(r"\\.\") || text.starts_with(r"\dev\") || text.contains("physicaldrive")
+    // Behind `\\?\` only a drive letter or a share leads to a file; the rest names devices.
+    if let Some(rest) = text.strip_prefix(r"\\?\") {
+        return !(rest.starts_with(r"unc\") || rest.get(1..3) == Some(r":\"));
+    }
+    [r"\\.\", r"\??\", r"\dev\"]
+        .iter()
+        .any(|prefix| text.starts_with(prefix))
 }
 
 #[cfg(test)]
@@ -194,11 +200,19 @@ mod device_tests {
             "//./PhysicalDrive1",
             r"\\?\PhysicalDrive0",
             r"\\.\E:",
+            r"\\?\GLOBALROOT\Device\Harddisk0\Partition0",
+            r"\??\PhysicalDrive0",
             "/dev/rdisk0",
         ] {
             assert!(is_device(Path::new(device)), "{device}");
         }
-        for file in ["copy.img", r"C:\work\copy.img", "/home/a/dev/copy.img"] {
+        for file in [
+            "copy.img",
+            r"C:\work\copy.img",
+            r"\\?\C:\work\copy.img",
+            "./physicaldrive-backup.img",
+            "/home/a/dev/copy.img",
+        ] {
             assert!(!is_device(Path::new(file)), "{file}");
         }
     }
