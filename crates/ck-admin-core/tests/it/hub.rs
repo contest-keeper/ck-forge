@@ -827,6 +827,8 @@ mod profiles {
         replies.push(reply("200 OK", "", "PNGBYTES"));
         replies.push(profile_reply("../w.png"));
         replies.push(reply("200 OK", "", "PNGBYTES"));
+        replies.push(profile_reply("Contest-Profile.json."));
+        replies.push(reply("200 OK", "", "PNGBYTES"));
         let (hub, _handle) = fake_hub(replies);
         let session = paired(&hub);
 
@@ -844,6 +846,8 @@ mod profiles {
 
         assert!(load_hub_profile(&hub, &session, "p1", dir.path()).is_err());
         assert!(!dir.path().join("w.png").exists());
+        assert!(load_hub_profile(&hub, &session, "p1", dir.path()).is_err());
+        assert_eq!(Profile::load(&loaded.path).expect("kept").name, "Round");
         assert!(load_hub_profile(&hub, &session, "../p1", dir.path()).is_err());
     }
 

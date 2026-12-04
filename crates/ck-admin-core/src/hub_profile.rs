@@ -18,6 +18,8 @@ pub const HUB_URL: &str = match option_env!("CK_HUB_URL") {
     None => "https://hub.dev.contestkeeper.com",
 };
 
+const PROFILE_FILE: &str = "contest-profile.json";
+
 /// A profile saved from the Hub, and the file it was saved to.
 #[derive(Debug)]
 pub struct LoadedProfile {
@@ -47,12 +49,25 @@ pub fn load_hub_profile(
             e,
         )
     })?;
+    let path = folder.join(PROFILE_FILE);
+    // The Hub does not keep the files, so the ones already added on this computer stay.
+    // The old profile may no longer pass the checks, and its list must survive the overwrite: the
+    // copies would stay behind with no way to add the same name again. So a file that cannot be
+    // read is not overwritten.
+    let files = read_json::<Profile>(&path)?
+        .map(|old| old.files)
+        .unwrap_or_default();
     let mut settings = remote.settings;
     if let Some(wallpaper) = &remote.wallpaper {
         // A name with a path in it would write outside the profile's folder.
         if wallpaper.name.is_empty()
             || wallpaper.name.contains(['/', '\\', ':'])
             || wallpaper.name == ".."
+            // It would replace the profile. Windows ignores case and trailing dots and spaces.
+            || wallpaper
+                .name
+                .trim_end_matches(['.', ' '])
+                .eq_ignore_ascii_case(PROFILE_FILE)
         {
             return Err(Error::Hub(
                 "The Hub provided a wallpaper name that is not a file name.".to_owned(),
@@ -67,14 +82,6 @@ pub fn load_hub_profile(
             )
         })?;
     }
-    let path = folder.join("contest-profile.json");
-    // The Hub does not keep the files, so the ones already added on this computer stay.
-    // The old profile may no longer pass the checks, and its list must survive the overwrite: the
-    // copies would stay behind with no way to add the same name again. So a file that cannot be
-    // read is not overwritten.
-    let files = read_json::<Profile>(&path)?
-        .map(|old| old.files)
-        .unwrap_or_default();
     let profile = Profile {
         name: remote.name,
         settings,
