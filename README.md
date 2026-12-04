@@ -142,6 +142,7 @@ computer runs from. Making a base image, thin images and writing several sticks 
 
 ## Security and privacy
 
+- Contact for privacy, security, legal matters and abuse: [support@contestkeeper.com](mailto:support@contestkeeper.com).
 - The registry file next to a profile holds the sticks' secrets. Keep it private; on Windows it takes the
   folder's permissions.
 - A kept Hub sign-in goes into the operating system's credential vault, never into a file.
