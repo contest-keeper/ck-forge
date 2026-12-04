@@ -21,7 +21,6 @@ use crate::widgets::{self, Btn, Tone};
 const CHECK_EVERY: Duration = Duration::from_secs(5 * 60);
 /// How long a build that was put off stays quiet, so the frequent checks do not nag.
 const ASK_AGAIN_AFTER: Duration = Duration::from_secs(6 * 60 * 60);
-const RELEASES: &str = "https://github.com/contest-keeper/ck-forge/releases/tag/v";
 
 /// What a worker thread reports.
 enum Event {
@@ -230,8 +229,7 @@ impl Banner {
         let can_put_off = !matches!(self.state, State::Downloading(..));
         match act.or((escape && can_put_off).then_some(Act::Later)) {
             Some(Act::Notes) => {
-                // The page names only the version, which was read as a version number.
-                let _ = open::that(format!("{RELEASES}{}", update.version));
+                let _ = open::that(update.notes_page());
             }
             Some(Act::Skip) => {
                 if !update.mandatory {
