@@ -148,7 +148,7 @@ computer runs from. Making a base image, thin images and writing several sticks 
 - The window runs without administrator rights; only the write asks for them. Only USB disks are written,
   never the disk the computer runs from.
 - Sticks record the screen and report logins and submissions: see
-  [ck-os](https://github.com/contest-keeper/ck-os#security-and-privacy) before using them with contestants.
+  [ck-os](https://github.com/contest-keeper/ck-os/blob/develop/README.md#security-and-privacy) before using them with contestants.
 
 ## Troubleshooting
 
@@ -156,7 +156,7 @@ computer runs from. Making a base image, thin images and writing several sticks 
 |---|---|
 | Windows or macOS refuses to start it | The files are not code-signed yet: see [Download](#download). |
 | A disk is not offered | Only external USB disks are listed. `ck-forge stick list` says which may be written. |
-| A stick is missing in the Hub | Sign in and use **Add sticks to Hub**, or `ck-forge registry push`. |
+| A stick is missing in the Hub | Sign in and use **Add sticks to Hub**, or `ck-forge registry push --hub <address> --user <you>` (add `--registry <file>` for another registry file). |
 | Added files do not show on the stick | They need a recent Keeper OS image. |
 
 ## Known limits
