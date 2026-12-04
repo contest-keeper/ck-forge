@@ -4,6 +4,7 @@
 //! the format `chpasswd -e` takes, and never writes the password itself to a file or a message.
 
 use serde::Deserialize;
+use sha_crypt::password_hash::try_generate_salt;
 use sha_crypt::{PasswordHasher, ShaCrypt};
 
 use crate::error::Error;
@@ -24,10 +25,14 @@ impl HubSecret {
     /// # Errors
     /// [`Error::Hub`] when the system has no random numbers for the salt.
     pub fn hash(&self) -> Result<String, Error> {
+        let failed = || Error::Hub("The admin password could not be hashed.".into());
+        let salt = try_generate_salt().map_err(|_| failed())?;
+        // The stick's `crypt` reads at most 16 salt characters and then refuses the password if the
+        // hash holds more. 12 bytes encode to exactly 16.
         ShaCrypt::SHA512
-            .hash_password(self.0.as_bytes())
+            .hash_password_with_salt(self.0.as_bytes(), &salt[..12])
             .map(|hash| hash.as_str().to_owned())
-            .map_err(|_| Error::Hub("The admin password could not be hashed.".into()))
+            .map_err(|_| failed())
     }
 }
 
@@ -52,6 +57,9 @@ mod tests {
         let secret = HubSecret::new(PASSWORD);
         let hash = secret.hash().unwrap();
         assert!(hash.starts_with("$6$"));
+        // `$6$rounds=N$salt$hash`: a longer salt verifies here and never on the stick.
+        let salt = hash.rsplit('$').nth(1).unwrap();
+        assert_eq!(salt.len(), 16, "{hash}");
         assert!(!hash.contains(PASSWORD));
         ShaCrypt::SHA512
             .verify_password(PASSWORD.as_bytes(), hash.as_str())
