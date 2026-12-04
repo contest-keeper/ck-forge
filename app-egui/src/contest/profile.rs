@@ -242,6 +242,15 @@ fn summary(profile: &Profile) -> Vec<(&'static str, String)> {
         ("Screen recording", format!("{:?}", s.recording.mode)),
         ("Allowed sites", s.network.allowed_domains.len().to_string()),
         ("Bookmarks", or_dash(&bookmarks.join(", "))),
+        (
+            "Contestant sign-in",
+            match s.identity_required {
+                ck_protocol::IdentityRequired::Name => "Name",
+                ck_protocol::IdentityRequired::Team => "Team name",
+                _ => "Not asked",
+            }
+            .to_owned(),
+        ),
         ("Bluetooth", yes(s.block_bluetooth)),
         ("Other USB storage", yes(s.block_usb_storage)),
         (
@@ -1074,6 +1083,7 @@ mod tests {
         assert_eq!(get("Platform"), Some("Other"));
         assert_eq!(get("Wi-Fi"), Some("none"));
         assert_eq!(get("Other Wi-Fi networks"), Some("Blocked"));
+        assert_eq!(get("Contestant sign-in"), Some("Not asked"));
     }
 
     fn picture(path: &Path, shade: u8) {
