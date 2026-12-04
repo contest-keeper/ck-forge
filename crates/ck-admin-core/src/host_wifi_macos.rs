@@ -57,8 +57,7 @@ fn connected(json: &str) -> Result<(String, bool), String> {
     // Since macOS 14 the name is hidden from programs that may not use Location.
     if ssid == "<redacted>" || ssid.is_empty() {
         return Err(
-            "macOS hides the network name. Please turn on Location Services for \
-                    Forge (System Settings, Privacy & Security), then try again."
+            "macOS hides the network name from Forge (Location Services may be off). Please \n                    type the network name instead."
                 .to_owned(),
         );
     }
