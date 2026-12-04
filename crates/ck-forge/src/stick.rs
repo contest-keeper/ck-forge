@@ -75,6 +75,13 @@ fn stick_write(
     control: &Control<'_>,
     failed_targets: &mut Vec<usize>,
 ) -> Result<String, Error> {
+    // `--to` skips every disk check, so a raw disk named there would be overwritten whatever it is.
+    if let Some(device) = to.iter().find(|path| is_device(path)) {
+        return Err(Error::io(
+            format!("--to {}", device.display()),
+            io::Error::other("This is a device, not a file. Please name a disk with --disk."),
+        ));
+    }
     let count = disks.len().max(to.len());
     let images = images_for(images, count)?;
     // Before anything is erased: the images must fit together, and a base that moved is found now.
@@ -164,6 +171,33 @@ fn stick_write(
         );
     }
     Ok(text)
+}
+
+/// Whether `path` names a device: `\\.\PhysicalDrive0`, a volume such as `\\.\E:` or `/dev/disk0`.
+fn is_device(path: &Path) -> bool {
+    let text = path.to_string_lossy().replace('/', r"\").to_lowercase();
+    text.starts_with(r"\\.\") || text.starts_with(r"\dev\") || text.contains("physicaldrive")
+}
+
+#[cfg(test)]
+mod device_tests {
+    use super::*;
+
+    #[test]
+    fn a_device_is_never_taken_for_a_file_target() {
+        for device in [
+            r"\\.\PhysicalDrive0",
+            "//./PhysicalDrive1",
+            r"\\?\PhysicalDrive0",
+            r"\\.\E:",
+            "/dev/rdisk0",
+        ] {
+            assert!(is_device(Path::new(device)), "{device}");
+        }
+        for file in ["copy.img", r"C:\work\copy.img", "/home/a/dev/copy.img"] {
+            assert!(!is_device(Path::new(file)), "{file}");
+        }
+    }
 }
 
 fn format_write_failures(failures: &[String], total: usize, succeeded: &str) -> String {

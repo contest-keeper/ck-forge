@@ -5,6 +5,7 @@
 //! Wi-Fi password is inside the images, never on its command line or in a file of its own.
 
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "macos")]
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
@@ -914,7 +915,7 @@ fn shell_line(exe: &Path, arguments: &[String]) -> String {
 /// a file name: they travel in environment variables or as separate arguments.
 #[cfg(windows)]
 fn start_elevated(exe: &Path, arguments: &[String]) -> Result<std::process::Child, String> {
-    let mut powershell = Command::new("powershell.exe");
+    let mut powershell = ck_writer::powershell_command();
     powershell
         .args([
             "-NoProfile",

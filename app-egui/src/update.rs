@@ -305,7 +305,7 @@ fn install_and_restart(setup: &Path) -> Result<(), String> {
     let script = "Start-Sleep -Seconds 2; \
         Start-Process -FilePath $env:CK_SETUP -ArgumentList '/S' -Verb RunAs -Wait; \
         Start-Process -FilePath $env:CK_APP";
-    let mut powershell = Command::new("powershell.exe");
+    let mut powershell = ck_writer::powershell_command();
     powershell
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
         .env("CK_SETUP", setup)
