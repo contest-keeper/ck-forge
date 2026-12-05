@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.5.0](https://github.com/contest-keeper/ck-forge/compare/v0.4.3...v0.5.0) (2026-12-05)
+
+
+### Features
+
+* add the contestant sign-in setting to the profile ([#216](https://github.com/contest-keeper/ck-forge/issues/216)) ([73fe1ac](https://github.com/contest-keeper/ck-forge/commit/73fe1acd0c821740a4db24c6915261b7d966fe89))
+* pick a Wi-Fi network from this Mac and cancel the Location wait ([#221](https://github.com/contest-keeper/ck-forge/issues/221)) ([a7b4fe8](https://github.com/contest-keeper/ck-forge/commit/a7b4fe8ad41a98a055ab6128f0cf090f440434fc))
+* tidy the contest page and preview hub profiles without downloading ([#220](https://github.com/contest-keeper/ck-forge/issues/220)) ([070d2e2](https://github.com/contest-keeper/ck-forge/commit/070d2e2034481f80d9a1fc8ad4ddad6bd28298e1))
+
+
+### Bug Fixes
+
+* ask for location access and read the wi-fi name through corewlan on macos ([#218](https://github.com/contest-keeper/ck-forge/issues/218)) ([4351156](https://github.com/contest-keeper/ck-forge/commit/4351156e6280341e47289abd351c34735e0426a5))
+* call the settings menu row and panel Settings ([#219](https://github.com/contest-keeper/ck-forge/issues/219)) ([cec4983](https://github.com/contest-keeper/ck-forge/commit/cec4983c735bfd33061657afe67d3fd1674d566e))
+* find the connected wi-fi network and its password on macos ([#215](https://github.com/contest-keeper/ck-forge/issues/215)) ([6e913bb](https://github.com/contest-keeper/ck-forge/commit/6e913bbe72f314b37a924c0f2d8ad13d24a4c0f5))
+
 ## [0.4.3](https://github.com/contest-keeper/ck-forge/compare/v0.4.2...v0.4.3) (2026-12-04)
 
 
