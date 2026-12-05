@@ -103,7 +103,10 @@ if [ -n "${CK_APPLE_CERT_P12_BASE64:-}" ]; then
   security unlock-keychain -p ck "$keychain"
   security import "$keys/cert.p12" -P "$CK_APPLE_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
   security set-key-partition-list -S apple-tool:,apple: -s -k ck "$keychain" >/dev/null
-  security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+  # Put the new keychain first and keep the others: the list is not restored afterwards.
+  chain=("$keychain")
+  while IFS= read -r known; do chain+=("$known"); done < <(security list-keychains -d user | sed 's/^ *"//; s/"$//')
+  security list-keychains -d user -s "${chain[@]}"
   identity=$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"\(Developer ID Application:[^"]*\)".*/\1/p' | head -1)
   test -n "$identity" || { echo "No Developer ID Application certificate in the .p12" >&2; exit 1; }
   # Hardened runtime and a secure timestamp are what notarization requires. Inner programs first.
