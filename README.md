@@ -82,9 +82,10 @@ It is replaced on every merge and signs in to the develop Hub (`hub.dev.contestk
 | `keeper-forge-macos-universal.dmg` | The window for macOS (Intel and Apple silicon), when the macOS build of that preview succeeded |
 | `SHA256SUMS.txt` | The checksum of every file |
 
-The files are not code-signed yet. Windows SmartScreen may warn ("More info", then "Run anyway"). On
-macOS the app is signed ad hoc and not notarized, so allow it once in System Settings > Privacy &
-Security. Check a download before running it:
+The Windows files are not code-signed yet, so SmartScreen may warn ("More info", then "Run anyway").
+The macOS image is signed and notarized when the pipeline has the Apple credentials (`CK_APPLE_*`, see
+`tools/make-macos-dmg.sh`). Without them it is signed ad hoc, and you allow it once in System Settings >
+Privacy & Security. Check a download before running it:
 
 ```powershell
 (Get-FileHash .\keeper-forge-setup-x64.exe -Algorithm SHA256).Hash   # compare with SHA256SUMS.txt
@@ -164,7 +165,7 @@ computer runs from. Making a base image, thin images and writing several sticks 
 
 - The tagged releases have no files; only the `dev` preview can be downloaded, and it signs in to the
   develop Hub.
-- No code signing or notarization.
+- No Windows code signing. macOS signing and notarization need the Apple credentials in the pipeline.
 - Not tested end to end on a real stick and contest computer.
 
 ## Build and test
