@@ -8,7 +8,8 @@ set -euo pipefail
 
 output=$1
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+p_win=; p_tool=
+trap 'kill "$p_win" "$p_tool" 2>/dev/null; rm -rf "$work"' EXIT
 
 (cd app-egui && cargo about generate --locked -c about.toml ../about.hbs -o "$work/window.txt") &
 p_win=$!
