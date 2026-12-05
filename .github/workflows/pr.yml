@@ -106,8 +106,7 @@ jobs:
     permissions:
       contents: read
     runs-on: windows-latest
-    env:
-      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    # No CARGO_* variables here: the cache key hashes them, and the develop build that saves this cache sets none.
     steps:
       - uses: actions/checkout@v7
       # The installer is two optimized builds and takes about five minutes, so it is only built when
