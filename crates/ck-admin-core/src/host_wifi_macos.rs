@@ -4,19 +4,59 @@
 
 use std::process::Command;
 
+use ck_macos_wifi::{Access, Security};
 use ck_protocol::WifiPassword;
 use ck_protocol::wifi::{is_valid_password, is_valid_ssid};
 use serde_json::Value;
 
 use crate::host_wifi::HostWifi;
 
+const DENIED: &str = "macOS shows Wi-Fi names only to apps allowed to use Location Services, and \
+    Keeper Forge is not. Please turn it on under System Settings > Privacy & Security > Location \
+    Services, then try again.";
+const UNANSWERED: &str = "macOS is still waiting for your answer to its Location question. Please \
+    answer it (Allow), then try again.";
+const REDACTED_NOTE: &str = "macOS still hides the network name from Keeper Forge. Please allow it \
+    under System Settings > Privacy & Security > Location Services, then try again, or type the \
+    name.";
+
+/// True for the notes that the admin fixes in the Location settings.
+pub(crate) fn is_location_problem(note: &str) -> bool {
+    [DENIED, UNANSWERED, REDACTED_NOTE].contains(&note)
+}
+
+/// Opens the page of System Settings (System Preferences before macOS 13) where Location is set.
+pub(crate) fn open_location_settings() {
+    let _ = Command::new("/usr/bin/open")
+        .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices")
+        .status();
+}
+
+/// Makes macOS ask for Location. Call on the main thread, from the click that needs the name.
+pub(crate) fn request_location() {
+    ck_macos_wifi::request_access();
+}
+
+/// Waits while the macOS prompt is on screen, so the click goes on once the admin has answered.
+fn location_answer() -> Result<(), String> {
+    for _ in 0..600 {
+        match ck_macos_wifi::access() {
+            Access::Allowed => return Ok(()),
+            Access::Denied => return Err(DENIED.to_owned()),
+            Access::Undecided => std::thread::sleep(std::time::Duration::from_millis(200)),
+        }
+    }
+    Err(UNANSWERED.to_owned())
+}
+
 /// `with_password` false skips the keychain, so no prompt appears when only the name is wanted.
 pub(crate) fn host_wifi(with_password: bool) -> Result<HostWifi, String> {
-    let output = Command::new("/usr/sbin/system_profiler")
-        .args(["SPAirPortDataType", "-json"])
-        .output()
-        .map_err(|e| format!("macOS could not be asked about the Wi-Fi: {e}"))?;
-    let (ssid, open) = connected(&String::from_utf8_lossy(&output.stdout))?;
+    location_answer()?;
+    let (ssid, open) = match ck_macos_wifi::connected() {
+        Some((ssid, security)) if security != Security::Unknown => check(ssid, security)?,
+        // CoreWLAN gave no name: `system_profiler` says why (not connected, no adapter, hidden name).
+        _ => system_profiler()?,
+    };
     let password = if open {
         Ok(None)
     } else if !with_password {
@@ -26,10 +66,33 @@ pub(crate) fn host_wifi(with_password: bool) -> Result<HostWifi, String> {
     };
     Ok(HostWifi {
         ssid,
-        // system_profiler does not say; a hidden network is joined like any other here.
+        // macOS does not say; a hidden network is joined like any other here.
         hidden: false,
         password,
     })
+}
+
+fn system_profiler() -> Result<(String, bool), String> {
+    let output = Command::new("/usr/sbin/system_profiler")
+        .args(["SPAirPortDataType", "-json"])
+        .output()
+        .map_err(|e| format!("macOS could not be asked about the Wi-Fi: {e}"))?;
+    connected(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// The same acceptance rule as Windows: a stick gets a WPA password or nothing.
+fn check(ssid: String, security: Security) -> Result<(String, bool), String> {
+    if !is_valid_ssid(&ssid) || ssid.contains('\u{fffd}') {
+        return Err("The name of this network cannot be stored on a stick.".to_owned());
+    }
+    match security {
+        Security::Open => Ok((ssid, true)),
+        Security::Personal => Ok((ssid, false)),
+        _ => Err(format!(
+            "Sticks can join only open and WPA2 password networks, and \u{201c}{ssid}\u{201d} \
+             is neither."
+        )),
+    }
 }
 
 /// The name of the connected network and whether it is open, from the `system_profiler` JSON.
@@ -56,10 +119,7 @@ fn connected(json: &str) -> Result<(String, bool), String> {
     let ssid = network["_name"].as_str().unwrap_or_default();
     // Since macOS 14 the name is hidden from programs that may not use Location.
     if ssid == "<redacted>" || ssid.is_empty() {
-        return Err(
-            "macOS hides the network name from Forge (Location Services may be off). Please \n                    type the network name instead."
-                .to_owned(),
-        );
+        return Err(REDACTED_NOTE.to_owned());
     }
     if !is_valid_ssid(ssid) || ssid.contains('\u{fffd}') {
         return Err("The name of this network cannot be stored on a stick.".to_owned());
@@ -85,8 +145,6 @@ fn connected(json: &str) -> Result<(String, bool), String> {
 }
 
 fn keychain_password(ssid: &str) -> Result<Option<WifiPassword>, &'static str> {
-    const REFUSED: &str = "macOS did not give the saved password. Please allow Forge to read it \
-                           in the keychain prompt, or enter it.";
     let output = Command::new("/usr/bin/security")
         .args([
             "find-generic-password",
@@ -96,9 +154,16 @@ fn keychain_password(ssid: &str) -> Result<Option<WifiPassword>, &'static str> {
         ])
         .arg(ssid)
         .output()
-        .map_err(|_| REFUSED)?;
+        .map_err(|_| "macOS could not be asked for the saved password. Please enter it.")?;
     if !output.status.success() {
-        return Err(REFUSED);
+        // `security` exit code 44 is "no such item"; anything else is a refusal at the prompt
+        // (macOS wants the Mac's administrator name and password to release a Wi-Fi password).
+        return Err(if output.status.code() == Some(44) {
+            "This Mac has no saved password for this network. Please enter it."
+        } else {
+            "macOS did not give the saved password. Please allow it in the keychain prompt (it \
+             asks for this Mac's administrator name and password), or enter the password."
+        });
     }
     let printed = String::from_utf8_lossy(&output.stdout);
     let key = printed.strip_suffix('\n').unwrap_or(&printed);
@@ -143,5 +208,29 @@ mod tests {
         ] {
             assert!(connected(&refused).is_err(), "{refused}");
         }
+    }
+
+    #[test]
+    fn a_hidden_name_sends_the_admin_to_the_location_settings() {
+        let hidden = connected(&profile("<redacted>", "spairport_security_mode_none"));
+        assert!(is_location_problem(&hidden.expect_err("hidden")));
+        assert!(is_location_problem(DENIED) && is_location_problem(UNANSWERED));
+        assert!(!is_location_problem(
+            "This computer is not connected to a Wi-Fi network."
+        ));
+    }
+
+    #[test]
+    fn corewlan_security_is_judged_like_the_profiler_security() {
+        assert_eq!(
+            check("venue".into(), Security::Personal),
+            Ok(("venue".into(), false))
+        );
+        assert_eq!(
+            check("cafe".into(), Security::Open),
+            Ok(("cafe".into(), true))
+        );
+        assert!(check("corp".into(), Security::Other).is_err());
+        assert!(check("bad\u{fffd}".into(), Security::Open).is_err());
     }
 }

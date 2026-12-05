@@ -61,6 +61,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleVersion</key><string>${version}</string>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSLocationUsageDescription</key><string>macOS shows the name of the Wi-Fi network only to apps that may use Location. Keeper Forge uses it to copy the network this Mac is on onto a contest stick. Your location is not read.</string>
+  <key>NSLocationWhenInUseUsageDescription</key><string>macOS shows the name of the Wi-Fi network only to apps that may use Location. Keeper Forge uses it to copy the network this Mac is on onto a contest stick. Your location is not read.</string>
 </dict>
 </plist>
 PLIST

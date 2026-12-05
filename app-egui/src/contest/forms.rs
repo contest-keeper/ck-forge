@@ -138,6 +138,8 @@ fn host_wifi_ui(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
     }
     let button = Btn::new("Use the Wi-Fi this PC is on").small();
     if button.enabled(typed.host.is_none()).show(ui).clicked() {
+        // On the window's thread: macOS shows its Location question only from there.
+        ck_admin_core::request_location_access();
         let (sender, receiver) = channel();
         let ctx = ui.ctx().clone();
         std::thread::spawn(move || {
@@ -150,6 +152,14 @@ fn host_wifi_ui(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
     }
     if !typed.host_note.is_empty() {
         widgets::hint(ui, &typed.host_note);
+    }
+    if ck_admin_core::is_location_problem(&typed.host_note)
+        && Btn::new("Open Location settings")
+            .small()
+            .show(ui)
+            .clicked()
+    {
+        ck_admin_core::open_location_settings();
     }
 }
 
