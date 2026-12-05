@@ -61,7 +61,7 @@ jobs:
           shared-key: forge-macos-test
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
-  egui:
+  egui-tests:
     permissions:
       contents: read
     runs-on: windows-latest
@@ -69,22 +69,6 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v7
-      # The installer is two optimized builds and takes about five minutes, so it is only built when
-      # the pull request changes how it is packaged. Source-only changes are covered by clippy and the tests;
-      # the preview installer and the release-profile build then wait for the build after the merge. The checkout is the pull request merged into its base, so
-      # the difference with the base is exactly what the pull request changes. Releases still build it.
-      - name: Check whether the installer can change
-        id: installer
-        env:
-          BASE: ${{ github.base_ref }}
-        run: |
-          git fetch --no-tags --depth=1 origin "$BASE"
-          if git diff --name-only --no-renames FETCH_HEAD HEAD | grep -qE '^(app-egui/installer/|tools/|about\.(toml|hbs)$|app-egui/(about\.toml|Cargo\.(toml|lock))$|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/(pr|release)\.yml$)'; then
-            echo "build=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "build=false" >> "$GITHUB_OUTPUT"
-          fi
-        shell: bash
       - run: tools/test-update-manifest.sh
         shell: bash
       - name: Install the pinned GNU toolchain
@@ -106,7 +90,7 @@ jobs:
             tools/update-signer
       - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
-          tool: ${{ steps.installer.outputs.build == 'true' && 'nextest,cargo-about' || 'nextest' }}
+          tool: nextest
       # The window and the tool that signs updates are their own workspaces, so the root checks do not
       # reach them.
       - run: cargo clippy --locked --all-targets -- -D warnings
@@ -117,6 +101,48 @@ jobs:
         working-directory: tools/update-signer
       - run: cargo nextest run --locked
         working-directory: tools/update-signer
+  # Its own job, so the five-minute installer build runs next to the tests and does not add to them.
+  installer:
+    permissions:
+      contents: read
+    runs-on: windows-latest
+    # No CARGO_* variables here: the cache key hashes them, and the develop build that saves this cache sets none.
+    steps:
+      - uses: actions/checkout@v7
+      # The installer is two optimized builds and takes about five minutes, so it is only built when
+      # the pull request changes how it is packaged. Source-only changes are covered by clippy and the tests;
+      # the preview installer and the release-profile build then wait for the build after the merge. The checkout is the pull request merged into its base, so
+      # the difference with the base is exactly what the pull request changes. Releases still build it.
+      - name: Check whether the installer can change
+        id: installer
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE"
+          if git diff --name-only --no-renames FETCH_HEAD HEAD | grep -qE '^(app-egui/installer/|tools/|about\.(toml|hbs)$|app-egui/(about\.toml|Cargo\.(toml|lock))$|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/(pr|release)\.yml$)'; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          fi
+        shell: bash
+      - name: Install the pinned GNU toolchain
+        if: steps.installer.outputs.build == 'true'
+        run: |
+          rustup toolchain install 1.99.1-x86_64-pc-windows-gnu --profile minimal
+          echo "RUSTUP_TOOLCHAIN=1.99.1-x86_64-pc-windows-gnu" >> "$GITHUB_ENV"
+        shell: bash
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: steps.installer.outputs.build == 'true'
+        with:
+          shared-key: forge-windows
+          workspaces: |
+            .
+            app
+            app-egui
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        if: steps.installer.outputs.build == 'true'
+        with:
+          tool: cargo-about
       - name: Install NSIS
         if: steps.installer.outputs.build == 'true'
         run: |
@@ -148,3 +174,10 @@ jobs:
           name: forge-installer-preview
           path: egui-out/keeper-forge-setup-x64.exe
           if-no-files-found: error
+  # The required check. It keeps the name egui and waits for both jobs, so a broken installer still stops the pull request.
+  egui:
+    needs: [egui-tests, installer]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.egui-tests.result }}" = success && test "${{ needs.installer.result }}" = success
