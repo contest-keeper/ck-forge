@@ -14,7 +14,7 @@ output=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
 for target in aarch64-apple-darwin x86_64-apple-darwin; do
   cargo build --release --locked --target "$target" -p ck-forge --target-dir target
-  CK_FORGE_VERSION=$version cargo build --release --locked --target "$target" --manifest-path app-egui/Cargo.toml --target-dir app-egui/target
+  CK_FORGE_VERSION=$version cargo build --release --locked --target "$target" --manifest-path app-egui/Cargo.toml --target-dir target
 done
 
 work=$(mktemp -d)
@@ -40,8 +40,8 @@ done
 iconutil -c icns "$icons/keeper-forge.iconset" -o "$app/Contents/Resources/keeper-forge.icns"
 
 lipo -create -output "$app/Contents/MacOS/keeper-forge" \
-  app-egui/target/aarch64-apple-darwin/release/ck-forge-egui \
-  app-egui/target/x86_64-apple-darwin/release/ck-forge-egui
+  target/aarch64-apple-darwin/release/ck-forge-egui \
+  target/x86_64-apple-darwin/release/ck-forge-egui
 lipo -create -output "$app/Contents/MacOS/ck-forge" \
   target/aarch64-apple-darwin/release/ck-forge \
   target/x86_64-apple-darwin/release/ck-forge

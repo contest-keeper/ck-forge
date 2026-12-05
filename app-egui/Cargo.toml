@@ -49,3 +49,15 @@ tempfile = "3.27.0"
 
 [profile.dev.package.sha2]
 opt-level = 3
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

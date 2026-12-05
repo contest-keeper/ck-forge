@@ -111,8 +111,10 @@ jobs:
         run: |
           export CK_FORGE_VERSION="${TAG#v}"
           cargo build --release --locked -p ck-forge --target-dir target
-          cargo build --release --locked --manifest-path app-egui/Cargo.toml --target-dir app-egui/target
-          mkdir -p out
+          # Share target/ so crates used by both ck-forge and app-egui are compiled once.
+          cargo build --release --locked --manifest-path app-egui/Cargo.toml --target-dir target
+          mkdir -p app-egui/target/release out
+          cp target/release/ck-forge-egui.exe app-egui/target/release/ck-forge-egui.exe
           tools/make-egui-licences.sh out/THIRD-PARTY-LICENSES.txt
           tools/make-egui-installer.sh "$CK_FORGE_VERSION" out/THIRD-PARTY-LICENSES.txt out/keeper-forge-setup-x64.exe
           cp target/release/ck-forge.exe out/ck-forge-windows-x64.exe

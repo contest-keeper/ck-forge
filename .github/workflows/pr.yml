@@ -21,6 +21,8 @@ jobs:
       contents: read
       pull-requests: read
     uses: contest-keeper/.github/.github/workflows/rust-ci.yml@main
+    with:
+      nextest: true
   windows-test:
     permissions:
       contents: read
@@ -37,7 +39,11 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: forge-windows-test
-      - run: cargo test --locked --workspace
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: nextest
+      - run: cargo nextest run --locked --workspace
+      - run: cargo test --locked --workspace --doc
   macos-test:
     permissions:
       contents: read
@@ -79,11 +85,18 @@ jobs:
             echo "build=false" >> "$GITHUB_OUTPUT"
           fi
         shell: bash
+      - run: tools/test-update-manifest.sh
+        shell: bash
       - name: Install the pinned GNU toolchain
         run: |
           rustup toolchain install 1.99.1-x86_64-pc-windows-gnu --profile minimal --component clippy,rustfmt
           echo "RUSTUP_TOOLCHAIN=1.99.1-x86_64-pc-windows-gnu" >> "$GITHUB_ENV"
         shell: bash
+      # Fail fast on formatting before restoring or saving the Windows Rust cache.
+      - run: cargo fmt --check
+        working-directory: app-egui
+      - run: cargo fmt --check
+        working-directory: tools/update-signer
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: forge-egui
@@ -91,26 +104,19 @@ jobs:
             .
             app-egui
             tools/update-signer
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: ${{ steps.installer.outputs.build == 'true' && 'nextest,cargo-about' || 'nextest' }}
       # The window and the tool that signs updates are their own workspaces, so the root checks do not
       # reach them.
-      - run: cargo fmt --check
-        working-directory: app-egui
-      - run: cargo fmt --check
-        working-directory: tools/update-signer
       - run: cargo clippy --locked --all-targets -- -D warnings
         working-directory: app-egui
-      - run: cargo test --locked
+      - run: cargo nextest run --locked
         working-directory: app-egui
       - run: cargo clippy --locked --all-targets -- -D warnings
         working-directory: tools/update-signer
-      - run: cargo test --locked
+      - run: cargo nextest run --locked
         working-directory: tools/update-signer
-      - run: tools/test-update-manifest.sh
-        shell: bash
-      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
-        if: steps.installer.outputs.build == 'true'
-        with:
-          tool: cargo-about
       - name: Install NSIS
         if: steps.installer.outputs.build == 'true'
         run: |
@@ -128,8 +134,10 @@ jobs:
         if: steps.installer.outputs.build == 'true'
         run: |
           cargo build --release --locked -p ck-forge --target-dir target
-          cargo build --release --locked --manifest-path app-egui/Cargo.toml --target-dir app-egui/target
-          mkdir -p egui-out
+          # Share target/ so crates used by both ck-forge and app-egui are compiled once.
+          cargo build --release --locked --manifest-path app-egui/Cargo.toml --target-dir target
+          mkdir -p app-egui/target/release egui-out
+          cp target/release/ck-forge-egui.exe app-egui/target/release/ck-forge-egui.exe
           tools/make-egui-licences.sh egui-out/THIRD-PARTY-LICENSES.txt
           tools/make-egui-installer.sh 0.0.0 egui-out/THIRD-PARTY-LICENSES.txt egui-out/keeper-forge-setup-x64.exe
         shell: bash
