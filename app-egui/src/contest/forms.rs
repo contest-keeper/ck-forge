@@ -211,6 +211,14 @@ fn wifi_from_choice(network: &ck_macos_wifi::Network) -> Wifi {
     }
 }
 
+fn apply_choice(settings: &mut Settings, typed: &mut Typed, network: &ck_macos_wifi::Network) {
+    typed.ssid.clone_from(&network.ssid);
+    settings.wifi = Some(wifi_from_choice(network));
+    // A pending "current network" answer would replace the chosen network when it arrives.
+    typed.host = None;
+    "Network chosen. The password can be taken at the Write step.".clone_into(&mut typed.host_note);
+}
+
 /// Lists this Mac's saved and nearby networks and lets the admin pick the one for the sticks
 /// (a profile holds one network). The password comes at the Write step from the keychain.
 fn wifi_picker_ui(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
@@ -273,10 +281,7 @@ fn wifi_picker_ui(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
         }
     }
     if let Some(network) = picked {
-        typed.ssid.clone_from(&network.ssid);
-        settings.wifi = Some(wifi_from_choice(&network));
-        "Network chosen. The password can be taken at the Write step."
-            .clone_into(&mut typed.host_note);
+        apply_choice(settings, typed, &network);
     }
 }
 
@@ -1086,6 +1091,24 @@ mod tests {
                     .contains(&ck_protocol::Problem::WifiPasswordMissing)
             );
         }
+    }
+
+    #[test]
+    fn choosing_a_network_drops_a_pending_current_network_answer() {
+        let mut settings = Profile::template().settings;
+        let mut typed = Typed::read(&Profile::template());
+        let (sender, receiver) = channel();
+        typed.host = Some(receiver);
+        let _ = sender.send(Err("late".to_owned()));
+        let network = ck_macos_wifi::Network {
+            ssid: "B".to_owned(),
+            security: ck_macos_wifi::Security::Personal,
+            known: true,
+            nearby: true,
+        };
+        apply_choice(&mut settings, &mut typed, &network);
+        assert!(typed.host.is_none());
+        assert_eq!(settings.wifi.expect("chosen").ssid, "B");
     }
 
     #[test]

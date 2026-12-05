@@ -35,7 +35,12 @@ enum Event {
     /// The Hub's sticks, asked as this account.
     Earlier(u64, String, Result<Vec<HubStick>, String>),
     /// This PC's Wi-Fi, asked for this profile and network.
-    HostWifi(Option<(Option<PathBuf>, String)>, Result<HostWifi, String>),
+    /// The request number, what it was asked for, and the answer.
+    HostWifi(
+        u64,
+        Option<(Option<PathBuf>, String)>,
+        Result<HostWifi, String>,
+    ),
 }
 
 /// What the base image asks of a write.
@@ -116,6 +121,8 @@ pub struct Screen {
     password_for: Option<(Option<PathBuf>, String)>,
     /// This PC is being asked for its saved password.
     asking_host: bool,
+    /// Number of the latest ask; Cancel moves it on, so an older answer is dropped.
+    host_request: u64,
     /// What came of asking.
     host_note: String,
     asking: Option<Asking>,
@@ -179,6 +186,7 @@ impl Default for Screen {
             },
             password_for: None,
             asking_host: false,
+            host_request: 0,
             host_note: String::new(),
             asking: None,
             image: None,
@@ -386,14 +394,17 @@ impl Screen {
                     }
                 }
                 // An answer about disks, an image or an account that is no longer the one shown.
-                Event::HostWifi(asked_for, found) => {
+                Event::HostWifi(request, asked_for, found) if request == self.host_request => {
                     self.asking_host = false;
                     // An answer for a profile or network that is gone is dropped.
                     if asked_for == self.password_for {
                         self.take_host_wifi(found);
                     }
                 }
-                Event::Disks(..) | Event::Support(..) | Event::Earlier(..) => {}
+                Event::Disks(..)
+                | Event::Support(..)
+                | Event::Earlier(..)
+                | Event::HostWifi(..) => {}
             }
         }
         self.receive_job(ctx);
@@ -685,6 +696,7 @@ impl Screen {
             }
             if self.asking_host && Btn::new("Cancel").small().show(ui).clicked() {
                 ck_admin_core::cancel_location_wait();
+                self.host_request += 1;
                 self.asking_host = false;
                 "Cancelled.".clone_into(&mut self.host_note);
             }
@@ -703,6 +715,8 @@ impl Screen {
         // On the window's thread: macOS shows its Location question only from there.
         ck_admin_core::request_location_access();
         self.asking_host = true;
+        self.host_request += 1;
+        let request = self.host_request;
         self.host_note.clear();
         let asked_for = self.password_for.clone();
         let network = asked_for.as_ref().map(|(_, network)| network.clone());
@@ -710,6 +724,7 @@ impl Screen {
         thread::spawn(move || {
             // The window may be gone by now; then nobody needs the answer.
             let _ = sender.send(Event::HostWifi(
+                request,
                 asked_for,
                 match network {
                     Some(network) => host_wifi_password_of(&network),
@@ -1116,6 +1131,36 @@ pub(super) mod tests {
         assert!(screen.can_write(false));
         screen.asking_host = true;
         assert!(!screen.can_write(false), "the answer is still on its way");
+    }
+
+    #[test]
+    fn an_answer_to_a_cancelled_or_older_ask_is_dropped() {
+        let ctx = Context::default();
+        let mut screen = Screen::default();
+        let target = Some((None, "venue".to_owned()));
+        screen.password_for.clone_from(&target);
+        let answer = |request| {
+            Event::HostWifi(
+                request,
+                target.clone(),
+                Ok(HostWifi {
+                    ssid: "venue".to_owned(),
+                    hidden: false,
+                    password: Ok(Some(WifiPassword::new("old"))),
+                }),
+            )
+        };
+        // Cancel, then the admin types, then the cancelled answer arrives.
+        screen.asking_host = true;
+        screen.host_request = 2;
+        screen.sender.send(answer(1)).expect("sent");
+        "typed".clone_into(&mut screen.wifi_password);
+        screen.receive(&ctx);
+        assert_eq!(screen.wifi_password, "typed");
+        assert!(screen.asking_host, "an old answer must not end a newer ask");
+        screen.sender.send(answer(2)).expect("sent");
+        screen.receive(&ctx);
+        assert!(!screen.asking_host);
     }
 
     pub(crate) fn disk(number: u32, name: &str, serial: &str, size: u64, bus: &str) -> Disk {
