@@ -460,6 +460,8 @@ fn the_wifi_password_goes_on_the_stick_but_never_into_the_saved_profile() {
     profile.settings.wifi = Some(Wifi {
         ssid: "venue".to_owned(),
         password: None,
+        security: None,
+        hidden: false,
     });
     profile.set_wifi_password(Some(WifiPassword::new("hunter2-hunter2")));
     assert_eq!(

@@ -28,6 +28,54 @@ pub enum Security {
     Unknown,
 }
 
+/// One network the picker can offer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Network {
+    pub ssid: String,
+    pub security: Security,
+    /// Saved in this Mac's preferred networks list.
+    pub known: bool,
+    /// Seen in the last scan.
+    pub nearby: bool,
+}
+
+/// Joins the saved and the scanned lists: one entry per name, saved first, a scan filling in
+/// `nearby` (and the security of a saved entry macOS did not name).
+#[must_use]
+pub fn merge(known: Vec<(String, Security)>, nearby: Vec<(String, Security)>) -> Vec<Network> {
+    let mut all: Vec<Network> = Vec::new();
+    for (ssid, security) in known {
+        if !ssid.is_empty() && !all.iter().any(|n| n.ssid == ssid) {
+            all.push(Network {
+                ssid,
+                security,
+                known: true,
+                nearby: false,
+            });
+        }
+    }
+    for (ssid, security) in nearby {
+        if ssid.is_empty() {
+            continue;
+        }
+        match all.iter_mut().find(|n| n.ssid == ssid) {
+            Some(n) => {
+                n.nearby = true;
+                if n.security == Security::Unknown {
+                    n.security = security;
+                }
+            }
+            None => all.push(Network {
+                ssid,
+                security,
+                known: false,
+                nearby: true,
+            }),
+        }
+    }
+    all
+}
+
 #[cfg(target_os = "macos")]
 fn security(raw: CWSecurity) -> Security {
     match raw {
@@ -102,6 +150,116 @@ pub fn connected() -> Option<(String, Security)> {
         let interface = CWWiFiClient::sharedWiFiClient().interface()?;
         let ssid = interface.ssid()?.to_string();
         (!ssid.is_empty()).then(|| (ssid, security(interface.security())))
+    }
+}
+
+/// The saved networks (CWConfiguration.networkProfiles), in the Mac's preferred order.
+///
+/// # Errors
+/// A sentence for the admin when there is no Wi-Fi interface or macOS gives no list.
+pub fn known() -> Result<Vec<(String, Security)>, String> {
+    #[cfg(not(target_os = "macos"))]
+    return Err("Saved Wi-Fi networks can be listed only on macOS.".to_owned());
+    #[cfg(target_os = "macos")]
+    // SAFETY: read-only calls on the shared client; the returned objects are copied out.
+    unsafe {
+        let interface = CWWiFiClient::sharedWiFiClient()
+            .interface()
+            .ok_or("This Mac has no Wi-Fi interface.")?;
+        let profiles = interface
+            .configuration()
+            .ok_or("macOS did not give the list of saved Wi-Fi networks.")?
+            .networkProfiles();
+        // A profile whose name is not valid text has no ssid; it cannot be shared anyway.
+        Ok(profiles
+            .array()
+            .iter()
+            .filter_map(|p| Some((p.ssid()?.to_string(), security(p.security()))))
+            .collect())
+    }
+}
+
+/// Networks in range. Blocks for a few seconds while the radio scans, so call it off the window's
+/// thread. Hidden networks show no name and are left out.
+///
+/// # Errors
+/// A sentence for the admin when there is no Wi-Fi interface or the scan fails.
+pub fn nearby() -> Result<Vec<(String, Security)>, String> {
+    #[cfg(not(target_os = "macos"))]
+    return Err("Nearby Wi-Fi networks can be listed only on macOS.".to_owned());
+    #[cfg(target_os = "macos")]
+    // SAFETY: read-only calls on the shared client; the returned objects are copied out.
+    unsafe {
+        let interface = CWWiFiClient::sharedWiFiClient()
+            .interface()
+            .ok_or("This Mac has no Wi-Fi interface.")?;
+        let found = interface.scanForNetworksWithName_error(None).map_err(|e| {
+            format!(
+                "macOS could not scan for Wi-Fi networks: {}",
+                e.localizedDescription()
+            )
+        })?;
+        Ok(found
+            .iter()
+            .filter_map(|n| {
+                let ssid = n.ssid()?.to_string();
+                let kind = if n.supportsSecurity(CWSecurity::None) {
+                    Security::Open
+                } else if [
+                    CWSecurity::WPA2Personal,
+                    CWSecurity::WPAPersonal,
+                    CWSecurity::Personal,
+                    CWSecurity::WPA3Transition,
+                ]
+                .into_iter()
+                .any(|s| n.supportsSecurity(s))
+                {
+                    Security::Personal
+                } else {
+                    Security::Other
+                };
+                Some((ssid, kind))
+            })
+            .collect())
+    }
+}
+
+#[cfg(test)]
+mod merge_tests {
+    use super::*;
+
+    #[test]
+    fn a_name_appears_once_with_both_flags_and_empty_names_are_dropped() {
+        let all = merge(
+            vec![
+                ("home".into(), Security::Unknown),
+                (String::new(), Security::Open),
+                ("home".into(), Security::Open),
+            ],
+            vec![
+                ("home".into(), Security::Personal),
+                ("cafe".into(), Security::Open),
+            ],
+        );
+        assert_eq!(all.len(), 2);
+        assert_eq!(
+            all[0],
+            Network {
+                ssid: "home".into(),
+                security: Security::Personal,
+                known: true,
+                nearby: true
+            }
+        );
+        assert_eq!(
+            all[1],
+            Network {
+                ssid: "cafe".into(),
+                security: Security::Open,
+                known: false,
+                nearby: true
+            }
+        );
     }
 }
 

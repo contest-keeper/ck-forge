@@ -29,8 +29,8 @@ pub use error::Error;
 pub use file::folder_of;
 pub use hardware::HardwareId;
 pub use host_wifi::{
-    HostWifi, host_wifi, host_wifi_name, is_location_problem, open_location_settings,
-    request_location_access,
+    HostWifi, cancel_location_wait, host_wifi, host_wifi_name, host_wifi_password_of,
+    is_location_problem, list_host_wifi, open_location_settings, request_location_access,
 };
 pub use hub::{
     HubContest, HubProfile, HubRound, HubSession, HubStick, HubStickDisk, MintedEnrolmentCode,
