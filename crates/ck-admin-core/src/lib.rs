@@ -45,7 +45,8 @@ pub use hub_images::{
     prepare_hub_image_download,
 };
 pub use hub_profile::{
-    HUB_URL, LoadedProfile, load_hub_profile, save_hub_profile, sync_wifi_password,
+    HUB_URL, LoadedProfile, load_hub_profile, peek_hub_profile, save_hub_profile,
+    sync_wifi_password,
 };
 pub use image::{
     Built, EnrolmentBuild, ImageConfiguration, SignSettings, build_enrolment_image, build_image,

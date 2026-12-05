@@ -63,9 +63,6 @@ pub struct Screen {
 /// Rows of saved profiles shown at first, and added by each "Show more".
 const PAGE: usize = 8;
 
-/// Rows shown in the card before "View all".
-const COMPACT: usize = 3;
-
 /// Which saved profiles the pop-up lists, by where they are kept.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Kept {
@@ -191,6 +188,18 @@ fn merged(local: &[Local], hub: Option<&[ProfileSummary]>) -> Vec<Entry> {
     }
     entries.sort_by_key(|entry| entry.name.to_lowercase());
     entries
+}
+
+/// Whether `entry` is the profile in the editor.
+fn is_open(state: &AppState, entry: &Entry) -> bool {
+    match &entry.file {
+        Some(file) => state.profile_path.as_ref() == Some(file),
+        // Without an id both sides would be `None` and match.
+        None => {
+            entry.hub_id.is_some()
+                && state.profile.as_ref().and_then(|p| p.hub_id.as_ref()) == entry.hub_id.as_ref()
+        }
+    }
 }
 
 /// The settings of a profile that matter when choosing one, in words.
@@ -363,6 +372,14 @@ impl Screen {
                 self.hub.contests(ctx);
             }
             Outcome::Contests(contests) => self.hub_contests = Some(contests),
+            Outcome::Previewed(id, profile) => {
+                // The pop-up may be closed, or show another profile by now.
+                if let Some(preview) = &mut self.preview
+                    && preview.entry.hub_id.as_ref() == Some(&id)
+                {
+                    preview.lines = summary(&profile);
+                }
+            }
             Outcome::Loaded(loaded) => {
                 self.status = format!("Loaded {} from the Hub", loaded.profile.name);
                 state.use_profile(loaded.profile, Some(loaded.path));
@@ -386,6 +403,11 @@ impl Screen {
             }
             Outcome::Failed(why) => {
                 self.deleting_active = false;
+                if let Some(preview) = &mut self.preview
+                    && preview.entry.file.is_none()
+                {
+                    preview.lines = vec![("Problem", why.clone())];
+                }
                 self.failure = why;
             }
         }
@@ -449,7 +471,7 @@ impl Screen {
             self.contest_buttons(ui, state, ready);
         });
         if let Some(profile) = &mut state.profile {
-            forms::team_and_site(ui, &mut profile.settings);
+            forms::identity_card(ui, &mut profile.settings);
         }
         self.other_places(ui, state);
     }
@@ -548,21 +570,24 @@ impl Screen {
     }
 
     /// The saved profiles, from this computer and, when signed in, from the Hub, one row each.
-    /// Reads the saved profile for the pop-up. One that is only on the Hub is not downloaded for a
-    /// look: it says so, and Open downloads it.
-    fn open_preview(&mut self, entry: Entry) {
+    /// Reads the saved profile for the pop-up. One that is only on the Hub is asked for, and not
+    /// downloaded for a look: Open downloads it.
+    fn open_preview(&mut self, ctx: &egui::Context, entry: Entry) {
         let lines = match entry.file.as_deref().map(Profile::load) {
             Some(Ok(profile)) => summary(&profile),
             Some(Err(error)) => vec![("Problem", error.to_string())],
-            None => vec![(
-                "Where",
-                "Only on the Hub. Open it to download and see its settings.".to_owned(),
-            )],
+            None => {
+                if let Some(id) = &entry.hub_id {
+                    self.hub.peek(ctx, id.clone());
+                }
+                vec![("Settings", "Loading from the Hub\u{2026}".to_owned())]
+            }
         };
         self.preview = Some(Preview { entry, lines });
     }
 
     fn preview_dialog(&mut self, ctx: &egui::Context, state: &mut AppState) {
+        let busy = self.hub.busy();
         let Some(preview) = &self.preview else {
             return;
         };
@@ -574,7 +599,11 @@ impl Screen {
                     widgets::text(ui, value);
                 });
             }
-            (Btn::new("Open").primary().show(ui).clicked(), close)
+            // Not while the Hub is still answering: a second request would overlap the first.
+            let open = ui
+                .add_enabled_ui(!busy, |ui| Btn::new("Open").primary().show(ui).clicked())
+                .inner;
+            (open, close)
         });
         let (open, close) = open;
         if !(open || close || dismissed) {
@@ -611,10 +640,7 @@ impl Screen {
         at: usize,
     ) -> Option<(usize, bool, RowAction)> {
         let entry = &entries[at];
-        let here = match &entry.file {
-            Some(file) => state.profile_path.as_ref() == Some(file),
-            None => state.profile.as_ref().and_then(|p| p.hub_id.as_ref()) == entry.hub_id.as_ref(),
-        };
+        let here = is_open(state, entry);
         let key = (entry.file.clone(), entry.hub_id.clone());
         let confirming = self.confirm_delete.as_ref() == Some(&key);
         let action = ui
@@ -697,7 +723,7 @@ impl Screen {
         picked
     }
 
-    /// The card of saved profiles: always on the page, with the first few rows and "See more".
+    /// The card of saved profiles: always on the page, with the open profile and "See all".
     fn profiles_list(
         &mut self,
         ui: &mut Ui,
@@ -705,7 +731,6 @@ impl Screen {
         entries: &[Entry],
     ) -> Option<(usize, bool, RowAction)> {
         let mut picked = None;
-        // Always on the page, with the first few rows; the rest are behind "See more".
         widgets::card(ui, |ui| {
             let title = if entries.is_empty() {
                 "Profiles".to_owned()
@@ -732,13 +757,13 @@ impl Screen {
                 };
                 widgets::hint(ui, text);
             }
-            for at in 0..entries.len().min(COMPACT) {
-                if let Some(row) = self.row(ui, state, entries, at) {
-                    picked = Some(row);
-                }
+            if let Some(at) = entries.iter().position(|entry| is_open(state, entry))
+                && let Some(row) = self.row(ui, state, entries, at)
+            {
+                picked = Some(row);
             }
-            if entries.len() > COMPACT
-                && Btn::new(&format!("See more ({})\u{2026}", entries.len() - COMPACT))
+            if !entries.is_empty()
+                && Btn::new(&format!("See all ({})\u{2026}", entries.len()))
                     .small()
                     .show(ui)
                     .clicked()
@@ -770,7 +795,7 @@ impl Screen {
         };
         let key = (entry.file.clone(), entry.hub_id.clone());
         match action {
-            RowAction::Preview => self.open_preview(entry),
+            RowAction::Preview => self.open_preview(ui.ctx(), entry),
             RowAction::AskDelete => self.confirm_delete = Some(key),
             RowAction::CancelDelete => self.confirm_delete = None,
             RowAction::ConfirmDelete => {

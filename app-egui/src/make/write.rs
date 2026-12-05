@@ -420,15 +420,13 @@ impl Screen {
         self.wifi_password.clear();
         let took = format::duration(job.started.elapsed().as_secs());
         match &result {
-            Ok(hash) => {
+            Ok(_) => {
                 let what = match job.disks {
                     0 => "into the test file (no stick was written)".to_owned(),
                     1 => "on the stick".to_owned(),
                     count => format!("on {count} sticks"),
                 };
-                self.success = format!(
-                    "Written and read back {what} in {took}. The check value (SHA-256) is {hash}."
-                );
+                self.success = format!("Written and read back {what} in {took}.");
             }
             Err(why) => self.failure.clone_from(why),
         }

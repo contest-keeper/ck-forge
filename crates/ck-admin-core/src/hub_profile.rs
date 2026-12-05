@@ -95,6 +95,23 @@ pub fn load_hub_profile(
     Ok(LoadedProfile { profile, path })
 }
 
+/// The profile as the Hub keeps it, for a look: nothing is written on this computer.
+///
+/// # Errors
+/// An id that is not a profile id, or any error of the Hub request.
+pub fn peek_hub_profile(hub: &str, session: &HubSession, id: &str) -> Result<Profile, Error> {
+    check_profile_id(id)?;
+    let remote = fetch_profile(hub, session, id)?;
+    Ok(Profile {
+        name: remote.name,
+        settings: remote.settings,
+        hub_id: Some(id.to_owned()),
+        stick_key_window: remote.stick_key_window,
+        contest_bookmark: ContestBookmark::default(),
+        files: Default::default(),
+    })
+}
+
 /// Saves the profile to the Hub, with its wallpaper, and remembers the Hub's id in the local file.
 ///
 /// # Errors

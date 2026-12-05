@@ -485,37 +485,6 @@ fn contest_id(ui: &mut Ui, contest: &mut Contest) {
     );
 }
 
-/// The closed card at the end of the page: what makes the name of each computer.
-pub fn team_and_site(ui: &mut Ui, settings: &mut Settings) {
-    widgets::details(ui, "Team and site (optional)", |ui| {
-        grid(ui, &[0, 1, 2], |ui, at| match at {
-            0 => {
-                text_field(
-                    ui,
-                    "Team",
-                    Some(
-                        "Optional. When empty, newer images ask at first start; older ones use default team.",
-                    ),
-                    &mut settings.team,
-                );
-            }
-            1 => {
-                text_field(
-                    ui,
-                    "Site",
-                    Some("{site} in the computer name. Empty: default site."),
-                    &mut settings.site,
-                );
-            }
-            _ => {
-                let hint = "Pattern: {team} {site} {n}";
-                let name = &mut settings.branding.computer_name_pattern;
-                text_field(ui, "Computer name", Some(hint), name);
-            }
-        });
-    });
-}
-
 /// The welcome text and the bookmarks. The house beside a bookmark makes it the home page.
 pub fn welcome_and_bookmarks(ui: &mut Ui, settings: &mut Settings) {
     let branding = &mut settings.branding;
@@ -805,7 +774,6 @@ pub fn connectivity(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
             );
         });
     });
-    identity_card(ui, settings);
     widgets::card(ui, |ui| {
         widgets::title(ui, "USB storage");
         widgets::check(
@@ -817,7 +785,7 @@ pub fn connectivity(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
 }
 
 /// What a stick asks for before the desktop appears.
-fn identity_card(ui: &mut Ui, settings: &mut Settings) {
+pub fn identity_card(ui: &mut Ui, settings: &mut Settings) {
     widgets::card(ui, |ui| {
         widgets::title(ui, "Contestant sign-in");
         let options = [
