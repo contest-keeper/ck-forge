@@ -50,6 +50,38 @@ pub fn request_location_access() {
     }
 }
 
+/// Stops a pending [`host_wifi`], [`host_wifi_name`] or [`list_host_wifi`] that waits for the macOS
+/// Location answer; it then returns "Cancelled.". Does nothing on other systems.
+pub fn cancel_location_wait() {
+    if cfg!(target_os = "macos") {
+        crate::host_wifi_macos::cancel_location_wait();
+    }
+}
+
+/// The saved and nearby networks of this Mac for the picker. Scans, so call it off the window's
+/// thread. Only macOS offers it: Windows has no language-independent list without extra code.
+///
+/// # Errors
+/// A sentence for the admin: Location refused or unanswered, no Wi-Fi interface, or not macOS.
+pub fn list_host_wifi() -> Result<Vec<ck_macos_wifi::Network>, String> {
+    if cfg!(target_os = "macos") {
+        return crate::host_wifi_macos::list();
+    }
+    Err("Listing Wi-Fi networks is available on macOS only.".to_owned())
+}
+
+/// The saved password of the named network. On macOS it need not be the connected one; elsewhere
+/// the PC must be connected to it, as with [`host_wifi`].
+///
+/// # Errors
+/// As [`host_wifi`].
+pub fn host_wifi_password_of(ssid: &str) -> Result<HostWifi, String> {
+    if cfg!(target_os = "macos") {
+        return crate::host_wifi_macos::password_of(ssid);
+    }
+    host_wifi()
+}
+
 /// Whether an error from [`host_wifi`] is fixed in the macOS Location settings; the window then
 /// offers [`open_location_settings`].
 #[must_use]
