@@ -61,7 +61,7 @@ jobs:
           shared-key: forge-macos-test
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
-  egui:
+  egui-tests:
     permissions:
       contents: read
     runs-on: windows-latest
@@ -174,3 +174,10 @@ jobs:
           name: forge-installer-preview
           path: egui-out/keeper-forge-setup-x64.exe
           if-no-files-found: error
+  # The required check. It keeps the name egui and waits for both jobs, so a broken installer still stops the pull request.
+  egui:
+    needs: [egui-tests, installer]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.egui-tests.result }}" = success && test "${{ needs.installer.result }}" = success
