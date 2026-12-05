@@ -47,7 +47,7 @@ icons=$(mktemp -d)
 # The certificate and its keychain: never inside $work, or the private key would ship in the image.
 keys=$(mktemp -d)
 # The keychain must not outlive the script on a machine that is not thrown away after the job.
-trap '[ -z "${keychain:-}" ] || security delete-keychain "$keychain"; rm -rf "$work" "$icons" "$keys"' EXIT
+trap '[[ -z "${keychain:-}" ]] || security delete-keychain "$keychain"; rm -rf "$work" "$icons" "$keys"' EXIT
 app="$work/Keeper Forge.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 tools/make-egui-licences.sh "$app/Contents/Resources/THIRD-PARTY-LICENSES.txt"
@@ -95,7 +95,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 PLIST
 
 identity=
-if [ -n "${CK_APPLE_CERT_P12_BASE64:-}" ]; then
+if [[ -n "${CK_APPLE_CERT_P12_BASE64:-}" ]]; then
   keychain="$keys/ck.keychain"
   base64 --decode <<<"$CK_APPLE_CERT_P12_BASE64" > "$keys/cert.p12"
   security create-keychain -p ck "$keychain"
@@ -108,7 +108,7 @@ if [ -n "${CK_APPLE_CERT_P12_BASE64:-}" ]; then
   while IFS= read -r known; do chain+=("$known"); done < <(security list-keychains -d user | sed 's/^ *"//; s/"$//')
   security list-keychains -d user -s "${chain[@]}"
   identity=$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"\(Developer ID Application:[^"]*\)".*/\1/p' | head -1)
-  test -n "$identity" || { echo "No Developer ID Application certificate in the .p12" >&2; exit 1; }
+  [[ -n "$identity" ]] || { echo "No Developer ID Application certificate in the .p12" >&2; exit 1; }
   # Hardened runtime and a secure timestamp are what notarization requires. Inner programs first.
   for file in "$app/Contents/MacOS/ck-forge" "$app/Contents/MacOS/keeper-forge" "$app"; do
     codesign --force --options runtime --timestamp --sign "$identity" "$file"
@@ -121,7 +121,7 @@ fi
 ln -s /Applications "$work/Applications"
 rm -f "$output"
 hdiutil create -volname "Keeper Forge" -srcfolder "$work" -format UDZO -ov "$output"
-if [ -n "$identity" ]; then
+if [[ -n "$identity" ]]; then
   codesign --force --timestamp --sign "$identity" "$output"
   # --wait ends with an error when Apple rejects the image, and stapling then does not run.
   xcrun notarytool submit "$output" --apple-id "$CK_APPLE_ID" --team-id "$CK_APPLE_TEAM_ID" --password "$CK_APPLE_APP_PASSWORD" --wait
