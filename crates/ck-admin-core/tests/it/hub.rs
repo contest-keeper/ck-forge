@@ -785,6 +785,8 @@ mod profiles {
         loaded.settings.wifi = Some(ck_protocol::Wifi {
             ssid: "venue".to_owned(),
             password: Some(ck_protocol::WifiPassword::new("hunter2-hunter2")),
+            security: None,
+            hidden: false,
         });
         upload_profile(&hub, &session, "p1", &loaded).expect("upload");
         let seen = handle.join().expect("hub");

@@ -3,6 +3,8 @@
 //! `security`, which makes macOS ask the admin to allow it. Forge never stores that password.
 
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use ck_macos_wifi::{Access, Security};
 use ck_protocol::WifiPassword;
@@ -37,16 +39,66 @@ pub(crate) fn request_location() {
     ck_macos_wifi::request_access();
 }
 
-/// Waits while the macOS prompt is on screen, so the click goes on once the admin has answered.
-fn location_answer() -> Result<(), String> {
-    for _ in 0..600 {
-        match ck_macos_wifi::access() {
+/// Bumped by [`cancel_location_wait`]; a wait that started under an older number gives up.
+static WAIT_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// Makes the waiting call stop at once with a "cancelled" note, so the admin is not stuck for the
+/// full two minutes when the macOS prompt is never answered.
+pub(crate) fn cancel_location_wait() {
+    WAIT_GENERATION.fetch_add(1, Ordering::Relaxed);
+}
+
+const CANCELLED: &str = "Cancelled.";
+
+/// Polls `access` every `pause` up to `tries` times; ends early when cancelled.
+fn wait_for_answer(
+    mut access: impl FnMut() -> Access,
+    tries: u32,
+    pause: Duration,
+) -> Result<(), String> {
+    let started = WAIT_GENERATION.load(Ordering::Relaxed);
+    for _ in 0..tries {
+        if WAIT_GENERATION.load(Ordering::Relaxed) != started {
+            return Err(CANCELLED.to_owned());
+        }
+        match access() {
             Access::Allowed => return Ok(()),
             Access::Denied => return Err(DENIED.to_owned()),
-            Access::Undecided => std::thread::sleep(std::time::Duration::from_millis(200)),
+            Access::Undecided => std::thread::sleep(pause),
         }
     }
     Err(UNANSWERED.to_owned())
+}
+
+/// Waits while the macOS prompt is on screen, so the click goes on once the admin has answered.
+fn location_answer() -> Result<(), String> {
+    wait_for_answer(ck_macos_wifi::access, 600, Duration::from_millis(200))
+}
+
+/// Saved and nearby networks for the picker. Either list may fail alone (no scan right, no saved
+/// list); only when both fail is there nothing to show.
+pub(crate) fn list() -> Result<Vec<ck_macos_wifi::Network>, String> {
+    location_answer()?;
+    let (known, nearby) = (ck_macos_wifi::known(), ck_macos_wifi::nearby());
+    if let (Err(why), Err(_)) = (&known, &nearby) {
+        return Err(why.clone());
+    }
+    Ok(ck_macos_wifi::merge(
+        known.unwrap_or_default(),
+        nearby.unwrap_or_default(),
+    ))
+}
+
+/// The saved password of one network, wherever this Mac is connected.
+pub(crate) fn password_of(ssid: &str) -> Result<HostWifi, String> {
+    if !is_valid_ssid(ssid) {
+        return Err("The name of this network cannot be stored on a stick.".to_owned());
+    }
+    Ok(HostWifi {
+        ssid: ssid.to_owned(),
+        hidden: false,
+        password: keychain_password(ssid),
+    })
 }
 
 /// `with_password` false skips the keychain, so no prompt appears when only the name is wanted.
@@ -185,6 +237,30 @@ mod tests {
                 {{"_name":"en0","spairport_current_network_information":
                     {{"_name":"{name}","spairport_security_mode":"{security}"}}}}]}}]}}"#
         )
+    }
+
+    #[test]
+    fn a_cancelled_wait_ends_at_once_and_an_answer_ends_it_too() {
+        let mut calls = 0;
+        let cancelled = wait_for_answer(
+            || {
+                calls += 1;
+                cancel_location_wait();
+                Access::Undecided
+            },
+            600,
+            Duration::ZERO,
+        );
+        assert_eq!(cancelled, Err(CANCELLED.to_owned()));
+        assert_eq!(calls, 1);
+        assert_eq!(
+            wait_for_answer(|| Access::Allowed, 5, Duration::ZERO),
+            Ok(())
+        );
+        assert_eq!(
+            wait_for_answer(|| Access::Undecided, 2, Duration::ZERO),
+            Err(UNANSWERED.to_owned())
+        );
     }
 
     #[test]
