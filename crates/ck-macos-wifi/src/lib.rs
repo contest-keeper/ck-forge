@@ -75,17 +75,18 @@ pub fn access() -> Access {
 /// thread, from a click, so the prompt has a window to belong to.
 pub fn request_access() {
     // One request per run: the prompt shows once, and each request would leak one more manager.
-    static ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if ASKED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-        return;
-    }
     #[cfg(target_os = "macos")]
-    // SAFETY: the manager is asked once and leaked on purpose: macOS needs it alive until the admin
-    // answers, and the prompt happens at most once per install.
-    unsafe {
-        let manager = CLLocationManager::new();
-        manager.requestWhenInUseAuthorization();
-        std::mem::forget(manager);
+    {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static ASKED: AtomicBool = AtomicBool::new(false);
+        if !ASKED.swap(true, Ordering::Relaxed) {
+            // SAFETY: the manager is leaked on purpose: macOS needs it alive until the admin answers.
+            unsafe {
+                let manager = CLLocationManager::new();
+                manager.requestWhenInUseAuthorization();
+                std::mem::forget(manager);
+            }
+        }
     }
 }
 
