@@ -108,7 +108,7 @@ pub fn peek_hub_profile(hub: &str, session: &HubSession, id: &str) -> Result<Pro
         hub_id: Some(id.to_owned()),
         stick_key_window: remote.stick_key_window,
         contest_bookmark: ContestBookmark::default(),
-        files: Default::default(),
+        files: Vec::default(),
     })
 }
 
