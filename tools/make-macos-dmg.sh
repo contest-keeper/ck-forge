@@ -9,12 +9,31 @@
 set -euo pipefail
 
 version=$1
+# CK_MAC_STEP splits the work over runners: build:<target> only compiles one architecture (the output
+# argument is then unused), assemble expects both compiled programs already in target/, and the default
+# does everything on this machine.
+step=${CK_MAC_STEP:-all}
+case "$step" in
+  all) targets=(aarch64-apple-darwin x86_64-apple-darwin) ;;
+  build:*) targets=("${step#build:}") ;;
+  assemble) targets=() ;;
+  *) echo "unknown CK_MAC_STEP: $step" >&2; exit 1 ;;
+esac
+if ((${#targets[@]})); then
+  rustup target add "${targets[@]}"
+  for target in "${targets[@]}"; do
+    cargo build --release --locked --target "$target" -p ck-forge --target-dir target
+    CK_FORGE_VERSION=$version cargo build --release --locked --target "$target" --manifest-path app-egui/Cargo.toml --target-dir target
+  done
+fi
+[[ $step == build:* ]] && exit 0
 output=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
 
-rustup target add aarch64-apple-darwin x86_64-apple-darwin
+# Both architectures must be there, whichever runner built them.
 for target in aarch64-apple-darwin x86_64-apple-darwin; do
-  cargo build --release --locked --target "$target" -p ck-forge --target-dir target
-  CK_FORGE_VERSION=$version cargo build --release --locked --target "$target" --manifest-path app-egui/Cargo.toml --target-dir target
+  for program in ck-forge ck-forge-egui; do
+    test -x "target/$target/release/$program" || { echo "missing target/$target/release/$program" >&2; exit 1; }
+  done
 done
 
 work=$(mktemp -d)
