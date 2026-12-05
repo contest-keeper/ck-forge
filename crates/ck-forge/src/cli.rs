@@ -293,6 +293,8 @@ impl ExtraSettings {
             profile.settings.wifi = Some(Wifi {
                 ssid: ssid.clone(),
                 password: None,
+                security: None,
+                hidden: false,
             });
         }
         if self.ask_wifi_password {

@@ -24,6 +24,10 @@ pub struct Typed {
     /// The answer about this PC's Wi-Fi, while it is awaited.
     host: Option<Receiver<Result<HostWifi, String>>>,
     host_note: String,
+    /// The answer with this Mac's saved and nearby networks, while it is awaited.
+    listing: Option<Receiver<Result<Vec<ck_macos_wifi::Network>, String>>>,
+    /// The networks the picker shows.
+    choices: Vec<ck_macos_wifi::Network>,
 }
 
 impl Typed {
@@ -43,6 +47,8 @@ impl Typed {
                 .unwrap_or_default(),
             host: None,
             host_note: String::new(),
+            listing: None,
+            choices: Vec::new(),
         }
     }
 }
@@ -102,6 +108,8 @@ fn wifi_for(ssid: &str) -> Option<Wifi> {
     optional_text(ssid).map(|ssid| Wifi {
         ssid,
         password: None,
+        security: None,
+        hidden: false,
     })
 }
 
@@ -113,9 +121,11 @@ fn take_host_wifi(settings: &mut Settings, typed: &mut Typed, found: Result<Host
             settings.wifi = Some(Wifi {
                 ssid: wifi.ssid,
                 password: None,
+                security: None,
+                hidden: wifi.hidden,
             });
             if wifi.hidden {
-                "This network is hidden. Sticks cannot yet find hidden networks.".to_owned()
+                "This network is hidden: the sticks will look for it by name.".to_owned()
             } else {
                 "Name taken. The password can be taken at the Write step.".to_owned()
             }
@@ -150,6 +160,12 @@ fn host_wifi_ui(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
         typed.host = Some(receiver);
         typed.host_note.clear();
     }
+    if typed.host.is_some() && Btn::new("Cancel").small().show(ui).clicked() {
+        cancel_wait(typed);
+    }
+    if cfg!(target_os = "macos") {
+        wifi_picker_ui(ui, settings, typed);
+    }
     if !typed.host_note.is_empty() {
         widgets::hint(ui, &typed.host_note);
     }
@@ -160,6 +176,107 @@ fn host_wifi_ui(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
             .clicked()
     {
         ck_admin_core::open_location_settings();
+    }
+}
+
+/// Stops a pending macOS Location wait; the answer, if it still comes, is dropped.
+fn cancel_wait(typed: &mut Typed) {
+    ck_admin_core::cancel_location_wait();
+    typed.host = None;
+    typed.listing = None;
+    "Cancelled.".clone_into(&mut typed.host_note);
+}
+
+/// What the picker says about one network's security.
+fn security_label(security: ck_macos_wifi::Security) -> &'static str {
+    match security {
+        ck_macos_wifi::Security::Open => "open",
+        ck_macos_wifi::Security::Personal => "WPA password",
+        ck_macos_wifi::Security::Other => "not supported (enterprise, WEP or WPA3 only)",
+        ck_macos_wifi::Security::Unknown => "security unknown",
+    }
+}
+
+/// The Wi-Fi settings for a picked network. The password is never set here, and a password network
+/// keeps `security` unset (the stick's default is WPA-PSK): the password is typed only at the Write
+/// step, and a profile with a secured type and no password fails validation (`WifiPasswordMissing`).
+fn wifi_from_choice(network: &ck_macos_wifi::Network) -> Wifi {
+    Wifi {
+        ssid: network.ssid.clone(),
+        password: None,
+        security: (network.security == ck_macos_wifi::Security::Open)
+            .then_some(ck_protocol::WifiSecurity::Open),
+        // macOS does not say whether a saved network is hidden.
+        hidden: false,
+    }
+}
+
+/// Lists this Mac's saved and nearby networks and lets the admin pick the one for the sticks
+/// (a profile holds one network). The password comes at the Write step from the keychain.
+fn wifi_picker_ui(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
+    if let Some(answer) = &typed.listing {
+        match answer.try_recv() {
+            Ok(found) => {
+                typed.listing = None;
+                match found {
+                    Ok(list) => {
+                        typed.host_note = if list.is_empty() {
+                            "No Wi-Fi networks were found.".to_owned()
+                        } else {
+                            String::new()
+                        };
+                        typed.choices = list;
+                    }
+                    Err(why) => typed.host_note = why,
+                }
+            }
+            Err(TryRecvError::Empty) => {}
+            Err(TryRecvError::Disconnected) => typed.listing = None,
+        }
+    }
+    let button = Btn::new("Choose from this Mac's networks").small();
+    if button.enabled(typed.listing.is_none()).show(ui).clicked() {
+        ck_admin_core::request_location_access();
+        let (sender, receiver) = channel();
+        let ctx = ui.ctx().clone();
+        std::thread::spawn(move || {
+            let _ = sender.send(ck_admin_core::list_host_wifi());
+            ctx.request_repaint();
+        });
+        typed.listing = Some(receiver);
+        typed.host_note.clear();
+    }
+    if typed.listing.is_some() {
+        widgets::hint(
+            ui,
+            "Looking for networks. macOS may ask for Location first.",
+        );
+        if Btn::new("Cancel").small().show(ui).clicked() {
+            cancel_wait(typed);
+        }
+    }
+    let mut picked = None;
+    for network in &typed.choices {
+        let usable = network.security != ck_macos_wifi::Security::Other;
+        let place = match (network.known, network.nearby) {
+            (true, true) => "saved, in range",
+            (true, false) => "saved, not seen (out of range or hidden)",
+            _ => "nearby",
+        };
+        let label = format!(
+            "{} ({}, {place})",
+            network.ssid,
+            security_label(network.security)
+        );
+        if Btn::new(&label).small().enabled(usable).show(ui).clicked() {
+            picked = Some(network.clone());
+        }
+    }
+    if let Some(network) = picked {
+        typed.ssid.clone_from(&network.ssid);
+        settings.wifi = Some(wifi_from_choice(&network));
+        "Network chosen. The password can be taken at the Write step."
+            .clone_into(&mut typed.host_note);
     }
 }
 
@@ -946,6 +1063,29 @@ mod tests {
         assert!(recording_fields(RecordingMode::Snapshots).contains(&snapshot));
         let low = recording_fields(RecordingMode::Low);
         assert!(low.len() == 2 && !low.contains(&snapshot));
+    }
+
+    #[test]
+    fn a_picked_network_keeps_the_profile_valid_until_the_password_is_typed() {
+        let pick = |security| ck_macos_wifi::Network {
+            ssid: "venue".to_owned(),
+            security,
+            known: true,
+            nearby: true,
+        };
+        let secured = wifi_from_choice(&pick(ck_macos_wifi::Security::Personal));
+        assert_eq!(secured.security, None);
+        let open = wifi_from_choice(&pick(ck_macos_wifi::Security::Open));
+        assert_eq!(open.security, Some(ck_protocol::WifiSecurity::Open));
+        for wifi in [secured, open] {
+            let mut settings = Profile::template().settings;
+            settings.wifi = Some(wifi);
+            assert!(
+                !settings
+                    .validate()
+                    .contains(&ck_protocol::Problem::WifiPasswordMissing)
+            );
+        }
     }
 
     #[test]

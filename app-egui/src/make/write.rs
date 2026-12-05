@@ -12,8 +12,8 @@ use std::thread;
 use std::time::Instant;
 
 use ck_admin_core::{
-    HUB_URL, HardwareId, HostWifi, HubStick, host_wifi, list_sticks, requires_signed_settings,
-    supports_enrolment, vault,
+    HUB_URL, HardwareId, HostWifi, HubStick, host_wifi, host_wifi_password_of, list_sticks,
+    requires_signed_settings, supports_enrolment, vault,
 };
 use ck_protocol::WifiPassword;
 use ck_writer::{Disk, list_disks};
@@ -683,6 +683,11 @@ impl Screen {
                     self.ask_host_wifi(ui.ctx().clone());
                 }
             }
+            if self.asking_host && Btn::new("Cancel").small().show(ui).clicked() {
+                ck_admin_core::cancel_location_wait();
+                self.asking_host = false;
+                "Cancelled.".clone_into(&mut self.host_note);
+            }
             if !self.host_note.is_empty() {
                 widgets::hint(ui, &self.host_note);
             }
@@ -700,10 +705,17 @@ impl Screen {
         self.asking_host = true;
         self.host_note.clear();
         let asked_for = self.password_for.clone();
+        let network = asked_for.as_ref().map(|(_, network)| network.clone());
         let sender = self.sender.clone();
         thread::spawn(move || {
             // The window may be gone by now; then nobody needs the answer.
-            let _ = sender.send(Event::HostWifi(asked_for, host_wifi()));
+            let _ = sender.send(Event::HostWifi(
+                asked_for,
+                match network {
+                    Some(network) => host_wifi_password_of(&network),
+                    None => host_wifi(),
+                },
+            ));
             ctx.request_repaint();
         });
     }
