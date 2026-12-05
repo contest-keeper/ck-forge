@@ -14,7 +14,8 @@ trap 'rm -rf "$work"' EXIT
 p_win=$!
 cargo about generate --locked -c app-egui/about.toml about.hbs -o "$work/tool.txt" &
 p_tool=$!
-wait "$p_win" "$p_tool"
+wait "$p_win"
+wait "$p_tool"
 
 {
   echo "Keeper Forge: third-party licences"
