@@ -8,14 +8,14 @@ set -euo pipefail
 
 output=$1
 work=$(mktemp -d)
-p_win=; p_tool=
-trap 'kill "$p_win" "$p_tool" 2>/dev/null; rm -rf "$work"' EXIT
+trap 'rm -rf "$work"' EXIT
 
 (cd app-egui && cargo about generate --locked -c about.toml ../about.hbs -o "$work/window.txt") &
 p_win=$!
 cargo about generate --locked -c app-egui/about.toml about.hbs -o "$work/tool.txt" &
 p_tool=$!
-wait "$p_win"
+# If the window generator fails, stop the other one before the trap removes $work.
+wait "$p_win" || { kill "$p_tool" 2>/dev/null || true; wait "$p_tool" 2>/dev/null || true; exit 1; }
 wait "$p_tool"
 
 {
