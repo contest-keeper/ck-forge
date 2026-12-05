@@ -728,8 +728,8 @@ mod signed_in {
 
 mod profiles {
     use ck_admin_core::{
-        Profile, fetch_profile, list_profiles, load_hub_profile, retire_stick_credential,
-        upload_profile,
+        Profile, fetch_profile, list_profiles, load_hub_profile, peek_hub_profile,
+        retire_stick_credential, upload_profile,
     };
 
     use super::{approved, fake_hub, me, paired, reply, start_reply};
@@ -806,6 +806,23 @@ mod profiles {
                 .skip(2)
                 .all(|r| r.to_lowercase().contains("authorization: bearer tok123"))
         );
+    }
+
+    #[test]
+    fn a_look_at_a_profile_does_not_ask_for_its_wallpaper() {
+        let settings = serde_json::to_value(&Profile::template().settings).expect("json");
+        let mut replies = signed_in_replies();
+        // No reply for a picture: asking for it would fail the request.
+        replies.push(reply(
+            "200 OK",
+            "",
+            &format!(r#"{{"id":"p1","name":"Round","settings":{settings},"wallpaper":{{"name":"w.png"}}}}"#),
+        ));
+        let (hub, handle) = fake_hub(replies);
+        let session = paired(&hub);
+        let seen = peek_hub_profile(&hub, &session, "p1").expect("peek");
+        assert_eq!(seen.name, "Round");
+        handle.join().expect("hub");
     }
 
     #[test]

@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 use crate::error::Error;
 use crate::file::{folder_of, read_json};
 use crate::hub::{
-    HubProfile, HubSession, check_profile_id, fetch_profile, new_profile_id, upload_profile,
+    HubProfile, HubSession, check_profile_id, fetch_profile, new_profile_id, request_profile,
+    upload_profile,
 };
 use crate::profile::{ContestBookmark, Profile};
 use crate::wallpaper::Wallpaper;
@@ -93,6 +94,24 @@ pub fn load_hub_profile(
     };
     profile.save(&path)?;
     Ok(LoadedProfile { profile, path })
+}
+
+/// The profile as the Hub keeps it, for a look: nothing is written on this computer.
+///
+/// # Errors
+/// An id that is not a profile id, or any error of the Hub request.
+pub fn peek_hub_profile(hub: &str, session: &HubSession, id: &str) -> Result<Profile, Error> {
+    check_profile_id(id)?;
+    // A look needs no picture, and a picture that cannot be fetched must not hide the settings.
+    let remote = request_profile(hub, session, id, false)?;
+    Ok(Profile {
+        name: remote.name,
+        settings: remote.settings,
+        hub_id: Some(id.to_owned()),
+        stick_key_window: remote.stick_key_window,
+        contest_bookmark: ContestBookmark::default(),
+        files: Vec::default(),
+    })
 }
 
 /// Saves the profile to the Hub, with its wallpaper, and remembers the Hub's id in the local file.
