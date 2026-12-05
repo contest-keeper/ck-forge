@@ -10,8 +10,11 @@ output=$1
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-(cd app-egui && cargo about generate --locked -c about.toml ../about.hbs -o "$work/window.txt")
-cargo about generate --locked -c app-egui/about.toml about.hbs -o "$work/tool.txt"
+(cd app-egui && cargo about generate --locked -c about.toml ../about.hbs -o "$work/window.txt") &
+p_win=$!
+cargo about generate --locked -c app-egui/about.toml about.hbs -o "$work/tool.txt" &
+p_tool=$!
+wait "$p_win" "$p_tool"
 
 {
   echo "Keeper Forge: third-party licences"

@@ -109,8 +109,10 @@ jobs:
       - name: Build the window and the command line tool
         run: |
           cargo build --release --locked -p ck-forge --target-dir target
-          cargo build --release --locked --manifest-path app-egui/Cargo.toml --target-dir app-egui/target
-          mkdir -p egui-out
+          # Share target/ so crates used by both ck-forge and app-egui are compiled once.
+          cargo build --release --locked --manifest-path app-egui/Cargo.toml --target-dir target
+          mkdir -p app-egui/target/release egui-out
+          cp target/release/ck-forge-egui.exe app-egui/target/release/ck-forge-egui.exe
           tools/make-egui-licences.sh egui-out/THIRD-PARTY-LICENSES.txt
         shell: bash
         env:
