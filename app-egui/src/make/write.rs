@@ -688,10 +688,17 @@ impl Screen {
             if !self.host_note.is_empty() {
                 widgets::hint(ui, &self.host_note);
             }
+            if ck_admin_core::is_location_problem(&self.host_note)
+                && Btn::new("Open Location settings").small().show(ui).clicked()
+            {
+                ck_admin_core::open_location_settings();
+            }
         });
     }
 
     fn ask_host_wifi(&mut self, ctx: Context) {
+        // On the window's thread: macOS shows its Location question only from there.
+        ck_admin_core::request_location_access();
         self.asking_host = true;
         self.host_note.clear();
         let asked_for = self.password_for.clone();

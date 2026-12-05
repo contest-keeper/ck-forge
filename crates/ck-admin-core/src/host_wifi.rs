@@ -41,6 +41,29 @@ pub fn host_wifi_name() -> Result<HostWifi, String> {
     host_wifi_any()
 }
 
+/// Makes macOS ask whether Forge may use Location, which it requires before it shows Wi-Fi names.
+/// Call it on the main thread, from the click that asks for the network, before [`host_wifi`] or
+/// [`host_wifi_name`] run on another thread. Does nothing on other systems.
+pub fn request_location_access() {
+    if cfg!(target_os = "macos") {
+        crate::host_wifi_macos::request_location();
+    }
+}
+
+/// Whether an error from [`host_wifi`] is fixed in the macOS Location settings; the window then
+/// offers [`open_location_settings`].
+#[must_use]
+pub fn is_location_problem(note: &str) -> bool {
+    cfg!(target_os = "macos") && crate::host_wifi_macos::is_location_problem(note)
+}
+
+/// Opens System Settings at Privacy > Location Services. Does nothing on other systems.
+pub fn open_location_settings() {
+    if cfg!(target_os = "macos") {
+        crate::host_wifi_macos::open_location_settings();
+    }
+}
+
 fn host_wifi_any() -> Result<HostWifi, String> {
     if !cfg!(windows) {
         return Err(
