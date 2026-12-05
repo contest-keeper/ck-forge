@@ -171,7 +171,8 @@ jobs:
 
   # Off until the repository variable CK_MACOS_CI is `true`: GitHub refused to start macOS runners for
   # this organization on 2026-11-24.
-  macos:
+  # Each architecture is built on its own runner, side by side, and macos puts the two together.
+  macos-build:
     needs: prepare
     if: vars.CK_MACOS_CI == 'true'
     runs-on: macos-latest
@@ -179,20 +180,20 @@ jobs:
     permissions:
       contents: read
       id-token: write
+    strategy:
+      fail-fast: true
+      matrix:
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
     steps:
       - uses: actions/checkout@v7
       - name: Install the pinned toolchain
         run: rustup toolchain install --profile minimal
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: forge-macos-develop
+          shared-key: forge-macos-develop-${{ matrix.target }}
           workspaces: |
             .
             app-egui
-            tools/update-signer
-      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
-        with:
-          tool: cargo-about
       # The same key as the Windows installer: the prepare job has made it if it was missing.
       - id: key
         uses: ./.github/actions/signing-key
@@ -207,15 +208,71 @@ jobs:
         shell: bash
         env:
           PUBKEY: ${{ steps.key.outputs.pubkey }}
-      - name: Build the universal app
-        run: |
-          mkdir -p mac
-          tools/make-macos-dmg.sh "$VERSION" mac/keeper-forge-macos-universal.dmg
+      - name: Build one architecture
+        run: tools/make-macos-dmg.sh "$VERSION"
         env:
+          CK_MAC_STEP: build:${{ matrix.target }}
           VERSION: ${{ needs.prepare.outputs.version }}
           CK_FORGE_DEVELOP: "1"
           CK_UPDATE_PUBKEY: ${{ steps.key.outputs.pubkey }}
           CK_UPDATE_FEED: https://github.com/contest-keeper/ck-forge/releases/download/dev/update.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos-build-${{ matrix.target }}
+          path: |
+            target/${{ matrix.target }}/release/ck-forge
+            target/${{ matrix.target }}/release/ck-forge-egui
+          if-no-files-found: error
+
+  macos:
+    needs: [prepare, macos-build]
+    if: vars.CK_MACOS_CI == 'true'
+    runs-on: macos-latest
+    environment: develop
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the pinned toolchain
+        run: rustup toolchain install --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: forge-macos-develop-assemble
+          workspaces: |
+            .
+            app-egui
+            tools/update-signer
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: cargo-about
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: macos-build-*
+          path: built
+      # The artifacts do not keep the executable bit.
+      - name: Put the two builds where the script expects them
+        run: |
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            mkdir -p "target/$target/release"
+            cp "built/macos-build-$target/"* "target/$target/release/"
+            chmod +x "target/$target/release/"*
+          done
+      # The key that signs the disk image for the updater.
+      - id: key
+        uses: ./.github/actions/signing-key
+        with:
+          environment: develop
+          client-id: ${{ vars.AZURE_CLIENT_ID_DEVELOP }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Put the two builds together
+        run: |
+          mkdir -p mac
+          tools/make-macos-dmg.sh "$VERSION" mac/keeper-forge-macos-universal.dmg
+        env:
+          CK_MAC_STEP: assemble
+          VERSION: ${{ needs.prepare.outputs.version }}
       - name: Sign the disk image for the updater
         run: |
           cargo run --release --locked --manifest-path tools/update-signer/Cargo.toml -- sign mac/keeper-forge-macos-universal.dmg
