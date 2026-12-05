@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 use crate::error::Error;
 use crate::file::{folder_of, read_json};
 use crate::hub::{
-    HubProfile, HubSession, check_profile_id, fetch_profile, new_profile_id, upload_profile,
+    HubProfile, HubSession, check_profile_id, fetch_profile, new_profile_id, request_profile,
+    upload_profile,
 };
 use crate::profile::{ContestBookmark, Profile};
 use crate::wallpaper::Wallpaper;
@@ -101,7 +102,8 @@ pub fn load_hub_profile(
 /// An id that is not a profile id, or any error of the Hub request.
 pub fn peek_hub_profile(hub: &str, session: &HubSession, id: &str) -> Result<Profile, Error> {
     check_profile_id(id)?;
-    let remote = fetch_profile(hub, session, id)?;
+    // A look needs no picture, and a picture that cannot be fetched must not hide the settings.
+    let remote = request_profile(hub, session, id, false)?;
     Ok(Profile {
         name: remote.name,
         settings: remote.settings,

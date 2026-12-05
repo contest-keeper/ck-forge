@@ -848,6 +848,17 @@ pub fn list_profiles(hub: &str, session: &HubSession) -> Result<Vec<ProfileSumma
 
 /// One profile of the organization, with its wallpaper picture.
 pub fn fetch_profile(hub: &str, session: &HubSession, id: &str) -> Result<HubProfile, Error> {
+    request_profile(hub, session, id, true)
+}
+
+/// Without `with_wallpaper` the picture is not asked for and the answer has none, so such a profile
+/// must not be uploaded again.
+pub(crate) fn request_profile(
+    hub: &str,
+    session: &HubSession,
+    id: &str,
+    with_wallpaper: bool,
+) -> Result<HubProfile, Error> {
     check_profile_id(id)?;
     let base = checked_base(hub)?;
     let bearer = session.authorization()?;
@@ -878,7 +889,7 @@ pub fn fetch_profile(hub: &str, session: &HubSession, id: &str) -> Result<HubPro
             "The Hub has settings that this version cannot read: {e}"
         ))
     })?;
-    let wallpaper = match profile.wallpaper {
+    let wallpaper = match profile.wallpaper.filter(|_| with_wallpaper) {
         Some(WallpaperName { name }) => {
             let mut picture = agent()
                 .get(format!("{base}/api/v1/profiles/{id}/wallpaper"))

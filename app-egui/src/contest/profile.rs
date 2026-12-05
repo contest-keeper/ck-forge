@@ -1125,6 +1125,35 @@ mod tests {
     }
 
     #[test]
+    fn a_preview_answer_fills_only_the_pop_up_that_asked_for_it() {
+        let (_data, mut state, mut screen) = sample();
+        let ctx = egui::Context::default();
+        let open = |screen: &mut Screen| {
+            screen.preview = Some(Preview {
+                entry: Entry {
+                    name: "Beta".to_owned(),
+                    file: None,
+                    hub_id: Some("b1".to_owned()),
+                    default_for: Vec::new(),
+                },
+                lines: Vec::new(),
+            });
+        };
+        let answer = |id: &str| Outcome::Previewed(id.to_owned(), Box::new(Profile::template()));
+        let before = state.profile_revision;
+
+        open(&mut screen);
+        screen.take(&ctx, answer("other"), &mut state);
+        assert_eq!(screen.preview.as_ref().expect("open").lines.len(), 0);
+        screen.take(&ctx, answer("b1"), &mut state);
+        assert_ne!(screen.preview.as_ref().expect("open").lines.len(), 0);
+        screen.preview = None;
+        screen.take(&ctx, answer("b1"), &mut state);
+        assert!(screen.preview.is_none());
+        assert_eq!(state.profile_revision, before);
+    }
+
+    #[test]
     fn a_renamed_profile_shows_its_new_name_in_the_saved_list_after_a_save() {
         let (_data, mut state, mut screen) = sample();
         let ctx = egui::Context::default();
