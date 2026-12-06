@@ -177,13 +177,21 @@ fn write_all(
     }
 }
 
-/// A new private folder for the images and for the files the elevated helper and this window
-/// exchange (progress, cancel). Its name is random and only its owner may enter it, so another
-/// program of the same user cannot guess it, pre-plant files in it or swap an image between the
-/// build and the write.
+/// A new folder for the images and for the files the elevated helper and this window exchange
+/// (progress, cancel). Its name is random, so no program can pre-plant files or links at a name it
+/// computed beforehand, and on macOS only its owner may enter it (on Windows the temp folder is
+/// already the user's own). A program that runs as the same user can still find and read it:
+/// this keeps out other users and predictable paths, not a hostile process of the same user.
 fn work_folder() -> Result<tempfile::TempDir, String> {
-    tempfile::Builder::new()
-        .prefix("ck-sticks-")
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("ck-sticks-");
+    // `tempfile` leaves the mode to the umask (0755), so it is given when the folder is made.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    builder
         .tempdir()
         .map_err(|e| format!("The work folder could not be created: {e}"))
 }
@@ -1060,12 +1068,16 @@ mod tests {
     fn the_work_folder_has_a_random_name_and_is_private() {
         let (a, b) = (work_folder().expect("a"), work_folder().expect("b"));
         assert_ne!(a.path(), b.path());
-        // Not made from the process id, which another program can read off the process list.
-        assert!(
-            !a.path()
+        let name = |folder: &tempfile::TempDir| {
+            folder
+                .path()
+                .file_name()
+                .expect("name")
                 .to_string_lossy()
-                .contains(&std::process::id().to_string())
-        );
+                .into_owned()
+        };
+        // Not a name that can be computed beforehand, as `ck-sticks-<pid>` was.
+        assert!(name(&a).starts_with("ck-sticks-") && name(&a) != name(&b));
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
