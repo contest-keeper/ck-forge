@@ -95,7 +95,10 @@ cat > "$app/Contents/Info.plist" <<PLIST
 PLIST
 
 identity=
-if [[ -n "${CK_APPLE_CERT_P12_BASE64:-}" ]]; then
+# Sign and notarize only when all five credentials are set: a partial set falls back to ad hoc signing
+# instead of failing at the notarization step.
+if [[ -n "${CK_APPLE_CERT_P12_BASE64:-}" && -n "${CK_APPLE_CERT_PASSWORD:-}" && -n "${CK_APPLE_ID:-}" &&
+  -n "${CK_APPLE_TEAM_ID:-}" && -n "${CK_APPLE_APP_PASSWORD:-}" ]]; then
   keychain="$keys/ck.keychain"
   base64 --decode <<<"$CK_APPLE_CERT_P12_BASE64" > "$keys/cert.p12"
   security create-keychain -p ck "$keychain"
@@ -110,8 +113,20 @@ if [[ -n "${CK_APPLE_CERT_P12_BASE64:-}" ]]; then
   identity=$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"\(Developer ID Application:[^"]*\)".*/\1/p' | head -1)
   [[ -n "$identity" ]] || { echo "No Developer ID Application certificate in the .p12" >&2; exit 1; }
   # Hardened runtime and a secure timestamp are what notarization requires. Inner programs first.
-  for file in "$app/Contents/MacOS/ck-forge" "$app/Contents/MacOS/keeper-forge" "$app"; do
-    codesign --force --options runtime --timestamp --sign "$identity" "$file"
+  # Under the hardened runtime the window may read the Wi-Fi name (CoreLocation) only with this
+  # entitlement; the usage text in Info.plist is not enough.
+  cat > "$keys/forge.entitlements" <<ENTITLEMENTS
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.personal-information.location</key><true/>
+</dict>
+</plist>
+ENTITLEMENTS
+  codesign --force --options runtime --timestamp --sign "$identity" "$app/Contents/MacOS/ck-forge"
+  for file in "$app/Contents/MacOS/keeper-forge" "$app"; do
+    codesign --force --options runtime --timestamp --entitlements "$keys/forge.entitlements" --sign "$identity" "$file"
   done
   codesign --verify --deep --strict "$app"
 else
