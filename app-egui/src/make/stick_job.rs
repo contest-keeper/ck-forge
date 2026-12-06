@@ -929,9 +929,19 @@ fn team_of(report: &str) -> Option<&str> {
         .filter(|team| !team.is_empty() && *team != "not set")
 }
 
+/// The code signing requirement of a helper made by `team`: a certificate chain that ends at Apple
+/// and a leaf certificate of that team. Nothing but the letters and digits of a team id gets in.
+// Used on macOS, where the helper is checked; the text is built, and tested, everywhere.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn requirement(team: &str) -> Option<String> {
+    (!team.is_empty() && team.chars().all(|c| c.is_ascii_alphanumeric()))
+        .then(|| format!("anchor apple generic and certificate leaf[subject.OU] = \"{team}\""))
+}
+
 /// On macOS the helper is a file inside an app that the person who installed it can write to, and
 /// it runs as root after the password prompt. So before the prompt: it must carry a valid
-/// signature, and when this program was signed by a team (every released build), by the same one.
+/// signature that chains to Apple, and when this program was signed by a team (every released build),
+/// the same team in the signing certificate.
 /// A development build is unsigned and skips this. A program that cannot tell its own team (ad hoc
 /// signature) cannot compare, and the signature check alone remains.
 #[cfg(target_os = "macos")]
@@ -944,29 +954,33 @@ fn check_helper(exe: &Path) -> Result<(), String> {
             "The program {HELPER} next to this program is not signed correctly, so it was not started with administrator rights. Please install Keeper Forge again."
         )
     };
-    let valid = Command::new("/usr/bin/codesign")
-        .args(["--verify", "--strict"])
+    // `codesign` prints its report on the error output.
+    let here = std::env::current_exe().map_err(|e| e.to_string())?;
+    let own_team = Command::new("/usr/bin/codesign")
+        .args(["-d", "--verbose=2"])
+        .arg(&here)
+        .output()
+        .ok()
+        .and_then(|report| {
+            let text = String::from_utf8_lossy(&report.stderr).into_owned()
+                + &String::from_utf8_lossy(&report.stdout);
+            team_of(&text).map(str::to_owned)
+        });
+    let mut verify = Command::new("/usr/bin/codesign");
+    verify.args(["--verify", "--strict"]);
+    if let Some(team) = &own_team {
+        // The signer must chain to Apple and carry this program's team: a string read from the
+        // helper's own report would prove nothing.
+        verify.arg(format!("-R={}", requirement(team).ok_or_else(refused)?));
+    }
+    let valid = verify
         .arg(exe)
         .output()
         .map_err(|e| format!("The signature of {HELPER} could not be checked: {e}"))?;
-    if !valid.status.success() {
-        return Err(refused());
-    }
-    // `codesign` prints this report on the error output.
-    let team = |program: &Path| {
-        let report = Command::new("/usr/bin/codesign")
-            .args(["-d", "--verbose=2"])
-            .arg(program)
-            .output()
-            .ok()?;
-        let text = String::from_utf8_lossy(&report.stderr).into_owned()
-            + &String::from_utf8_lossy(&report.stdout);
-        team_of(&text).map(str::to_owned)
-    };
-    let here = std::env::current_exe().map_err(|e| e.to_string())?;
-    match team(&here) {
-        Some(own) if team(exe).as_deref() != Some(own.as_str()) => Err(refused()),
-        _ => Ok(()),
+    if valid.status.success() {
+        Ok(())
+    } else {
+        Err(refused())
     }
 }
 
@@ -1144,6 +1158,16 @@ mod tests {
                 .mode();
             assert_eq!(mode & 0o077, 0, "{mode:o}");
         }
+    }
+
+    #[test]
+    fn the_helper_requirement_names_the_team_and_refuses_odd_team_text() {
+        assert_eq!(
+            requirement("ABCDE12345").as_deref(),
+            Some("anchor apple generic and certificate leaf[subject.OU] = \"ABCDE12345\"")
+        );
+        assert_eq!(requirement(""), None);
+        assert_eq!(requirement("A\" or anchor apple"), None);
     }
 
     #[test]

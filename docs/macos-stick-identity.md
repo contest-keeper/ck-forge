@@ -12,9 +12,11 @@ size and path only. Two sticks of the same model and size are then interchangeab
 unplugs the confirmed stick and plugs in another one of the same model before the helper starts, macOS
 may give it the same `diskN`, the token matches and the helper writes over the other stick.
 
-What limits it today: only removable USB disks pass `Disk::check`, the helper starts seconds after the
-confirmation, and a stick that was already in the registry is written with its own image only. The
-loss is the data on a second, identical USB stick that the admin swapped in on purpose.
+What limits it today: `Disk::check` only lets disks through that macOS reports as external USB, and the
+helper lists the disks again before writing. Nothing else: the helper does not start at a fixed time after
+the confirmation (the images are built first, which can take a while), and because `HardwareId::of` returns
+nothing on macOS the Hub lookup cannot recognise a registered replacement stick, so the new image meant
+for the confirmed stick can be written over it. The loss is the data on the second, identical USB stick.
 
 ## What a fix needs
 
