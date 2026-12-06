@@ -22,6 +22,7 @@ for file in "${files[@]}"; do
     bad=1
     continue
   fi
+  # shellcheck disable=SC2016  # the pattern names the text $GITHUB_ENV, it is not expanded
   if grep -nEi '(SIGNING_KEY|PRIVATE)[A-Z_]*=.*>>[[:space:]]*"?\$GITHUB_ENV' "$file"; then
     echo "check-key-scope: $file writes a key to GITHUB_ENV; pass it as an output of the one step that needs it"
     bad=1
