@@ -2,8 +2,9 @@ name: Update signing key
 description: >
   Reads the key that signs Keeper Forge updates from the environment's Key Vault, or makes it on the
   very first run. Run it after the checkout, with Rust installed and the job's environment set, so
-  Azure accepts the sign-in. Sets CK_UPDATE_SIGNING_KEY for tools/update-signer and returns the public
-  key to build into the app.
+  Azure accepts the sign-in. Returns the public key to build into the app. The private key is returned
+  only when `private-key` is `true`, as a masked output for the one step that signs: it is never put in
+  the job environment, where every build script and proc-macro of a later `cargo build` could read it.
 
 inputs:
   environment:
@@ -15,11 +16,18 @@ inputs:
     required: true
   subscription-id:
     required: true
+  private-key:
+    description: Return the private key as an output. Only the job that signs may ask for it.
+    required: false
+    default: 'false'
 
 outputs:
   pubkey:
     description: The public key the installed app uses to check an update
     value: ${{ steps.key.outputs.pubkey }}
+  private-key:
+    description: The key that signs an update (masked). Empty unless the input private-key is true.
+    value: ${{ steps.key.outputs.private }}
 
 runs:
   using: composite
@@ -33,6 +41,7 @@ runs:
       shell: bash
       env:
         ENVIRONMENT: ${{ inputs.environment }}
+        WANT_PRIVATE: ${{ inputs.private-key }}
       run: |
         set -euo pipefail
         # Each environment has its own subscription, so the group has the same name in both.
@@ -61,9 +70,12 @@ runs:
           rm -rf "$dir"
         fi
 
-        private=$(az keyvault secret show --vault-name "$vault" --name forge-update-key --query value -o tsv)
-        echo "::add-mask::$private"
-        echo "CK_UPDATE_SIGNING_KEY=$private" >> "$GITHUB_ENV"
+        if [[ "$WANT_PRIVATE" == "true" ]]; then
+          private=$(az keyvault secret show --vault-name "$vault" --name forge-update-key --query value -o tsv)
+          echo "::add-mask::$private"
+          # An output, not GITHUB_ENV: only a step that names it in its own env can read it.
+          echo "private=$private" >> "$GITHUB_OUTPUT"
+        fi
         pubkey=$(az keyvault secret show --vault-name "$vault" --name forge-update-pubkey --query value -o tsv)
         echo "pubkey=$pubkey" >> "$GITHUB_OUTPUT"
         # update-signer checks every signature against this.

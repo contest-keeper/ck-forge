@@ -75,6 +75,10 @@ jobs:
         shell: bash
       - run: tools/test-workflow-pins
         shell: bash
+      - run: tools/check-key-scope
+        shell: bash
+      - run: tools/test-key-scope
+        shell: bash
       - run: tools/test-macos-dmg-signing.sh
         shell: bash
       - name: Install the pinned GNU toolchain
