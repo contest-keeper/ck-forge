@@ -136,9 +136,11 @@ fn wifi_for(ssid: &str) -> Option<Wifi> {
 fn take_host_wifi(settings: &mut Settings, typed: &mut Typed, found: Result<HostWifi, String>) {
     typed.host_note = match found {
         Ok(wifi) => {
+            // The password was typed for the earlier network; the same network keeps it.
+            if typed.ssid != wifi.ssid {
+                typed.wifi_password.clear();
+            }
             typed.ssid.clone_from(&wifi.ssid);
-            // The password was typed for the earlier network.
-            typed.wifi_password.clear();
             settings.wifi = Some(Wifi {
                 ssid: wifi.ssid,
                 password: None,
@@ -258,9 +260,11 @@ fn wifi_from_choice(network: &ck_macos_wifi::Network) -> Wifi {
 }
 
 fn apply_choice(settings: &mut Settings, typed: &mut Typed, network: &ck_macos_wifi::Network) {
+    // The password was typed for the earlier network; the same network keeps it.
+    if typed.ssid != network.ssid {
+        typed.wifi_password.clear();
+    }
     typed.ssid.clone_from(&network.ssid);
-    // The password was typed for the earlier network.
-    typed.wifi_password.clear();
     settings.wifi = Some(wifi_from_choice(network));
     // A pending "current network" answer would replace the chosen network when it arrives.
     typed.host = None;
@@ -1162,6 +1166,12 @@ mod tests {
         assert!(
             !typed.has_wifi_password(),
             "A's password must not be sent for B"
+        );
+        "typed for B".clone_into(&mut typed.wifi_password);
+        apply_choice(&mut settings, &mut typed, &network);
+        assert!(
+            typed.has_wifi_password(),
+            "choosing the same network again keeps its password"
         );
         assert_eq!(settings.wifi.expect("chosen").ssid, "B");
     }
