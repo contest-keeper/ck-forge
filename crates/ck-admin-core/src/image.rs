@@ -405,16 +405,21 @@ pub fn configure_image(
 /// Refuses an image made for one stick when it is about to be written to `sticks` sticks: they
 /// would all get its stick id and secret. A plain image with no settings may go to any number.
 pub fn check_one_stick(image: &Path, sticks: usize) -> Result<(), Error> {
-    if sticks > 1
-        && let Ok(bytes) = image_settings_bytes(image)
-    {
-        let id = match parse_image_configuration(&bytes)? {
-            ImageConfiguration::Registered(config) => config.stick_id,
-            ImageConfiguration::Enrolment(config) => config.stick_id,
-        };
-        return Err(Error::ImageForOneStick(id.to_string()));
+    if sticks <= 1 {
+        return Ok(());
     }
-    Ok(())
+    // Only "no settings" means a plain image. Settings that cannot be read (too long, damaged) must
+    // not pass as plain: the image could carry a stick id and secret that would be copied to every stick.
+    let bytes = match image_settings_bytes(image) {
+        Ok(bytes) => bytes,
+        Err(Error::ImageNotConfigured) => return Ok(()),
+        Err(other) => return Err(other),
+    };
+    let id = match parse_image_configuration(&bytes)? {
+        ImageConfiguration::Registered(config) => config.stick_id,
+        ImageConfiguration::Enrolment(config) => config.stick_id,
+    };
+    Err(Error::ImageForOneStick(id.to_string()))
 }
 
 /// The settings on an image, secret included: callers decide what to show.
