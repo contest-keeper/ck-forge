@@ -130,13 +130,17 @@ fn write_all(
     ));
     // Every stick gets an image of its own, so every stick has its own identity. The images are
     // small (only the start of the base is copied) and are removed when the write ends.
-    let work = std::env::temp_dir().join(format!("ck-sticks-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&work);
-    std::fs::create_dir_all(&work)
-        .map_err(|e| format!("The folder {} could not be created: {e}", work.display()))?;
+    let work = work_folder()?;
     let mut made = Vec::new();
-    let result = make_and_write(request, session.as_ref(), cancel, &work, report, &mut made);
-    let _ = std::fs::remove_dir_all(&work);
+    let result = make_and_write(
+        request,
+        session.as_ref(),
+        cancel,
+        work.path(),
+        report,
+        &mut made,
+    );
+    drop(work);
     // What is left in `made` was not confirmed as written. The registry file is written when an
     // image is built, and every push sends the whole file. A stick whose write was cancelled or
     // failed does not exist, so it leaves the file first: it must never reach the Hub later as a
@@ -171,6 +175,25 @@ fn write_all(
     } else {
         Err(format!("{error}\n{}", problems.join("\n")))
     }
+}
+
+/// A new folder for the images and for the files the elevated helper and this window exchange
+/// (progress, cancel). Its name is random, so no program can pre-plant files or links at a name it
+/// computed beforehand, and on macOS only its owner may enter it (on Windows the temp folder is
+/// already the user's own). A program that runs as the same user can still find and read it:
+/// this keeps out other users and predictable paths, not a hostile process of the same user.
+fn work_folder() -> Result<tempfile::TempDir, String> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("ck-sticks-");
+    // `tempfile` leaves the mode to the umask (0755), so it is given when the folder is made.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    builder
+        .tempdir()
+        .map_err(|e| format!("The work folder could not be created: {e}"))
 }
 
 /// Takes each stick out of the registry file. A failure does not stop the others; each one that could
@@ -229,7 +252,7 @@ fn make_and_write(
     if let Some(file) = &request.to_file {
         return write_to_file(&images[0], file, cancel, report);
     }
-    let (finished, permission_given) = write_elevated(&images, request, cancel, report)?;
+    let (finished, permission_given) = write_elevated(&images, work, request, cancel, report)?;
     settle(finished, permission_given, made, |written| {
         if let Some(session) = session {
             record_written(session, written);
@@ -963,16 +986,14 @@ fn start_elevated(_exe: &Path, _arguments: &[String]) -> Result<std::process::Ch
 /// created, which the helper sees between blocks.
 fn write_elevated(
     images: &[PathBuf],
+    work: &Path,
     request: &Request,
     cancel: &AtomicBool,
     report: &dyn Fn(Progress),
 ) -> Result<(Option<HelperState>, bool), String> {
     let exe = forge_exe()?;
-    let pid = std::process::id();
-    let progress_file = std::env::temp_dir().join(format!("ck-write-{pid}.json"));
-    let cancel_file = std::env::temp_dir().join(format!("ck-write-{pid}.cancel"));
-    let _ = std::fs::remove_file(&progress_file);
-    let _ = std::fs::remove_file(&cancel_file);
+    let progress_file = work.join("progress.json");
+    let cancel_file = work.join("cancel");
     // A shell quotes every word itself, so there the paths are given as they are.
     let arguments = if cfg!(windows) {
         elevated_arguments(
@@ -1027,8 +1048,6 @@ fn write_elevated(
         finished.as_ref().and_then(|f| f.message.as_ref()),
         finished.as_ref().map(|f| &f.failed)
     ));
-    let _ = std::fs::remove_file(&progress_file);
-    let _ = std::fs::remove_file(&cancel_file);
     Ok((finished, status.success()))
 }
 
@@ -1042,6 +1061,31 @@ mod tests {
             config_sha256: String::new(),
             disk: None,
             registered,
+        }
+    }
+
+    #[test]
+    fn the_work_folder_has_a_random_name_and_is_private() {
+        let (a, b) = (work_folder().expect("a"), work_folder().expect("b"));
+        assert_ne!(a.path(), b.path());
+        let name = |folder: &tempfile::TempDir| {
+            folder
+                .path()
+                .file_name()
+                .expect("name")
+                .to_string_lossy()
+                .into_owned()
+        };
+        // Not a name that can be computed beforehand, as `ck-sticks-<pid>` was.
+        assert!(name(&a).starts_with("ck-sticks-") && name(&a) != name(&b));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(a.path())
+                .expect("folder")
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o077, 0, "{mode:o}");
         }
     }
 
