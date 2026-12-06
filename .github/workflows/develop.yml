@@ -29,6 +29,8 @@ jobs:
       id-token: write
     outputs:
       version: ${{ steps.version.outputs.version }}
+      # The builds take the public key from here and never log in to Azure.
+      pubkey: ${{ steps.key.outputs.pubkey }}
     steps:
       # The whole history and the tags are needed to name the build.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -63,7 +65,6 @@ jobs:
     environment: develop
     permissions:
       contents: read
-      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Install the pinned GNU toolchain
@@ -77,21 +78,12 @@ jobs:
           workspaces: |
             .
             app-egui
-            tools/update-signer
-      # Signs the update with the develop key kept in Azure Key Vault (made on the first run).
-      - id: key
-        uses: ./.github/actions/signing-key
-        with:
-          environment: develop
-          client-id: ${{ vars.AZURE_CLIENT_ID_DEVELOP }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       # A build without the public key looks for no updates and could never be updated.
       - name: Check the update key
-        run: test -n "$PUBKEY" || { echo "::error::The signing key step returned no public key"; exit 1; }
+        run: test -n "$PUBKEY" || { echo "::error::The prepare job returned no public key"; exit 1; }
         shell: bash
         env:
-          PUBKEY: ${{ steps.key.outputs.pubkey }}
+          PUBKEY: ${{ needs.prepare.outputs.pubkey }}
       - name: Install NSIS
         run: |
           # Only NSIS 3 in its own folder counts: this compiler builds the installer that gets signed.
@@ -118,7 +110,7 @@ jobs:
         env:
           CK_FORGE_VERSION: ${{ needs.prepare.outputs.version }}
           CK_FORGE_DEVELOP: "1"
-          CK_UPDATE_PUBKEY: ${{ steps.key.outputs.pubkey }}
+          CK_UPDATE_PUBKEY: ${{ needs.prepare.outputs.pubkey }}
           CK_UPDATE_FEED: https://github.com/contest-keeper/ck-forge/releases/download/dev/update.json
       # Code signing needs the organization's certificate, which is not in this repository's secrets
       # yet. Until then the steps that sign are skipped and the installer is signed only with the
@@ -150,19 +142,12 @@ jobs:
         env:
           CK_CODESIGN_PFX_BASE64: ${{ secrets.CK_CODESIGN_PFX_BASE64 }}
           CK_CODESIGN_PASSWORD: ${{ secrets.CK_CODESIGN_PASSWORD }}
-      # The update signature covers the final bytes, so it comes after code signing.
-      - name: Sign the installer for the updater and collect the files under stable names
+      - name: Collect the files under stable names
         run: |
-          cargo run --release --locked --manifest-path tools/update-signer/Cargo.toml -- sign egui-out/keeper-forge-setup-x64.exe "$VERSION" windows-x86_64
           mkdir out
           cp egui-out/keeper-forge-setup-x64.exe out/keeper-forge-setup-x64.exe
           cp target/release/ck-forge.exe out/ck-forge-windows-x64.exe
-          tools/make-update-manifest.sh "$VERSION" \
-            https://github.com/contest-keeper/ck-forge/releases/download/dev/keeper-forge-setup-x64.exe \
-            egui-out/keeper-forge-setup-x64.exe.sig min-version.txt out/update.json
         shell: bash
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: forge-windows
@@ -179,7 +164,6 @@ jobs:
     environment: develop
     permissions:
       contents: read
-      id-token: write
     strategy:
       fail-fast: true
       matrix:
@@ -194,27 +178,19 @@ jobs:
           workspaces: |
             .
             app-egui
-      # The same key as the Windows installer: the prepare job has made it if it was missing.
-      - id: key
-        uses: ./.github/actions/signing-key
-        with:
-          environment: develop
-          client-id: ${{ vars.AZURE_CLIENT_ID_DEVELOP }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       # A build without the public key looks for no updates and could never be updated.
       - name: Check the update key
-        run: test -n "$PUBKEY" || { echo "::error::The signing key step returned no public key"; exit 1; }
+        run: test -n "$PUBKEY" || { echo "::error::The prepare job returned no public key"; exit 1; }
         shell: bash
         env:
-          PUBKEY: ${{ steps.key.outputs.pubkey }}
+          PUBKEY: ${{ needs.prepare.outputs.pubkey }}
       - name: Build one architecture
         run: tools/make-macos-dmg.sh "$VERSION"
         env:
           CK_MAC_STEP: build:${{ matrix.target }}
           VERSION: ${{ needs.prepare.outputs.version }}
           CK_FORGE_DEVELOP: "1"
-          CK_UPDATE_PUBKEY: ${{ steps.key.outputs.pubkey }}
+          CK_UPDATE_PUBKEY: ${{ needs.prepare.outputs.pubkey }}
           CK_UPDATE_FEED: https://github.com/contest-keeper/ck-forge/releases/download/dev/update.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -231,7 +207,6 @@ jobs:
     environment: develop
     permissions:
       contents: read
-      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Install the pinned toolchain
@@ -242,7 +217,6 @@ jobs:
           workspaces: |
             .
             app-egui
-            tools/update-signer
       - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-about
@@ -258,14 +232,6 @@ jobs:
             cp "built/macos-build-$target/"* "target/$target/release/"
             chmod +x "target/$target/release/"*
           done
-      # The key that signs the disk image for the updater.
-      - id: key
-        uses: ./.github/actions/signing-key
-        with:
-          environment: develop
-          client-id: ${{ vars.AZURE_CLIENT_ID_DEVELOP }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       - name: Put the two builds together
         run: |
           mkdir -p mac
@@ -278,11 +244,6 @@ jobs:
           CK_APPLE_TEAM_ID: ${{ secrets.CK_APPLE_TEAM_ID }}
           CK_APPLE_APP_PASSWORD: ${{ secrets.CK_APPLE_APP_PASSWORD }}
           VERSION: ${{ needs.prepare.outputs.version }}
-      - name: Sign the disk image for the updater
-        run: |
-          cargo run --release --locked --manifest-path tools/update-signer/Cargo.toml -- sign mac/keeper-forge-macos-universal.dmg "$VERSION" darwin-universal
-        env:
-          VERSION: ${{ needs.prepare.outputs.version }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: forge-macos
@@ -290,35 +251,85 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
-  # Everything that is published, in one artifact, so the feed is complete before it is checksummed,
-  # attested and uploaded: nothing is edited afterwards.
-  bundle:
-    needs: [prepare, windows, macos]
-    # A failed macOS build does not hold back Windows: the feed then has no macOS entry.
-    if: ${{ !cancelled() && needs.windows.result == 'success' }}
+  # The tool that signs the update, built in a job with no secrets and no Azure access, so the job that
+  # reads the key compiles nothing and no build script of a dependency can reach the key.
+  signer:
+    needs: prepare
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: tools/update-signer
+      - run: cargo build --release --locked --manifest-path tools/update-signer/Cargo.toml
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: update-signer
+          path: tools/update-signer/target/release/update-signer
+          if-no-files-found: error
+
+  # Everything that is published, in one artifact, so the feed is complete before it is checksummed,
+  # attested and uploaded: nothing is edited afterwards. The only job that reads the update key.
+  bundle:
+    needs: [prepare, signer, windows, macos]
+    # A failed macOS build does not hold back Windows: the feed then has no macOS entry.
+    if: ${{ !cancelled() && needs.signer.result == 'success' && needs.windows.result == 'success' }}
+    runs-on: ubuntu-latest
+    environment: develop
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: forge-windows
           path: out
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: update-signer
+          path: signer
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         if: needs.macos.result == 'success'
         with:
           name: forge-macos
           path: mac
-      - name: Add the macOS disk image to the update feed
-        if: needs.macos.result == 'success'
+      - run: chmod +x signer/update-signer
+      # Only now is the update key read, for the one step that signs. It stays out of the job
+      # environment: no other step can see it.
+      - id: key
+        uses: ./.github/actions/signing-key
+        with:
+          environment: develop
+          client-id: ${{ vars.AZURE_CLIENT_ID_DEVELOP }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          private-key: 'true'
+      # The update signature covers the final bytes, so it comes after code signing.
+      - name: Sign the update and write the feed
         run: |
-          tools/add-macos-update.sh "$VERSION" \
-            https://github.com/contest-keeper/ck-forge/releases/download/dev/keeper-forge-macos-universal.dmg \
-            mac/keeper-forge-macos-universal.dmg.sig out/update.json
-          cp mac/keeper-forge-macos-universal.dmg out/
+          signer/update-signer sign out/keeper-forge-setup-x64.exe "$VERSION" windows-x86_64
+          tools/make-update-manifest.sh "$VERSION" \
+            https://github.com/contest-keeper/ck-forge/releases/download/dev/keeper-forge-setup-x64.exe \
+            out/keeper-forge-setup-x64.exe.sig min-version.txt out/update.json
+          rm out/keeper-forge-setup-x64.exe.sig
+          if [[ -f mac/keeper-forge-macos-universal.dmg ]]; then
+            signer/update-signer sign mac/keeper-forge-macos-universal.dmg "$VERSION" darwin-universal
+            tools/add-macos-update.sh "$VERSION" \
+              https://github.com/contest-keeper/ck-forge/releases/download/dev/keeper-forge-macos-universal.dmg \
+              mac/keeper-forge-macos-universal.dmg.sig out/update.json
+            cp mac/keeper-forge-macos-universal.dmg out/
+          fi
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
+          CK_UPDATE_SIGNING_KEY: ${{ steps.key.outputs.private-key }}
       # The feed that earlier previews of this window still read.
       - run: cp out/update.json out/update-egui.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
