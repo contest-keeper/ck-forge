@@ -211,7 +211,10 @@ Content-Length: 100
         });
         let part = std::env::temp_dir().join(format!("ck-dl-limit-{}.part", std::process::id()));
         let result = stream(&url, &part, 50, &mut |_, _| {});
+        // The limit is checked before a chunk is written, not after.
+        let written = fs::metadata(&part).map_or(0, |meta| meta.len());
         let _ = fs::remove_file(&part);
+        assert!(written <= 50, "{written} bytes were written");
         assert!(matches!(result, Err(Attempt::Stop(Error::Download { .. }))));
     }
 

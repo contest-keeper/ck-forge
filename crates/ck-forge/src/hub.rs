@@ -75,12 +75,26 @@ fn plain(text: &str) -> String {
         .collect()
 }
 
+fn profile_line(id: &str, name: &str) -> String {
+    format!("{}  {}", plain(id), plain(name))
+}
+
+fn image_line(id: &str, name: &str, version: &str, size: u64) -> String {
+    format!(
+        "{}  {}  {}  {} MB",
+        plain(id),
+        plain(name),
+        plain(version),
+        size / (1024 * 1024)
+    )
+}
+
 fn hub_profiles() -> Result<String, Error> {
     let session = session()?;
     let profiles = forget_ended(ck_admin_core::list_profiles(HUB_URL, &session))?;
     let mut text = String::new();
     for profile in profiles {
-        let _ = writeln!(text, "{}  {}", plain(&profile.id), plain(&profile.name));
+        let _ = writeln!(text, "{}", profile_line(&profile.id, &profile.name));
     }
     Ok(text)
 }
@@ -144,11 +158,8 @@ fn hub_images() -> Result<String, Error> {
     for image in images {
         let _ = writeln!(
             text,
-            "{}  {}  {}  {} MB",
-            plain(&image.id),
-            plain(&image.name),
-            plain(&image.version),
-            image.size / (1024 * 1024)
+            "{}",
+            image_line(&image.id, &image.name, &image.version, image.size)
         );
     }
     Ok(text)
@@ -215,6 +226,12 @@ mod tests {
         let mut hostile = stick("abc123");
         hostile.team = "\u{1b}]0;title\u{7}".to_owned();
         assert!(!format_hub_stick(&hostile).chars().any(char::is_control));
+        let bad = "\u{1b}[31m\u{202E}x";
+        assert_eq!(profile_line(bad, bad), "?[31m?x  ?[31m?x");
+        assert_eq!(
+            image_line(bad, bad, bad, 3 << 20),
+            "?[31m?x  ?[31m?x  ?[31m?x  3 MB"
+        );
     }
 
     #[test]
