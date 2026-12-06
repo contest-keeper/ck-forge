@@ -1,7 +1,7 @@
 //! `ck-forge image` and the settings readers.
 
 use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::cli::ExtraSettings;
 use ck_admin_core::{
@@ -18,20 +18,6 @@ pub(crate) fn image_catalog() -> Result<String, Error> {
         let _ = writeln!(text, "{}\t{} ({} GB)", entry.id, entry.label, entry.disk_gb);
     }
     Ok(text)
-}
-
-/// Downloads under the user's local data folder (the caches folder on macOS), so a second build
-/// does not download again.
-pub(crate) fn default_cache() -> PathBuf {
-    if let Some(base) = std::env::var_os("LOCALAPPDATA") {
-        return PathBuf::from(base).join("ck-forge").join("cache");
-    }
-    if cfg!(target_os = "macos")
-        && let Some(home) = std::env::var_os("HOME")
-    {
-        return PathBuf::from(home).join("Library/Caches/ck-forge");
-    }
-    PathBuf::from("ck-forge-cache")
 }
 
 pub(crate) fn image_import(archive: &Path, out: &Path, sha256: &str) -> Result<String, Error> {

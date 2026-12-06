@@ -940,7 +940,7 @@ impl Screen {
                 }
                 state.use_profile(profile, Some(path));
             }
-            Err(error) => self.failure = crate::state::message(&error),
+            Err(error) => self.failure = error.message(),
         }
     }
 

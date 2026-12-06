@@ -66,7 +66,7 @@ enum Lookup {
 /// Asks the Hub for its sticks.
 fn hub_sticks() -> Result<Vec<HubStick>, String> {
     let session = vault::load().ok_or_else(|| "Please sign in to the Hub first.".to_owned())?;
-    list_sticks(HUB_URL, &session).map_err(|e| e.to_string())
+    vault::forget_ended(&session, list_sticks(HUB_URL, &session)).map_err(|e| e.to_string())
 }
 
 /// Where a write goes.

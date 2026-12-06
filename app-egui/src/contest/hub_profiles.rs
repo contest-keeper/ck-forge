@@ -50,7 +50,7 @@ fn as_admin<T>(
     request: impl FnOnce(&ck_admin_core::HubSession) -> Result<T, ck_admin_core::Error>,
 ) -> Result<T, String> {
     let session = vault::load().ok_or_else(|| "Please sign in to the Hub first.".to_owned())?;
-    request(&session).map_err(|e| e.to_string())
+    vault::forget_ended(&session, request(&session)).map_err(|e| e.to_string())
 }
 
 impl Panel {
