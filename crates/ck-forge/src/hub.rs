@@ -60,12 +60,27 @@ fn hub_status() -> Result<String, Error> {
     Ok(format!("Signed in as {}\n", session.email))
 }
 
+/// Text the Hub sent, safe to print: control characters (a terminal reads them as commands, for
+/// example to rewrite earlier lines) and bidirectional controls (they reorder what the admin
+/// reads) become `?`.
+fn plain(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            let bidi = matches!(
+                c,
+                '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+            );
+            if c.is_control() || bidi { '?' } else { c }
+        })
+        .collect()
+}
+
 fn hub_profiles() -> Result<String, Error> {
     let session = session()?;
     let profiles = forget_ended(ck_admin_core::list_profiles(HUB_URL, &session))?;
     let mut text = String::new();
     for profile in profiles {
-        let _ = writeln!(text, "{}  {}", profile.id, profile.name);
+        let _ = writeln!(text, "{}  {}", plain(&profile.id), plain(&profile.name));
     }
     Ok(text)
 }
@@ -96,7 +111,7 @@ fn format_hub_stick(stick: &ck_admin_core::HubStick) -> String {
         .into_iter()
         .map(|part| part.trim())
         .filter(|part| !part.is_empty())
-        .map(str::to_owned)
+        .map(plain)
         .collect();
     match (&stick.retired_at, stick.machine_number) {
         (Some(_), _) => parts.push("[retired]".to_owned()),
@@ -130,9 +145,9 @@ fn hub_images() -> Result<String, Error> {
         let _ = writeln!(
             text,
             "{}  {}  {}  {} MB",
-            image.id,
-            image.name,
-            image.version,
+            plain(&image.id),
+            plain(&image.name),
+            plain(&image.version),
             image.size / (1024 * 1024)
         );
     }
@@ -190,6 +205,16 @@ mod tests {
 
     fn stick(id: &str) -> HubStick {
         serde_json::from_str(&format!(r#"{{"stick_id":"{id}"}}"#)).expect("stick")
+    }
+
+    #[test]
+    fn hub_text_cannot_carry_terminal_commands_or_reorder_what_is_read() {
+        assert_eq!(plain("Alpha team"), "Alpha team");
+        assert_eq!(plain("\u{1b}[2Jgone\r\n"), "?[2Jgone??");
+        assert_eq!(plain("a\u{202E}b\u{2066}c"), "a?b?c");
+        let mut hostile = stick("abc123");
+        hostile.team = "\u{1b}]0;title\u{7}".to_owned();
+        assert!(!format_hub_stick(&hostile).chars().any(char::is_control));
     }
 
     #[test]

@@ -49,6 +49,9 @@ fn agent(read: Duration) -> ureq::Agent {
 
 const ATTEMPTS: u32 = 3;
 
+/// No official image is larger, so a mirror cannot fill the disk before the checksum is compared.
+const MAX_IMAGE_BYTES: u64 = 16 * 1024 * 1024 * 1024;
+
 /// A mirror that answers 5xx or drops the connection is usually back within seconds, so these are
 /// tried again; a 4xx is a real refusal and is not.
 fn transient(error: &ureq::Error) -> bool {
@@ -84,7 +87,12 @@ enum Attempt {
 
 /// Streams `url` into a fresh `part` file and returns its SHA-256. A fresh file and hash on every
 /// try, so a body cut off half way never leaves bytes from the failed try behind.
-fn stream(url: &str, part: &Path, progress: &mut impl FnMut(u64, u64)) -> Result<String, Attempt> {
+fn stream(
+    url: &str,
+    part: &Path,
+    limit: u64,
+    progress: &mut impl FnMut(u64, u64),
+) -> Result<String, Attempt> {
     let response = match agent(READ_TIMEOUT).get(url).call() {
         Ok(response) => response,
         Err(error) if transient(&error) => return Err(Attempt::Retry(friendly(&error))),
@@ -112,10 +120,16 @@ fn stream(url: &str, part: &Path, progress: &mut impl FnMut(u64, u64)) -> Result
         if count == 0 {
             return Ok(hex(&hash.finalize()));
         }
+        done += count as u64;
+        if done > limit {
+            return Err(Attempt::Stop(Error::Download {
+                url: url.to_owned(),
+                detail: "The download is larger than any image should be.".to_owned(),
+            }));
+        }
         hash.update(&buffer[..count]);
         file.write_all(&buffer[..count])
             .map_err(|e| Attempt::Stop(Error::io("writing the download", e)))?;
-        done += count as u64;
         progress(done, total);
     }
 }
@@ -136,7 +150,7 @@ pub fn fetch(
     let part = target.with_extension("part");
     let mut attempt = 1;
     let actual = loop {
-        match stream(&entry.url, &part, &mut progress) {
+        match stream(&entry.url, &part, MAX_IMAGE_BYTES, &mut progress) {
             Ok(actual) => break actual,
             Err(Attempt::Retry(_)) if attempt < ATTEMPTS => {
                 std::thread::sleep(Duration::from_secs(u64::from(attempt) * 3));
@@ -177,6 +191,28 @@ mod tests {
         assert!(!transient(&ureq::Error::StatusCode(404)));
         let text = friendly(&ureq::Error::StatusCode(503));
         assert!(text.contains("not responding") && !text.contains("http status"));
+    }
+
+    #[test]
+    fn a_body_larger_than_the_limit_is_refused_and_not_retried() {
+        use std::io::Write as _;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("port");
+        let url = format!("http://{}/image", listener.local_addr().expect("address"));
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("connection");
+            let mut request = [0u8; 1024];
+            let _ = stream.read(&mut request);
+            let head = "HTTP/1.1 200 OK
+Content-Length: 100
+
+";
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(&[7u8; 100]);
+        });
+        let part = std::env::temp_dir().join(format!("ck-dl-limit-{}.part", std::process::id()));
+        let result = stream(&url, &part, 50, &mut |_, _| {});
+        let _ = fs::remove_file(&part);
+        assert!(matches!(result, Err(Attempt::Stop(Error::Download { .. }))));
     }
 
     #[test]
