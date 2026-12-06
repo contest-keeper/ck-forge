@@ -386,6 +386,8 @@ impl Screen {
             }
             Outcome::Saved(profile, path) => {
                 self.status = format!("Saved {} here and on the Hub", profile.name);
+                // The Hub has the password now; until then a failed save keeps it for the next try.
+                self.typed.forget_wifi_password();
                 state.use_profile(*profile, Some(path));
                 // The Hub's list now has this profile.
                 self.hub.list(ctx);
@@ -516,7 +518,7 @@ impl Screen {
 
     /// Start over with an empty profile, asking first when there are edits to lose.
     fn new_profile(&mut self, state: &mut AppState) {
-        if state.is_unsaved() {
+        if state.is_unsaved() || self.typed.has_wifi_password() {
             self.pending_discard = Some(PendingDiscard::New);
         } else {
             self.create(state);
@@ -530,7 +532,7 @@ impl Screen {
             if Btn::new("Open\u{2026}").show(ui).clicked()
                 && let Some(path) = profile_files().pick_file()
             {
-                if state.is_unsaved() {
+                if state.is_unsaved() || self.typed.has_wifi_password() {
                     self.pending_discard = Some(PendingDiscard::Open(path));
                 } else {
                     self.open(state, path);
@@ -964,7 +966,7 @@ impl Screen {
         };
         match self
             .hub
-            .save(ctx, profile, path, self.typed.take_wifi_password())
+            .save(ctx, profile, path, self.typed.wifi_password())
         {
             Ok(assigned) => {
                 if let Some(profile) = &mut state.profile

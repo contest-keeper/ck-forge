@@ -34,10 +34,19 @@ pub struct Typed {
 }
 
 impl Typed {
-    /// The password typed for the Wi-Fi network, once: it is emptied here, so it is sent once.
-    pub fn take_wifi_password(&mut self) -> Option<WifiPassword> {
-        let password = std::mem::take(&mut self.wifi_password);
-        (!password.is_empty()).then(|| WifiPassword::new(password))
+    /// The password typed for the Wi-Fi network. It stays until the Hub has taken it (`forget_wifi_password`), so
+    /// a save that fails can be tried again.
+    pub fn wifi_password(&self) -> Option<WifiPassword> {
+        (!self.wifi_password.is_empty()).then(|| WifiPassword::new(self.wifi_password.clone()))
+    }
+
+    /// Whether a typed password would be lost with the profile on screen.
+    pub fn has_wifi_password(&self) -> bool {
+        !self.wifi_password.is_empty()
+    }
+
+    pub fn forget_wifi_password(&mut self) {
+        self.wifi_password.clear();
     }
 
     /// Takes the texts from a profile that was just taken in.
@@ -128,6 +137,8 @@ fn take_host_wifi(settings: &mut Settings, typed: &mut Typed, found: Result<Host
     typed.host_note = match found {
         Ok(wifi) => {
             typed.ssid.clone_from(&wifi.ssid);
+            // The password was typed for the earlier network.
+            typed.wifi_password.clear();
             settings.wifi = Some(Wifi {
                 ssid: wifi.ssid,
                 password: None,
@@ -248,6 +259,8 @@ fn wifi_from_choice(network: &ck_macos_wifi::Network) -> Wifi {
 
 fn apply_choice(settings: &mut Settings, typed: &mut Typed, network: &ck_macos_wifi::Network) {
     typed.ssid.clone_from(&network.ssid);
+    // The password was typed for the earlier network.
+    typed.wifi_password.clear();
     settings.wifi = Some(wifi_from_choice(network));
     // A pending "current network" answer would replace the chosen network when it arrives.
     typed.host = None;
@@ -1143,21 +1156,32 @@ mod tests {
             known: true,
             nearby: true,
         };
+        "password of the earlier network".clone_into(&mut typed.wifi_password);
         apply_choice(&mut settings, &mut typed, &network);
         assert!(typed.host.is_none());
+        assert!(
+            !typed.has_wifi_password(),
+            "A's password must not be sent for B"
+        );
         assert_eq!(settings.wifi.expect("chosen").ssid, "B");
     }
 
     #[test]
-    fn the_typed_wifi_password_is_handed_over_once() {
+    fn the_typed_wifi_password_stays_until_it_is_forgotten() {
         let mut typed = Typed::read(&Profile::template());
         assert!(
-            typed.take_wifi_password().is_none(),
+            typed.wifi_password().is_none(),
             "nothing typed, nothing sent"
         );
         "correct horse".clone_into(&mut typed.wifi_password);
-        assert!(typed.take_wifi_password().is_some());
-        assert!(typed.take_wifi_password().is_none(), "sent once, then gone");
+        assert!(typed.has_wifi_password());
+        assert!(typed.wifi_password().is_some());
+        assert!(
+            typed.wifi_password().is_some(),
+            "kept, so a failed save can be tried again"
+        );
+        typed.forget_wifi_password();
+        assert!(typed.wifi_password().is_none());
     }
 
     #[test]
