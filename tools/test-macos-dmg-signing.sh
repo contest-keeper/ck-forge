@@ -19,6 +19,13 @@ echo "$tool \$*" >> "$log"
 case "$tool" in
   lipo) touch "\$3" ;;
   hdiutil) touch "\${@: -1}" ;;
+  # The entitlements file is a temp file the script deletes, so its content is written down at signing time.
+  codesign)
+    prev=
+    for arg in "\$@"; do
+      [[ \$prev == --entitlements ]] && echo "entitlements \$(tr -d ' \\n' < "\$arg")" >> "$log"
+      prev=\$arg
+    done ;;
   security) [[ \$1 == find-identity ]] && echo '  1) AB12 "Developer ID Application: Example (TEAM1)"' || true ;;
 esac
 STUB
@@ -64,6 +71,8 @@ grep -q "^security delete-keychain" "$log" || fail "the keychain was left behind
 # The window (signed with its bundle) needs the Location entitlement under the hardened runtime; the tool does not.
 grep -q "^codesign .*--options runtime .*--entitlements .*forge.entitlements .*Keeper Forge.app$" "$log" ||
   fail "the app bundle must be signed with the Location entitlement"
+grep -q "^entitlements .*<key>com.apple.security.personal-information.location</key><true/>" "$log" ||
+  fail "the entitlements file must allow Location"
 grep -q "^codesign .*MacOS/ck-forge$" "$log" || fail "the command line tool was not signed"
 if grep -q "^codesign .*--entitlements .*MacOS/ck-forge$" "$log"; then fail "the command line tool must not get the entitlements"; fi
 
