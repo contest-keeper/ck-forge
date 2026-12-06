@@ -14,6 +14,9 @@ made by the pipeline on its first run and read from there afterwards, so no key 
 The signature also carries the version and system it is for (its signed comment), because the feed file is
 not signed: the window refuses an installer whose signature was made for another version, so an older
 signed installer cannot be offered as a new one. `cargo run --release --locked --manifest-path tools/update-signer/Cargo.toml -- sign <file> <version> <platform>` writes it.
+It reads the private key from the environment variable `CK_UPDATE_SIGNING_KEY` (the base64 text of the key file; the
+workflows take it from the Key Vault) and the public key from `CK_UPDATE_PUBKEY`, and checks every signature against it.
+Never put the key on a command line or in a file of the repository.
 The key must never be replaced: installed copies would refuse every later update. A release therefore
 needs the production Hub (and its Key Vault) to be deployed.
 
