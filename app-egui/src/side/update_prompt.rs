@@ -448,7 +448,7 @@ impl Banner {
         self.failure.clear();
         let sender = self.sender.clone();
         thread::spawn(move || {
-            let folder = std::env::temp_dir().join(format!("ck-update-{}", std::process::id()));
+            let folder = std::env::temp_dir();
             // The feed is read again: the installer's address can serve a newer build than the one
             // offered a while ago, which the signature of that offer does not match.
             let result = update::check()

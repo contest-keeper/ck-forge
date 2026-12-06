@@ -955,11 +955,12 @@ fn start_elevated(exe: &Path, arguments: &[String]) -> Result<std::process::Chil
         .map_err(|e| format!("The writer could not be started: {e}"))
 }
 
-/// On macOS: the system's own password dialog, through `osascript`. The command line is the
-/// script's argument, not part of the script, and every word of it is quoted for the shell.
+/// On macOS: the system's own password dialog, through `/usr/bin/osascript`. The command line is
+/// the script's argument, not part of the script, and every word of it is quoted for the shell.
 #[cfg(target_os = "macos")]
 fn start_elevated(exe: &Path, arguments: &[String]) -> Result<std::process::Child, String> {
-    Command::new("osascript")
+    // Full path so a trojan `osascript` earlier on PATH cannot capture the admin prompt.
+    Command::new("/usr/bin/osascript")
         .args([
             "-e",
             "on run argv",
@@ -975,10 +976,7 @@ fn start_elevated(exe: &Path, arguments: &[String]) -> Result<std::process::Chil
 
 #[cfg(not(any(windows, target_os = "macos")))]
 fn start_elevated(_exe: &Path, _arguments: &[String]) -> Result<std::process::Child, String> {
-    Err(
-        "On this system, sticks are written from a terminal using the command shown in the window."
-            .to_owned(),
-    )
+    Err("Writing sticks directly is not supported on this system.".to_owned())
 }
 
 /// Writes `images` to the disks with `ck-forge stick write`, started through the permission prompt
@@ -1195,6 +1193,11 @@ mod tests {
         assert!(quote(Path::new(r#"x.img" --to "C:\Windows\win.ini"#)).is_err());
         // A backslash before the closing quote would make the quote part of the argument.
         assert!(quote(Path::new(r"C:\folder\")).is_err());
+    }
+
+    #[test]
+    fn a_quote_in_a_name_cannot_end_a_shell_word() {
+        assert_eq!(quote_posix("a'b"), r"'a'\''b'");
     }
 
     #[test]

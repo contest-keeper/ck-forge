@@ -10,7 +10,7 @@
 //! built into this program. A build without a key (a development build) does not look for updates.
 
 use std::collections::HashMap;
-use std::fs::File;
+use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -155,6 +155,8 @@ fn is_mandatory(current: &Version, minimum: Option<&str>) -> bool {
 
 fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
+        // Reject cross-scheme https:// -> http:// redirects as well as direct http:// requests.
+        .https_only(true)
         .max_redirects(5)
         .timeout_global(Some(Duration::from_secs(900)))
         .build()
@@ -232,23 +234,35 @@ fn verify(
     }
 }
 
-/// Deletes the downloaded installer unless it was kept: every failed path leaves nothing behind.
-struct Partial {
-    path: PathBuf,
-    keep: bool,
-}
-
-impl Drop for Partial {
-    fn drop(&mut self) {
-        if !self.keep {
-            let _ = std::fs::remove_file(&self.path);
-        }
+/// Creates a private random folder under `folder` and opens `name` inside it with `create_new`
+/// so a pre-planted file or symlink at a predictable path in `%TEMP%` cannot be overwritten.
+fn create_installer_file(
+    folder: &Path,
+    name: &str,
+) -> Result<(tempfile::TempDir, PathBuf, File), String> {
+    std::fs::create_dir_all(folder).map_err(|e| format!("The folder could not be created: {e}"))?;
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("ck-update-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
     }
+    let staging = builder
+        .tempdir_in(folder)
+        .map_err(|e| format!("The folder could not be created: {e}"))?;
+    let setup = staging.path().join(name);
+    let file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&setup)
+        .map_err(|e| format!("The update could not be saved: {e}"))?;
+    Ok((staging, setup, file))
 }
 
-/// Downloads the installer of `update` into `folder`, checks it against its signature and returns
-/// where it is. A download that does not check out is deleted. `progress` gets the bytes done and
-/// the total (0 when not known).
+/// Downloads the installer of `update` into a private unique folder under `folder`, checks it
+/// against its signature and returns where it is. A download that does not check out is deleted.
+/// `progress` gets the bytes done and the total (0 when not known).
 pub fn download(
     update: &Available,
     folder: &Path,
@@ -263,20 +277,13 @@ pub fn download(
     if total > MAX_INSTALLER_BYTES {
         return Err("The update is larger than any installer should be.".to_owned());
     }
-    std::fs::create_dir_all(folder).map_err(|e| format!("The folder could not be created: {e}"))?;
     let (_, name) =
         target(std::env::consts::OS).ok_or("Updates are not available for this system.")?;
-    let setup = folder.join(name);
+    let (staging, setup, mut file) = create_installer_file(folder, name)?;
     let mut reader = answer
         .into_body()
         .into_reader()
         .take(MAX_INSTALLER_BYTES + 1);
-    let mut file =
-        File::create(&setup).map_err(|e| format!("The update could not be saved: {e}"))?;
-    let mut guard = Partial {
-        path: setup.clone(),
-        keep: false,
-    };
     let mut buffer = vec![0_u8; 1024 * 1024];
     let mut done = 0_u64;
     loop {
@@ -307,7 +314,8 @@ pub fn download(
             )
         });
     checked?;
-    guard.keep = true;
+    // Only a verified installer stays on disk; dropping `staging` before here deletes it.
+    let _ = staging.keep();
     Ok(setup)
 }
 
@@ -334,18 +342,25 @@ fn open_image(image: &Path) -> Result<(), String> {
     }
 }
 
+/// The PowerShell snippet that runs the installer and relaunches only if it succeeded.
+const WINDOWS_INSTALL_SCRIPT: &str = "Start-Sleep -Seconds 2; \
+    $installer = Start-Process -FilePath $env:CK_SETUP -ArgumentList '/S' -Verb RunAs -Wait -PassThru; \
+    if ($installer -and $installer.ExitCode -eq 0) { Start-Process -FilePath $env:CK_APP }";
+
 /// Runs the checked installer and starts the program again once it is done. The installer is per
 /// machine, so it goes through the Windows permission prompt. This program must close right after:
 /// the installer cannot replace a program that is running, so a helper waits a moment first.
 fn install_and_restart(setup: &Path) -> Result<(), String> {
     let app = std::env::current_exe().map_err(|e| e.to_string())?;
     // The paths go in environment variables, so nothing here is part of the command text.
-    let script = "Start-Sleep -Seconds 2; \
-        Start-Process -FilePath $env:CK_SETUP -ArgumentList '/S' -Verb RunAs -Wait; \
-        Start-Process -FilePath $env:CK_APP";
     let mut powershell = ck_writer::powershell_command();
     powershell
-        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            WINDOWS_INSTALL_SCRIPT,
+        ])
         .env("CK_SETUP", setup)
         .env("CK_APP", app);
     ck_writer::without_console_window(&mut powershell)
@@ -578,5 +593,52 @@ mod tests {
         // Signatures made before the comment existed carry minisign's own text, and are refused.
         let (key, plain) = signed_with(&setup, "timestamp:1 file:setup.exe");
         assert!(verify(&mut setup.as_slice(), &key, &plain, "0.3.0", WINDOWS).is_err());
+    }
+
+    #[test]
+    fn the_update_agent_rejects_http_addresses() {
+        let error = agent()
+            .get("http://127.0.0.1:1/setup.exe")
+            .call()
+            .expect_err("http must be refused even on redirect");
+        assert!(matches!(error, ureq::Error::RequireHttpsOnly(_)), "{error}");
+    }
+
+    #[test]
+    fn the_installer_is_written_into_a_unique_folder_with_create_new_and_cleaned_up_on_drop() {
+        let base = tempfile::tempdir().expect("base");
+        let (staging, setup, file) =
+            create_installer_file(base.path(), "setup.exe").expect("first");
+        assert_ne!(setup, base.path().join("setup.exe"));
+        assert!(setup.starts_with(staging.path()));
+        // Creating again in the same staging folder fails because `create_new` refuses overwrites.
+        let duplicate = OpenOptions::new().write(true).create_new(true).open(&setup);
+        assert!(duplicate.is_err());
+        drop(file);
+        let dir_path = staging.path().to_path_buf();
+        drop(staging);
+        assert!(!setup.exists());
+        assert!(!dir_path.exists());
+
+        let (kept_dir, kept_setup, kept_file) =
+            create_installer_file(base.path(), "setup.exe").expect("second");
+        assert_ne!(kept_setup, setup);
+        drop(kept_file);
+        let kept_path = kept_dir.keep();
+        assert!(kept_path.exists());
+        assert!(kept_setup.exists());
+    }
+
+    #[test]
+    fn the_windows_installer_script_checks_exit_status_before_relaunching() {
+        assert!(WINDOWS_INSTALL_SCRIPT.contains("-PassThru"));
+        assert!(WINDOWS_INSTALL_SCRIPT.contains(".ExitCode -eq 0"));
+        let check_pos = WINDOWS_INSTALL_SCRIPT
+            .find(".ExitCode -eq 0")
+            .expect("exit check");
+        let relaunch_pos = WINDOWS_INSTALL_SCRIPT
+            .find("Start-Process -FilePath $env:CK_APP")
+            .expect("relaunch");
+        assert!(check_pos < relaunch_pos);
     }
 }

@@ -273,8 +273,10 @@ pub(crate) struct ExtraSettings {
     /// The Wi-Fi network the stick joins (replaces the profile's)
     #[arg(long)]
     wifi_ssid: Option<String>,
-    /// Ask for the Wi-Fi password at a prompt. The password is only written on the stick: it is not
-    /// saved in the profile, not printed and not sent to the Hub
+    /// Ask for the Wi-Fi password at a prompt. Writes it only to the stick (never saved in the
+    /// local profile file or printed); the CLI never syncs it to the Hub. The desktop app tries to sync the password it writes
+    /// (typed, or the one this PC saved) when signed into the Hub with a Hub-linked profile whose Hub SSID
+    /// matches; the stick is written either way, even if the Hub request fails
     #[arg(long)]
     ask_wifi_password: bool,
 }
