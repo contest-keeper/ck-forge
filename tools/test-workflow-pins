@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Tests tools/check-workflow-pins on small files. Run: tools/test-workflow-pins
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+sha=3d3c42e5aac5ba805825da76410c181273ba90b1
+
+printf 'name: none\n' > "$dir/no-uses.yml"
+printf 'jobs:\n  a:\n    steps:\n      - uses: actions/checkout@%s # v7\n      - uses: ./.github/actions/local\n' "$sha" > "$dir/pinned.yml"
+printf 'jobs:\n  a:\n    steps:\n      - uses: "actions/checkout@%s"\n' "$sha" > "$dir/quoted.yml"
+printf 'jobs:\n  a:\n    steps:\n      - uses: actions/checkout@v7\n' > "$dir/tag.yml"
+printf 'jobs:\n  a:\n    uses: o/r/.github/workflows/x.yml@main\n' > "$dir/branch.yml"
+printf 'jobs:\n  a:\n    steps:\n      - uses: actions/checkout@%s\n' "${sha:0:39}" > "$dir/short.yml"
+
+for ok in no-uses pinned quoted; do
+  tools/check-workflow-pins "$dir/$ok.yml" > /dev/null || { echo "test-workflow-pins: $ok must pass"; exit 1; }
+done
+for bad in tag branch short; do
+  ! tools/check-workflow-pins "$dir/$bad.yml" > /dev/null || { echo "test-workflow-pins: $bad must fail"; exit 1; }
+done
+# A file that cannot be read must not count as a file with nothing to pin.
+! tools/check-workflow-pins "$dir/missing.yml" > /dev/null || { echo "test-workflow-pins: a missing file must fail"; exit 1; }
+echo "test-workflow-pins: ok"

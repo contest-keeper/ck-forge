@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Fails when a workflow or action uses a ref that can move: every `uses:` of another repository must
+# name a full 40-character commit SHA (keep the tag or branch in a trailing comment). Local `./` paths
+# are fine. Run it from anywhere: tools/check-workflow-pins [files...]
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+shopt -s nullglob
+if [ "$#" -gt 0 ]; then
+  files=("$@")
+else
+  files=(.github/workflows/*.yml .github/workflows/*.yaml .github/actions/*/action.yml .github/actions/*/action.yaml)
+fi
+
+bad=0
+for file in "${files[@]}"; do
+  # A file that cannot be read must not pass for a file with nothing to pin.
+  if [ ! -r "$file" ]; then
+    echo "check-workflow-pins: cannot read $file"
+    bad=1
+    continue
+  fi
+  while IFS= read -r hit; do
+    line=${hit%%:*}
+    ref=$(sed -E 's/^[[:space:]]*(-[[:space:]]*)?uses:[[:space:]]*//; s/[[:space:]]+#.*$//; s/[[:space:]]+$//' <<<"${hit#*:}")
+    ref=${ref#[\"\']}
+    ref=${ref%[\"\']}
+    [[ $ref == ./* ]] && continue
+    if ! [[ $ref =~ @[0-9a-f]{40}$ ]]; then
+      echo "check-workflow-pins: $file:$line uses $ref, which is not pinned to a full commit SHA"
+      bad=1
+    fi
+  done < <(grep -nE '^[[:space:]]*(-[[:space:]]*)?uses:' "$file" || true)
+done
+[ "$bad" -eq 0 ] && echo "check-workflow-pins: every ref is pinned"
+exit "$bad"
