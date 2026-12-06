@@ -211,11 +211,18 @@ Content-Length: 100
         });
         let part = std::env::temp_dir().join(format!("ck-dl-limit-{}.part", std::process::id()));
         let result = stream(&url, &part, 50, &mut |_, _| {});
-        // The limit is checked before a chunk is written, not after.
-        let written = fs::metadata(&part).map_or(0, |meta| meta.len());
+        // The limit is checked before a chunk is written, not after, and the file was started.
+        let written = fs::metadata(&part)
+            .expect("the download file was created")
+            .len();
         let _ = fs::remove_file(&part);
         assert!(written <= 50, "{written} bytes were written");
-        assert!(matches!(result, Err(Attempt::Stop(Error::Download { .. }))));
+        match result {
+            Err(Attempt::Stop(Error::Download { detail, .. })) => {
+                assert!(detail.contains("larger than any image"), "{detail}");
+            }
+            _ => panic!("the oversized body was not refused for its size"),
+        }
     }
 
     #[test]
