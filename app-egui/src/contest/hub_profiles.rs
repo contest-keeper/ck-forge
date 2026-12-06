@@ -5,6 +5,8 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 
+use ck_protocol::WifiPassword;
+
 use ck_admin_core::{
     HUB_URL, HubContest, LoadedProfile, Profile, ProfileSummary, delete_profile, list_contests,
     list_profiles, load_hub_profile, new_profile_id, peek_hub_profile, save_hub_profile, vault,
@@ -120,6 +122,7 @@ impl Panel {
         ctx: &eframe::egui::Context,
         mut profile: Profile,
         path: PathBuf,
+        wifi_password: Option<WifiPassword>,
     ) -> Result<Option<String>, String> {
         // The Hub copy is replaced before the local file is checked, so a profile with problems must
         // never be sent: the same check as a local save.
@@ -131,8 +134,10 @@ impl Panel {
             profile.hub_id.clone_from(&assigned);
         }
         self.start(ctx, move || {
-            as_admin(|session| save_hub_profile(HUB_URL, session, &path, profile))
-                .map(|saved| Outcome::Saved(Box::new(saved), path))
+            as_admin(|session| {
+                save_hub_profile(HUB_URL, session, &path, profile, wifi_password.as_ref())
+            })
+            .map(|saved| Outcome::Saved(Box::new(saved), path))
         });
         Ok(assigned)
     }
@@ -171,7 +176,12 @@ mod tests {
                 url: String::new(),
             });
         let why = panel
-            .save(&eframe::egui::Context::default(), profile, "p.json".into())
+            .save(
+                &eframe::egui::Context::default(),
+                profile,
+                "p.json".into(),
+                None,
+            )
             .expect_err("refused");
         assert!(why.contains("Please correct the problems"));
         assert!(!panel.busy);

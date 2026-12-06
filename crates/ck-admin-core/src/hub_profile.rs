@@ -119,21 +119,28 @@ pub fn peek_hub_profile(hub: &str, session: &HubSession, id: &str) -> Result<Pro
 /// # Errors
 /// Any error of the profile's checks, of reading its wallpaper, of the Hub request or of saving
 /// the file.
+///
+/// `wifi_password` goes to the Hub with the profile, which keeps it encrypted, and never into the
+/// saved file. Without one the Hub keeps the password it already holds for the same network.
 pub fn save_hub_profile(
     hub: &str,
     session: &HubSession,
     path: &Path,
     mut profile: Profile,
+    wifi_password: Option<&WifiPassword>,
 ) -> Result<Profile, Error> {
     profile.credential_scope()?;
     let id = profile.hub_id.clone().unwrap_or_else(new_profile_id);
     let wallpaper = Wallpaper::read(&profile.settings, folder_of(path))?;
-    let upload = HubProfile {
+    let mut upload = HubProfile {
         name: profile.name.clone(),
         settings: profile.settings.clone(),
         stick_key_window: profile.stick_key_window.clone(),
         wallpaper,
     };
+    if let (Some(password), Some(wifi)) = (wifi_password, upload.settings.wifi.as_mut()) {
+        wifi.password = Some(password.clone());
+    }
     upload_profile(hub, session, &id, &upload)?;
     profile.hub_id = Some(id);
     profile.save(path)?;

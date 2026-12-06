@@ -105,7 +105,7 @@ fn hub_push(file: &Path) -> Result<String, Error> {
     let profile = Profile::load(file)?;
     let saved = forget_ended(
         &session,
-        ck_admin_core::save_hub_profile(HUB_URL, &session, file, profile),
+        ck_admin_core::save_hub_profile(HUB_URL, &session, file, profile, None),
     )?;
     Ok(format!(
         "Saved {} to the Hub as {}\n",
