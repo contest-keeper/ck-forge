@@ -47,10 +47,42 @@ runs:
     - run: echo "CK_UPDATE_PUBKEY=$pubkey" >> "$GITHUB_ENV"
 YAML
 
-for ok in builds signs public-in-env; do
+cat > "$dir/braced.yml" <<'YAML'
+runs:
+  steps:
+    - run: echo "CK_UPDATE_SIGNING_KEY=$private" >> "${GITHUB_ENV}"
+YAML
+cat > "$dir/comment.yml" <<'YAML'
+jobs:
+  build: # compile
+    permissions:
+      id-token: write
+    steps:
+      - run: cargo build
+YAML
+cat > "$dir/inherited.yml" <<'YAML'
+permissions:
+  id-token: write
+jobs:
+  build:
+    steps:
+      - run: cargo build
+YAML
+cat > "$dir/inherited-overridden.yml" <<'YAML'
+permissions:
+  id-token: write
+jobs:
+  build:
+    permissions:
+      contents: read
+    steps:
+      - run: cargo build
+YAML
+
+for ok in builds signs public-in-env inherited-overridden; do
   tools/check-key-scope "$dir/$ok.yml" > /dev/null || { echo "test-key-scope: $ok must pass"; exit 1; }
 done
-for bad in login-and-cargo key-in-env; do
+for bad in login-and-cargo key-in-env braced comment inherited; do
   ! tools/check-key-scope "$dir/$bad.yml" > /dev/null || { echo "test-key-scope: $bad must fail"; exit 1; }
 done
 ! tools/check-key-scope "$dir/missing.yml" > /dev/null || { echo "test-key-scope: a missing file must fail"; exit 1; }

@@ -23,16 +23,19 @@ for file in "${files[@]}"; do
     continue
   fi
   # shellcheck disable=SC2016  # the pattern names the text $GITHUB_ENV, it is not expanded
-  if grep -nEi '(SIGNING_KEY|PRIVATE)[A-Z_]*=.*>>[[:space:]]*"?\$GITHUB_ENV' "$file"; then
+  if grep -nEi '(SIGNING_KEY|PRIVATE)[A-Z_]*=.*>>[[:space:]]*"?\$\{?GITHUB_ENV' "$file"; then
     echo "check-key-scope: $file writes a key to GITHUB_ENV; pass it as an output of the one step that needs it"
     bad=1
   fi
   # A job starts at a two-space key under `jobs:`; its lines are indented deeper.
   report=$(awk '
-    function flush() { if (job != "" && login && compiles) print job }
-    /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { flush(); job = $1; sub(/:$/, "", job); login = 0; compiles = 0; next }
+    # A job inherits the login of the top-level permissions unless it sets its own.
+    function flush() { if (job != "" && (login || (inherit && !own)) && compiles) print job }
+    /^jobs:/ { injobs = 1; next }
+    /^  [A-Za-z0-9_-]+:[[:space:]]*(#.*)?$/ && injobs { flush(); job = $1; sub(/:$/, "", job); login = 0; own = 0; compiles = 0; next }
     /^[^ #]/ { flush(); job = ""; next }
-    /id-token:[[:space:]]*write/ { login = 1 }
+    /^    permissions:/ { own = 1 }
+    /id-token:[[:space:]]*write/ { if (job == "") inherit = 1; else login = 1 }
     /^[[:space:]]*(-[[:space:]]*)?(run:.*|[^#]*)[[:space:]]cargo[[:space:]](build|run|test|clippy|check|install)|run:[[:space:]]*cargo[[:space:]]/ { compiles = 1 }
     END { flush() }
   ' "$file")
