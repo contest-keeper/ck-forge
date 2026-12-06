@@ -563,12 +563,11 @@ fn a_new_set_of_files_fits_where_the_old_one_was() {
         .expect("read")
         .write_to(&image)
         .expect("second set");
-    assert_eq!(
-        ck_image::read_config_file(&image, "file-1")
-            .expect("file-1")
-            .len() as u64,
-        10 * MB
-    );
+    // The reader refuses a file over its 4 MiB cap, so the 10 MB file is there when it says so.
+    assert!(matches!(
+        ck_image::read_config_file(&image, "file-1"),
+        Err(ck_image::Error::FileTooLarge { .. })
+    ));
 }
 
 // Windows does not allow a backslash in a file name.

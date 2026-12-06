@@ -483,7 +483,13 @@ impl StickFiles {
         // capacity check counted on, and the write would stop half way.
         for number in 1..=MAX_STICK_FILES {
             let name = stored_name(number);
-            if read_config_file(image, &name).is_ok_and(|old| !old.is_empty()) {
+            let filled = match read_config_file(image, &name) {
+                Ok(old) => !old.is_empty(),
+                // Longer than the reader's cap, so it is certainly there and takes room: empty it too.
+                Err(ck_image::Error::FileTooLarge { .. }) => true,
+                Err(_) => false,
+            };
+            if filled {
                 write_config_file(image, &name, &[])?;
             }
         }
