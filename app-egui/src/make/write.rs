@@ -1,7 +1,7 @@
 //! Steps 2 and 3, the sticks and the write: one image for each stick, written to the ticked disks by
 //! `ck-forge stick write` started with administrator rights (the permission prompt of Windows or
 //! macOS). The window stays unelevated, shows the helper's progress and can cancel. On other
-//! systems it shows the command to run in a terminal. The rules are those of `MakePage.svelte` of the earlier window.
+//! systems it explains that writing to a file is available instead. The rules are those of `MakePage.svelte` of the earlier window.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -21,7 +21,7 @@ use eframe::egui::{Align, Context, TextFormat, Ui, text::LayoutJob, vec2};
 
 use crate::make::format::{self, erase_confirmation, stick_label};
 use crate::make::progress::Bar;
-use crate::make::stick_job::{Event as JobEvent, Request, quote_posix, run};
+use crate::make::stick_job::{Event as JobEvent, Request, run};
 use crate::make::sticks::{Choice, confirm_retire};
 use crate::theme::{Weight, font, tokens};
 use crate::widgets::{self, Btn, Input, Tone};
@@ -126,10 +126,6 @@ pub struct Screen {
     /// What came of asking.
     host_note: String,
     asking: Option<Asking>,
-    /// The image to write on a system where the window cannot write.
-    image: Option<PathBuf>,
-    /// The chosen disk number on such a system, as typed.
-    disk: String,
     pub(super) failure: String,
     /// What the last write that worked reported.
     pub(super) success: String,
@@ -189,8 +185,6 @@ impl Default for Screen {
             host_request: 0,
             host_note: String::new(),
             asking: None,
-            image: None,
-            disk: String::new(),
             failure: String::new(),
             success: String::new(),
             job: None,
@@ -205,14 +199,7 @@ impl Default for Screen {
 /// Whether the window writes the sticks itself, through the permission prompt of the system.
 pub(super) const CAN_WRITE: bool = cfg!(any(windows, target_os = "macos"));
 
-/// The command that writes `image` to disk `number` in a terminal, where the window cannot do it.
-fn command_line(image: &str, number: &str) -> String {
-    format!(
-        "sudo ck-forge stick write {} --disk {}",
-        quote_posix(image.trim()),
-        number.trim()
-    )
-}
+const UNSUPPORTED_WRITE_MESSAGE: &str = "Writing directly to a USB stick is supported only on Windows and macOS. Use \"Write into an image file\" below to save a stick image, then write it to a stick with your system's disk writer.";
 
 /// The disks that held a stick the Hub still knows as working.
 fn matched(disks: &[Disk], sticks: &[HubStick]) -> BTreeMap<u32, HubStick> {
@@ -846,7 +833,7 @@ impl Screen {
             "Erases the chosen sticks and writes your saved profile.",
         );
         if !CAN_WRITE {
-            self.command_ui(ui);
+            Self::unsupported_ui(ui);
         } else if self.chosen.is_empty() {
             widgets::hint(ui, "Please select at least one stick above.");
         } else {
@@ -977,44 +964,9 @@ impl Screen {
         }
     }
 
-    /// Where the window cannot write sticks itself, it shows the command to copy.
-    fn command_ui(&mut self, ui: &mut Ui) {
-        widgets::hint(
-            ui,
-            "Writing a stick requires administrator rights. Please run the command below in a terminal. It will ask for your password (sudo).",
-        );
-        let name = self
-            .image
-            .as_deref()
-            .map_or_else(|| "No image chosen".to_owned(), format::file_name);
-        let full = self.image.as_ref().map(|path| path.display().to_string());
-        let below: Vec<&str> = full.iter().map(String::as_str).collect();
-        let choose = widgets::path_row(ui, &name, &below, |ui| {
-            Btn::new("Image to write\u{2026}")
-                .small()
-                .show(ui)
-                .clicked()
-        });
-        if choose
-            && let Some(path) = rfd::FileDialog::new()
-                .add_filter("Disk image", &["img"])
-                .pick_file()
-        {
-            self.image = Some(path);
-        }
-        widgets::field(ui, "Disk number", None, None, |ui, label| {
-            let input = Input::new(&mut self.disk).width(150.0).show(ui);
-            input.labelled_by(label);
-        });
-        if let Some(image) = &full
-            && !self.disk.trim().is_empty()
-        {
-            let command = command_line(image, &self.disk);
-            widgets::mono(ui, &command);
-            if Btn::new("Copy the command").small().show(ui).clicked() {
-                ui.ctx().copy_text(command);
-            }
-        }
+    /// Where the window cannot write sticks directly, explain the file workflow instead.
+    fn unsupported_ui(ui: &mut Ui) {
+        widgets::hint(ui, UNSUPPORTED_WRITE_MESSAGE);
     }
 
     /// The question about old keys, while a write waits for its answer.
@@ -1414,16 +1366,9 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn the_command_quotes_the_image_for_the_shell() {
-        let command = command_line(" /tmp/it's a.img ", " 4 ");
-        assert_eq!(
-            command,
-            r"sudo ck-forge stick write '/tmp/it'\''s a.img' --disk 4"
-        );
-    }
-
-    #[test]
-    fn a_quote_in_a_name_cannot_end_a_shell_word() {
-        assert_eq!(quote_posix("a'b"), r"'a'\''b'");
+    fn the_unsupported_write_message_does_not_suggest_sudo_stick_write() {
+        assert!(!UNSUPPORTED_WRITE_MESSAGE.contains("sudo"));
+        assert!(!UNSUPPORTED_WRITE_MESSAGE.contains("ck-forge stick write"));
+        assert!(UNSUPPORTED_WRITE_MESSAGE.contains("Write into an image file"));
     }
 }
