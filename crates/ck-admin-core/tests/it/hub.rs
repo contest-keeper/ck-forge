@@ -326,6 +326,29 @@ mod enrolment {
         );
     }
 
+    // The password typed on the Network card goes to the Hub with the profile and nowhere else: the file stays free of it.
+    #[test]
+    fn a_wifi_password_goes_to_the_hub_with_the_profile_and_never_into_the_file() {
+        let (hub, requests) = fake_hub(vec![reply("200 OK", "", "{}")]);
+        let folder = tempfile::tempdir().expect("folder");
+        let path = folder.path().join("profile.json");
+        let mut profile = ck_admin_core::Profile::template();
+        profile.settings.wifi = Some(ck_protocol::Wifi {
+            ssid: "venue".to_owned(),
+            password: None,
+            security: None,
+            hidden: false,
+        });
+        let password = ck_protocol::WifiPassword::new("correct horse battery".to_owned());
+        ck_admin_core::save_hub_profile(&hub, &session(), &path, profile, Some(&password))
+            .expect("saved");
+        let requests = requests.join().expect("Hub requests");
+        assert!(requests[0].starts_with("PUT /api/v1/profiles/"));
+        assert!(requests[0].contains("correct horse battery"));
+        let file = std::fs::read_to_string(&path).expect("file");
+        assert!(!file.contains("correct horse battery"));
+    }
+
     #[test]
     fn says_why_the_hub_would_not_sign_without_echoing_what_it_answered() {
         for (status, words) in [

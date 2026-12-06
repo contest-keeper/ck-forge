@@ -6,6 +6,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use ck_admin_core::{HostWifi, HubContest, Profile};
 use ck_protocol::{
     Bookmark, Contest, IdentityRequired, Platform, RecordingMode, Settings, UploadMode, Wifi,
+    WifiPassword,
 };
 use eframe::egui::{self, Align, Layout, Ui, vec2};
 
@@ -19,8 +20,10 @@ pub struct Typed {
     domains: String,
     /// An address typed to be added to the sites, before it is normalized.
     new_site: String,
-    /// The password is not here: it is typed at the write and kept encrypted in the Hub.
     ssid: String,
+    /// Typed for the network above. It is held here only until the profile is sent to the Hub, which keeps
+    /// it encrypted; it never goes into the saved file.
+    wifi_password: String,
     /// The answer about this PC's Wi-Fi, while it is awaited.
     host: Option<Receiver<Result<HostWifi, String>>>,
     host_note: String,
@@ -31,6 +34,12 @@ pub struct Typed {
 }
 
 impl Typed {
+    /// The password typed for the Wi-Fi network, once: it is emptied here, so it is sent once.
+    pub fn take_wifi_password(&mut self) -> Option<WifiPassword> {
+        let password = std::mem::take(&mut self.wifi_password);
+        (!password.is_empty()).then(|| WifiPassword::new(password))
+    }
+
     /// Takes the texts from a profile that was just taken in.
     pub fn read(profile: &Profile) -> Self {
         let settings = &profile.settings;
@@ -45,6 +54,7 @@ impl Typed {
                 .as_ref()
                 .map(|wifi| wifi.ssid.clone())
                 .unwrap_or_default(),
+            wifi_password: String::new(),
             host: None,
             host_note: String::new(),
             listing: None,
@@ -194,6 +204,31 @@ fn security_label(security: ck_macos_wifi::Security) -> &'static str {
         ck_macos_wifi::Security::Personal => "WPA password",
         ck_macos_wifi::Security::Other => "not supported (enterprise, WEP or WPA3 only)",
         ck_macos_wifi::Security::Unknown => "security unknown",
+    }
+}
+
+/// The password of the network above, unless that network is open. It is kept in `typed` only until the profile is
+/// sent to the Hub.
+fn wifi_password_ui(ui: &mut Ui, settings: &Settings, typed: &mut Typed) {
+    if settings
+        .wifi
+        .as_ref()
+        .is_some_and(|wifi| wifi.security != Some(ck_protocol::WifiSecurity::Open))
+    {
+        field(
+            ui,
+            "Wi-Fi password",
+            Some(
+                "Kept encrypted in the Hub when the profile is saved to it, never in the file. Leave empty to keep the one the Hub holds.",
+            ),
+            None,
+            |ui, id| {
+                Input::new(&mut typed.wifi_password)
+                    .password()
+                    .show(ui)
+                    .labelled_by(id)
+            },
+        );
     }
 }
 
@@ -871,15 +906,17 @@ pub fn connectivity(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
     });
     widgets::card(ui, |ui| {
         widgets::title(ui, "Wi-Fi and Bluetooth");
-        let hint = "WPA2 or open only. Password asked when writing. Use a name no other network \
-                    at the venue has.";
+        let hint = "WPA2 or open only. Use a name no other network at the venue has.";
         if text_field(ui, "Network name (SSID)", Some(hint), &mut typed.ssid).changed() {
             limit(&mut typed.ssid, 32);
             settings.wifi = wifi_for(&typed.ssid);
+            // The password was typed for the earlier name.
+            typed.wifi_password.clear();
             typed.host_note.clear();
             // An answer still on its way would replace what was just typed.
             typed.host = None;
         }
+        wifi_password_ui(ui, settings, typed);
         if cfg!(any(windows, target_os = "macos")) {
             host_wifi_ui(ui, settings, typed);
         }
@@ -1109,6 +1146,18 @@ mod tests {
         apply_choice(&mut settings, &mut typed, &network);
         assert!(typed.host.is_none());
         assert_eq!(settings.wifi.expect("chosen").ssid, "B");
+    }
+
+    #[test]
+    fn the_typed_wifi_password_is_handed_over_once() {
+        let mut typed = Typed::read(&Profile::template());
+        assert!(
+            typed.take_wifi_password().is_none(),
+            "nothing typed, nothing sent"
+        );
+        "correct horse".clone_into(&mut typed.wifi_password);
+        assert!(typed.take_wifi_password().is_some());
+        assert!(typed.take_wifi_password().is_none(), "sent once, then gone");
     }
 
     #[test]

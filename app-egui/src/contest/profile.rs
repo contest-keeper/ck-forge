@@ -962,7 +962,10 @@ impl Screen {
         let (Some(_), Some(profile)) = (&state.hub_email, state.profile.clone()) else {
             return;
         };
-        match self.hub.save(ctx, profile, path) {
+        match self
+            .hub
+            .save(ctx, profile, path, self.typed.take_wifi_password())
+        {
             Ok(assigned) => {
                 if let Some(profile) = &mut state.profile
                     && profile.hub_id.is_none()
