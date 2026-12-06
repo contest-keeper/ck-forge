@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/contest-keeper/ck-forge"
-rust-version = "1.89"
+rust-version = "1.99"
 description = "The Keeper Forge window, in egui"
 
 # Its own workspace, like `app/`, so `cargo test` at the root does not build a window.
@@ -29,7 +29,7 @@ missing_errors_doc = "allow"
 ck-admin-core = { path = "../crates/ck-admin-core" }
 ck-macos-wifi = { path = "../crates/ck-macos-wifi" }
 ck-writer = { path = "../crates/ck-writer" }
-ck-protocol = { git = "https://github.com/contest-keeper/ck-protocol", rev = "3dcd9ed90ca28c21f6779f26a5090db0f646f686", version = "0.1.0" }
+ck-protocol = { git = "https://github.com/contest-keeper/ck-protocol", rev = "60c09e6058e8d6bbd606552d6f9a7abf1db1f00b", version = "0.1.0" }
 eframe = { version = "0.37", default-features = false, features = ["clipboard", "default_fonts", "glow", "wayland", "x11"] }
 base64 = "0.23.1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "ico"] }

@@ -158,7 +158,7 @@ fn agent() -> ureq::Agent {
         // Reject cross-scheme https:// -> http:// redirects as well as direct http:// requests.
         .https_only(true)
         .max_redirects(5)
-        .timeout_global(Some(Duration::from_secs(900)))
+        .timeout_global(Some(Duration::from_mins(15)))
         .build()
         .into()
 }
