@@ -48,7 +48,7 @@ fn hub_status() -> Result<String, Error> {
     let Some(session) = vault::load() else {
         return Ok("Not signed in\n".to_owned());
     };
-    forget_ended(ck_admin_core::list_profiles(HUB_URL, &session))?;
+    forget_ended(&session, ck_admin_core::list_profiles(HUB_URL, &session))?;
     Ok(format!("Signed in as {}\n", session.email))
 }
 
@@ -83,7 +83,7 @@ fn image_line(id: &str, name: &str, version: &str, size: u64) -> String {
 
 fn hub_profiles() -> Result<String, Error> {
     let session = session()?;
-    let profiles = forget_ended(ck_admin_core::list_profiles(HUB_URL, &session))?;
+    let profiles = forget_ended(&session, ck_admin_core::list_profiles(HUB_URL, &session))?;
     let mut text = String::new();
     for profile in profiles {
         let _ = writeln!(text, "{}", profile_line(&profile.id, &profile.name));
@@ -93,18 +93,20 @@ fn hub_profiles() -> Result<String, Error> {
 
 fn hub_pull(id: &str, folder: &Path) -> Result<String, Error> {
     let session = session()?;
-    let loaded = forget_ended(ck_admin_core::load_hub_profile(
-        HUB_URL, &session, id, folder,
-    ))?;
+    let loaded = forget_ended(
+        &session,
+        ck_admin_core::load_hub_profile(HUB_URL, &session, id, folder),
+    )?;
     Ok(format!("Saved {}\n", loaded.path.display()))
 }
 
 fn hub_push(file: &Path) -> Result<String, Error> {
     let session = session()?;
     let profile = Profile::load(file)?;
-    let saved = forget_ended(ck_admin_core::save_hub_profile(
-        HUB_URL, &session, file, profile,
-    ))?;
+    let saved = forget_ended(
+        &session,
+        ck_admin_core::save_hub_profile(HUB_URL, &session, file, profile),
+    )?;
     Ok(format!(
         "Saved {} to the Hub as {}\n",
         file.display(),
@@ -129,7 +131,7 @@ fn format_hub_stick(stick: &ck_admin_core::HubStick) -> String {
 
 fn hub_sticks() -> Result<String, Error> {
     let session = session()?;
-    let sticks = forget_ended(ck_admin_core::list_sticks(HUB_URL, &session))?;
+    let sticks = forget_ended(&session, ck_admin_core::list_sticks(HUB_URL, &session))?;
     let mut text = String::new();
     for stick in &sticks {
         let _ = writeln!(text, "{}", format_hub_stick(stick));
@@ -139,13 +141,13 @@ fn hub_sticks() -> Result<String, Error> {
 
 fn hub_retire(id: &str) -> Result<String, Error> {
     let session = session()?;
-    forget_ended(retire_stick_credential(HUB_URL, &session, id))?;
+    forget_ended(&session, retire_stick_credential(HUB_URL, &session, id))?;
     Ok(format!("Retired the key of {id}\n"))
 }
 
 fn hub_images() -> Result<String, Error> {
     let session = session()?;
-    let images = forget_ended(ck_admin_core::list_hub_images(HUB_URL, &session))?;
+    let images = forget_ended(&session, ck_admin_core::list_hub_images(HUB_URL, &session))?;
     let mut text = String::new();
     for image in images {
         let _ = writeln!(
@@ -159,9 +161,10 @@ fn hub_images() -> Result<String, Error> {
 
 fn hub_download(id: &str, out: &Path) -> Result<String, Error> {
     let session = session()?;
-    let download = forget_ended(ck_admin_core::prepare_hub_image_download(
-        HUB_URL, &session, id,
-    ))?;
+    let download = forget_ended(
+        &session,
+        ck_admin_core::prepare_hub_image_download(HUB_URL, &session, id),
+    )?;
     let bar = ProgressBar::new(0);
     bar.set_style(
         ProgressStyle::with_template("{msg:12} {bar:40} {bytes}/{total_bytes}")

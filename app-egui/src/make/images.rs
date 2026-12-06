@@ -626,7 +626,7 @@ impl Screen {
             let result = vault::load()
                 .ok_or_else(|| "Please sign in to the Hub first.".to_owned())
                 .and_then(|session| {
-                    vault::forget_ended(list_hub_images(HUB_URL, &session))
+                    vault::forget_ended(&session, list_hub_images(HUB_URL, &session))
                         .map_err(|e| e.to_string())
                 });
             // The window may be gone by now; then nobody needs the answer.
@@ -659,9 +659,11 @@ impl Screen {
             let result = vault::load()
                 .ok_or_else(|| "Please sign in to the Hub first.".to_owned())
                 .and_then(|session| {
-                    let download =
-                        vault::forget_ended(prepare_hub_image_download(HUB_URL, &session, &id))
-                            .map_err(|e| e.to_string())?;
+                    let download = vault::forget_ended(
+                        &session,
+                        prepare_hub_image_download(HUB_URL, &session, &id),
+                    )
+                    .map_err(|e| e.to_string())?;
                     download_hub_image(download, &out, &cancel, |step, done, total| {
                         let phase = match step {
                             HubImageStep::Download => "downloading",
