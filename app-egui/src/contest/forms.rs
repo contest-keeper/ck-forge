@@ -132,12 +132,17 @@ fn wifi_for(ssid: &str) -> Option<Wifi> {
     })
 }
 
+/// Whether the profile already holds this network. Not the typed text: that may carry spaces the profile drops.
+fn same_network(settings: &Settings, ssid: &str) -> bool {
+    settings.wifi.as_ref().is_some_and(|wifi| wifi.ssid == ssid)
+}
+
 /// Puts this PC's network in the profile, never its password.
 fn take_host_wifi(settings: &mut Settings, typed: &mut Typed, found: Result<HostWifi, String>) {
     typed.host_note = match found {
         Ok(wifi) => {
             // The password was typed for the earlier network; the same network keeps it.
-            if typed.ssid != wifi.ssid {
+            if !same_network(settings, &wifi.ssid) {
                 typed.wifi_password.clear();
             }
             typed.ssid.clone_from(&wifi.ssid);
@@ -261,7 +266,7 @@ fn wifi_from_choice(network: &ck_macos_wifi::Network) -> Wifi {
 
 fn apply_choice(settings: &mut Settings, typed: &mut Typed, network: &ck_macos_wifi::Network) {
     // The password was typed for the earlier network; the same network keeps it.
-    if typed.ssid != network.ssid {
+    if !same_network(settings, &network.ssid) {
         typed.wifi_password.clear();
     }
     typed.ssid.clone_from(&network.ssid);
@@ -1168,6 +1173,8 @@ mod tests {
             "A's password must not be sent for B"
         );
         "typed for B".clone_into(&mut typed.wifi_password);
+        // Typed with spaces, the profile holds the trimmed name: it is still the same network.
+        " B ".clone_into(&mut typed.ssid);
         apply_choice(&mut settings, &mut typed, &network);
         assert!(
             typed.has_wifi_password(),
