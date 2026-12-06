@@ -29,7 +29,10 @@ done
 repo="$work/repo"
 mkdir -p "$repo/tools" "$repo/app-egui/installer" "$repo/out"
 cp "$script" "$repo/tools/make-macos-dmg.sh"
-printf '#!/usr/bin/env bash\ntouch "$1"\n' > "$repo/tools/make-egui-licences.sh"
+cat > "$repo/tools/make-egui-licences.sh" <<'LICENCES'
+#!/usr/bin/env bash
+touch "$1"
+LICENCES
 chmod +x "$repo/tools/make-egui-licences.sh"
 touch "$repo/LICENSE" "$repo/app-egui/installer/keeper-forge-macos.png"
 for target in aarch64-apple-darwin x86_64-apple-darwin; do
@@ -61,7 +64,8 @@ grep -q "^security delete-keychain" "$log" || fail "the keychain was left behind
 # The window (signed with its bundle) needs the Location entitlement under the hardened runtime; the tool does not.
 grep -q "^codesign .*--options runtime .*--entitlements .*forge.entitlements .*Keeper Forge.app$" "$log" ||
   fail "the app bundle must be signed with the Location entitlement"
-grep "^codesign .*MacOS/ck-forge$" "$log" | grep -vq -- "--entitlements" || fail "the command line tool must not get the entitlements"
+grep -q "^codesign .*MacOS/ck-forge$" "$log" || fail "the command line tool was not signed"
+if grep -q "^codesign .*--entitlements .*MacOS/ck-forge$" "$log"; then fail "the command line tool must not get the entitlements"; fi
 
 for missing in $credentials; do
   run "${credentials/$missing/}"
