@@ -5,7 +5,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::cli::HubCommand;
-use ck_admin_core::vault;
+use ck_admin_core::vault::{self, forget_ended};
 use ck_admin_core::{Error, HUB_URL, HubImageStep, HubSession, Profile, retire_stick_credential};
 use indicatif::{ProgressBar, ProgressStyle};
 
@@ -17,14 +17,6 @@ fn session() -> Result<HubSession, Error> {
     vault::load().ok_or_else(|| {
         Error::Hub("Please sign in to the Hub first with `ck-forge hub sign-in`.".to_owned())
     })
-}
-
-/// Drops the saved session when the Hub says it ended, so the next command asks to sign in.
-fn forget_ended<T>(result: Result<T, Error>) -> Result<T, Error> {
-    if matches!(result, Err(Error::SignedOut(_))) {
-        vault::forget();
-    }
-    result
 }
 
 fn hub_sign_in() -> Result<String, Error> {

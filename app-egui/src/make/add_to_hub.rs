@@ -65,7 +65,8 @@ fn push(email: &str, registry: &Path) -> Result<Pushed, String> {
     if session.email != email {
         return Err("another account is signed in now".to_owned());
     }
-    push_registry_signed_in(HUB_URL, &session, registry).map_err(hub_error)
+    ck_admin_core::vault::forget_ended(push_registry_signed_in(HUB_URL, &session, registry))
+        .map_err(hub_error)
 }
 
 /// The registry files Forge knows of: in its folder, in the folders of the profiles saved there,

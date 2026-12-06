@@ -2,6 +2,7 @@
 //! Other systems keep nothing: the admin signs in again each time. The window and the command line
 //! share the entry.
 
+use crate::error::Error;
 use crate::hub::HubSession;
 
 #[cfg(any(windows, target_os = "macos"))]
@@ -99,6 +100,18 @@ pub fn forget() {
     }
 }
 
+/// Drops the saved session when the Hub says it ended, so the next request asks to sign in.
+pub fn forget_ended<T>(result: Result<T, Error>) -> Result<T, Error> {
+    forget_ended_with(result, forget)
+}
+
+fn forget_ended_with<T>(result: Result<T, Error>, drop_session: impl FnOnce()) -> Result<T, Error> {
+    if matches!(result, Err(Error::SignedOut(_))) {
+        drop_session();
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -139,5 +152,24 @@ mod tests {
             );
         }
         assert_eq!(asked, 1);
+    }
+
+    #[test]
+    fn forget_ended_drops_session_only_on_signed_out() {
+        let mut dropped = 0;
+        assert_eq!(forget_ended_with(Ok(42), || dropped += 1).unwrap(), 42);
+        assert_eq!(dropped, 0);
+
+        let other = forget_ended_with::<()>(Err(Error::Hub("offline".to_owned())), || {
+            dropped += 1;
+        });
+        assert!(matches!(other, Err(Error::Hub(_))));
+        assert_eq!(dropped, 0);
+
+        let ended = forget_ended_with::<()>(Err(Error::SignedOut("expired".to_owned())), || {
+            dropped += 1;
+        });
+        assert!(matches!(ended, Err(Error::SignedOut(_))));
+        assert_eq!(dropped, 1);
     }
 }
