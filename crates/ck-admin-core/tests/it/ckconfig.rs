@@ -112,6 +112,18 @@ fn enrolment_requires_a_compatible_base_and_only_writes_the_code_to_ckconfig() {
 }
 
 #[test]
+fn settings_that_cannot_be_read_do_not_pass_as_a_plain_image() {
+    let dir = TempDir::new().expect("temp dir");
+    let image = crate::support::make_image_with_config(&dir, "stick.img");
+    check_one_stick(&image, 2).expect("an image with no settings may go to any number of sticks");
+
+    // Longer than the reader's 4 MiB cap: unreadable, and it may hold a stick id and secret.
+    ck_image::write_config_file(&image, "config.json", &vec![b' '; 5 * 1024 * 1024])
+        .expect("long config");
+    assert!(check_one_stick(&image, 2).is_err());
+}
+
+#[test]
 fn the_settings_and_the_wallpaper_go_to_the_config_partition_only() {
     let dir = TempDir::new().expect("temp dir");
     let base = crate::support::make_image_with_config(&dir, "base.img");

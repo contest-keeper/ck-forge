@@ -515,7 +515,7 @@ impl Screen {
                             }
                             .to_owned(),
                             memory_mb: 4096,
-                            timeout: Duration::from_secs(90 * 60),
+                            timeout: Duration::from_mins(90),
                             patch,
                             apps,
                         },

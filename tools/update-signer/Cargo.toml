@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/contest-keeper/ck-forge"
-rust-version = "1.89"
+rust-version = "1.99"
 description = "Makes the update key and signs Keeper Forge installers with it"
 publish = false
 
