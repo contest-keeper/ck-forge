@@ -13,7 +13,7 @@ Updates are signed with `tools/update-signer`. Each environment has its own key 
 made by the pipeline on its first run and read from there afterwards, so no key is stored in GitHub.
 The signature also carries the version and system it is for (its signed comment), because the feed file is
 not signed: the window refuses an installer whose signature was made for another version, so an older
-signed installer cannot be offered as a new one. `tools/update-signer sign <file> <version> <platform>` writes it.
+signed installer cannot be offered as a new one. `cargo run --release --locked --manifest-path tools/update-signer/Cargo.toml -- sign <file> <version> <platform>` writes it.
 The key must never be replaced: installed copies would refuse every later update. A release therefore
 needs the production Hub (and its Key Vault) to be deployed.
 
