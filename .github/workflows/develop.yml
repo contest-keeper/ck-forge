@@ -153,7 +153,7 @@ jobs:
       # The update signature covers the final bytes, so it comes after code signing.
       - name: Sign the installer for the updater and collect the files under stable names
         run: |
-          cargo run --release --locked --manifest-path tools/update-signer/Cargo.toml -- sign egui-out/keeper-forge-setup-x64.exe
+          cargo run --release --locked --manifest-path tools/update-signer/Cargo.toml -- sign egui-out/keeper-forge-setup-x64.exe "$VERSION" windows-x86_64
           mkdir out
           cp egui-out/keeper-forge-setup-x64.exe out/keeper-forge-setup-x64.exe
           cp target/release/ck-forge.exe out/ck-forge-windows-x64.exe
@@ -280,7 +280,9 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
       - name: Sign the disk image for the updater
         run: |
-          cargo run --release --locked --manifest-path tools/update-signer/Cargo.toml -- sign mac/keeper-forge-macos-universal.dmg
+          cargo run --release --locked --manifest-path tools/update-signer/Cargo.toml -- sign mac/keeper-forge-macos-universal.dmg "$VERSION" darwin-universal
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: forge-macos
