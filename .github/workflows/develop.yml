@@ -272,6 +272,11 @@ jobs:
           tools/make-macos-dmg.sh "$VERSION" mac/keeper-forge-macos-universal.dmg
         env:
           CK_MAC_STEP: assemble
+          CK_APPLE_CERT_P12_BASE64: ${{ secrets.CK_APPLE_CERT_P12_BASE64 }}
+          CK_APPLE_CERT_PASSWORD: ${{ secrets.CK_APPLE_CERT_PASSWORD }}
+          CK_APPLE_ID: ${{ secrets.CK_APPLE_ID }}
+          CK_APPLE_TEAM_ID: ${{ secrets.CK_APPLE_TEAM_ID }}
+          CK_APPLE_APP_PASSWORD: ${{ secrets.CK_APPLE_APP_PASSWORD }}
           VERSION: ${{ needs.prepare.outputs.version }}
       - name: Sign the disk image for the updater
         run: |

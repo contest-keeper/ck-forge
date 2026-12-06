@@ -71,6 +71,8 @@ jobs:
       - uses: actions/checkout@v7
       - run: tools/test-update-manifest.sh
         shell: bash
+      - run: tools/test-macos-dmg-signing.sh
+        shell: bash
       - name: Install the pinned GNU toolchain
         run: |
           rustup toolchain install 1.99.1-x86_64-pc-windows-gnu --profile minimal --component clippy,rustfmt
