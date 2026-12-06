@@ -1,6 +1,6 @@
 name: Develop
 
-# Every merge to develop builds the Windows installer and the command line tool and publishes them as
+# Every merge to develop that can change what is built builds the Windows installer and the command line tool and publishes them as
 # the "dev" pre-release, and puts them on the develop site's Azure storage for download. The pre-release is updated on every run,
 # so its download links never change:
 #   https://github.com/contest-keeper/ck-forge/releases/download/dev/keeper-forge-setup-x64.exe
@@ -8,6 +8,15 @@ name: Develop
 on:
   push:
     branches: [develop]
+    # Each build uploads to Azure storage, which is billed. Docs and workflow changes cannot change an installer,
+    # so they do not build one; this workflow and the actions it uses still do.
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!**/*.md'
+      - '!.github/**'
+      - '.github/workflows/develop.yml'
+      - '.github/actions/**'
   workflow_dispatch:
 
 permissions:
