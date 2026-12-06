@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.5.0](https://github.com/contest-keeper/ck-forge/compare/v0.4.3...v0.5.0) (2026-12-06)
+
+
+### Features
+
+* add the contestant sign-in setting to the profile ([#216](https://github.com/contest-keeper/ck-forge/issues/216)) ([73fe1ac](https://github.com/contest-keeper/ck-forge/commit/73fe1acd0c821740a4db24c6915261b7d966fe89))
+* pick a Wi-Fi network from this Mac and cancel the Location wait ([#221](https://github.com/contest-keeper/ck-forge/issues/221)) ([a7b4fe8](https://github.com/contest-keeper/ck-forge/commit/a7b4fe8ad41a98a055ab6128f0cf090f440434fc))
+* sign and notarize the macOS disk image when Apple credentials are set ([#225](https://github.com/contest-keeper/ck-forge/issues/225)) ([7d87a4f](https://github.com/contest-keeper/ck-forge/commit/7d87a4f040b3c31c69a3668bbd0c5937edc6b022))
+* tidy the contest page and preview hub profiles without downloading ([#220](https://github.com/contest-keeper/ck-forge/issues/220)) ([070d2e2](https://github.com/contest-keeper/ck-forge/commit/070d2e2034481f80d9a1fc8ad4ddad6bd28298e1))
+
+
+### Bug Fixes
+
+* ask for location access and read the wi-fi name through corewlan on macos ([#218](https://github.com/contest-keeper/ck-forge/issues/218)) ([4351156](https://github.com/contest-keeper/ck-forge/commit/4351156e6280341e47289abd351c34735e0426a5))
+* bind the update signature to its version and system ([#227](https://github.com/contest-keeper/ck-forge/issues/227)) ([f138224](https://github.com/contest-keeper/ck-forge/commit/f1382246fa6a9d20463eb2bf1e2a8cae4154b5d0))
+* call the settings menu row and panel Settings ([#219](https://github.com/contest-keeper/ck-forge/issues/219)) ([cec4983](https://github.com/contest-keeper/ck-forge/commit/cec4983c735bfd33061657afe67d3fd1674d566e))
+* check the signature of the macos helper before it gets administrator rights ([#233](https://github.com/contest-keeper/ck-forge/issues/233)) ([4b488fb](https://github.com/contest-keeper/ck-forge/commit/4b488fb1fc33ef0368d5228534b1b1d7ead785e7))
+* exchange helper files in a private random work folder ([#228](https://github.com/contest-keeper/ck-forge/issues/228)) ([d732d90](https://github.com/contest-keeper/ck-forge/commit/d732d901678b2c0f82120a97ed03775a52626654))
+* find the connected wi-fi network and its password on macos ([#215](https://github.com/contest-keeper/ck-forge/issues/215)) ([6e913bb](https://github.com/contest-keeper/ck-forge/commit/6e913bbe72f314b37a924c0f2d8ad13d24a4c0f5))
+* harden helper binary path, updater temp file handling, and linux write message ([#230](https://github.com/contest-keeper/ck-forge/issues/230)) ([84349da](https://github.com/contest-keeper/ck-forge/commit/84349dac3df1a3cc157d92dad1184040449bff61))
+* keep the update signing key and the azure login out of compiling jobs ([#232](https://github.com/contest-keeper/ck-forge/issues/232)) ([f9dad05](https://github.com/contest-keeper/ck-forge/commit/f9dad05deea74cd571a8de4fac9265f91e0746a5))
+* refuse linked wallpapers, oversized image downloads and control text from the hub ([#229](https://github.com/contest-keeper/ck-forge/issues/229)) ([381bda1](https://github.com/contest-keeper/ck-forge/commit/381bda1ceaa3e5e7b9c4f06d6acb31e0294d3739))
+
 ## [0.4.3](https://github.com/contest-keeper/ck-forge/compare/v0.4.2...v0.4.3) (2026-12-04)
 
 
