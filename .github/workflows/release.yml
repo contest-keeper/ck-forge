@@ -12,7 +12,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-    uses: contest-keeper/.github/.github/workflows/release-please.yml@main
+    uses: contest-keeper/.github/.github/workflows/release-please.yml@91a3c18f38f2253a76bd9d892b30edefa5cbb4df # main
     with:
       target-branch: develop
     secrets:
@@ -38,7 +38,7 @@ jobs:
         run: echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
         env:
           TAG: ${{ needs.release-please.outputs.tag_name }}
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.release-please.outputs.tag_name }}
       - id: key
@@ -64,7 +64,7 @@ jobs:
     env:
       CK_HUB_URL: https://hub.contestkeeper.com
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.release-please.outputs.tag_name }}
       - name: Install the pinned GNU toolchain
@@ -131,7 +131,7 @@ jobs:
           TAG: ${{ needs.release-please.outputs.tag_name }}
           CK_UPDATE_PUBKEY: ${{ steps.key.outputs.pubkey }}
           CK_UPDATE_FEED: https://github.com/contest-keeper/ck-forge/releases/latest/download/update.json
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: forge-windows
           path: out/*
@@ -154,7 +154,7 @@ jobs:
       matrix:
         target: [aarch64-apple-darwin, x86_64-apple-darwin]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.release-please.outputs.tag_name }}
       - name: Install the pinned toolchain
@@ -187,7 +187,7 @@ jobs:
           CK_UPDATE_PUBKEY: ${{ steps.key.outputs.pubkey }}
           CK_UPDATE_FEED: https://github.com/contest-keeper/ck-forge/releases/latest/download/update.json
           CK_HUB_URL: https://hub.contestkeeper.com
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: macos-build-${{ matrix.target }}
           path: |
@@ -204,7 +204,7 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.release-please.outputs.tag_name }}
       - name: Install the pinned toolchain
@@ -219,7 +219,7 @@ jobs:
       - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-about
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: macos-build-*
           path: built
@@ -255,7 +255,7 @@ jobs:
         run: |
           cargo run --release --locked --manifest-path tools/update-signer/Cargo.toml -- sign mac/keeper-forge-macos-universal.dmg
           (cd mac && shasum -a 256 keeper-forge-macos-universal.dmg > SHA256SUMS-macos)
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: forge-macos
           path: mac/*
@@ -274,14 +274,14 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.release-please.outputs.tag_name }}
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: forge-windows
           path: out
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         if: needs.macos.result == 'success'
         with:
           name: forge-macos
@@ -295,7 +295,7 @@ jobs:
           cp mac/keeper-forge-macos-universal.dmg mac/SHA256SUMS-macos out/
         env:
           TAG: ${{ needs.release-please.outputs.tag_name }}
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: forge-release
           path: out/*
@@ -309,7 +309,7 @@ jobs:
       contents: write
       id-token: write
       attestations: write
-    uses: contest-keeper/.github/.github/workflows/release-assets.yml@main
+    uses: contest-keeper/.github/.github/workflows/release-assets.yml@91a3c18f38f2253a76bd9d892b30edefa5cbb4df # main
     with:
       tag_name: ${{ needs.release-please.outputs.tag_name }}
       artifact_name: forge-release
@@ -321,7 +321,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: contest-keeper/ck-infra/.github/workflows/publish-download.yml@main
+    uses: contest-keeper/ck-infra/.github/workflows/publish-download.yml@c35ca93e6ab5f57293b09328f901dc2b6b910458 # main
     with:
       environment: production
       artifact: forge-release

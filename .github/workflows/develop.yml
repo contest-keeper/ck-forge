@@ -31,7 +31,7 @@ jobs:
       version: ${{ steps.version.outputs.version }}
     steps:
       # The whole history and the tags are needed to name the build.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
       # The version is <next minor release>, with the commits on develop as its last number, e.g. 0.5.214.
@@ -65,7 +65,7 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Install the pinned GNU toolchain
         run: |
           rustup toolchain install 1.99.1-x86_64-pc-windows-gnu --profile minimal
@@ -163,7 +163,7 @@ jobs:
         shell: bash
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: forge-windows
           path: out/*
@@ -185,7 +185,7 @@ jobs:
       matrix:
         target: [aarch64-apple-darwin, x86_64-apple-darwin]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Install the pinned toolchain
         run: rustup toolchain install --profile minimal
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -216,7 +216,7 @@ jobs:
           CK_FORGE_DEVELOP: "1"
           CK_UPDATE_PUBKEY: ${{ steps.key.outputs.pubkey }}
           CK_UPDATE_FEED: https://github.com/contest-keeper/ck-forge/releases/download/dev/update.json
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: macos-build-${{ matrix.target }}
           path: |
@@ -233,7 +233,7 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Install the pinned toolchain
         run: rustup toolchain install --profile minimal
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -246,7 +246,7 @@ jobs:
       - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-about
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: macos-build-*
           path: built
@@ -281,7 +281,7 @@ jobs:
       - name: Sign the disk image for the updater
         run: |
           cargo run --release --locked --manifest-path tools/update-signer/Cargo.toml -- sign mac/keeper-forge-macos-universal.dmg
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: forge-macos
           path: mac/*
@@ -298,12 +298,12 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: forge-windows
           path: out
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         if: needs.macos.result == 'success'
         with:
           name: forge-macos
@@ -319,7 +319,7 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
       # The feed that earlier previews of this window still read.
       - run: cp out/update.json out/update-egui.json
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: forge-release
           path: out/*
@@ -334,7 +334,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # The release is updated in place, never deleted, so the download links keep working while a
       # new build is on its way: the tag moves to this commit and the files are replaced by publish.
       - name: Update the dev pre-release
@@ -360,7 +360,7 @@ jobs:
       contents: write
       id-token: write
       attestations: write
-    uses: contest-keeper/.github/.github/workflows/release-assets.yml@develop
+    uses: contest-keeper/.github/.github/workflows/release-assets.yml@6e087c5b22990246442d5d36efa2358b93024de5 # develop
     with:
       tag_name: dev
       artifact_name: forge-release
@@ -372,7 +372,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: contest-keeper/ck-infra/.github/workflows/publish-download.yml@develop
+    uses: contest-keeper/ck-infra/.github/workflows/publish-download.yml@8787d295a4ce6a2d671a5a1cbd51fdae2cef11c6 # develop
     with:
       environment: develop
       artifact: forge-release

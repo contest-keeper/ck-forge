@@ -15,12 +15,12 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    uses: contest-keeper/.github/.github/workflows/common-ci.yml@main
+    uses: contest-keeper/.github/.github/workflows/common-ci.yml@91a3c18f38f2253a76bd9d892b30edefa5cbb4df # main
   rust:
     permissions:
       contents: read
       pull-requests: read
-    uses: contest-keeper/.github/.github/workflows/rust-ci.yml@main
+    uses: contest-keeper/.github/.github/workflows/rust-ci.yml@91a3c18f38f2253a76bd9d892b30edefa5cbb4df # main
     with:
       nextest: true
   windows-test:
@@ -30,7 +30,7 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Install the pinned GNU toolchain
         run: |
           rustup toolchain install 1.99.1-x86_64-pc-windows-gnu --profile minimal
@@ -55,7 +55,7 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: forge-macos-test
@@ -68,8 +68,12 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - run: tools/test-update-manifest.sh
+        shell: bash
+      - run: tools/check-workflow-pins
+        shell: bash
+      - run: tools/test-workflow-pins
         shell: bash
       - run: tools/test-macos-dmg-signing.sh
         shell: bash
@@ -110,7 +114,7 @@ jobs:
     runs-on: windows-latest
     # No CARGO_* variables here: the cache key hashes them, and the develop build that saves this cache sets none.
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # The installer is two optimized builds and takes about five minutes, so it is only built when
       # the pull request changes how it is packaged. Source-only changes are covered by clippy and the tests;
       # the preview installer and the release-profile build then wait for the build after the merge. The checkout is the pull request merged into its base, so
@@ -170,7 +174,7 @@ jobs:
           tools/make-egui-installer.sh 0.0.0 egui-out/THIRD-PARTY-LICENSES.txt egui-out/keeper-forge-setup-x64.exe
         shell: bash
       # For a person to try the upgrade on a real PC before merging.
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: steps.installer.outputs.build == 'true'
         with:
           name: forge-installer-preview
