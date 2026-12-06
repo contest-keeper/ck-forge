@@ -79,7 +79,16 @@ jobs:
       - run: cargo build
 YAML
 
-for ok in builds signs public-in-env inherited-overridden; do
+cat > "$dir/comment-mentions-login.yml" <<'YAML'
+permissions: {}
+# Reserve id-token: write for signing jobs.
+jobs:
+  build:
+    steps:
+      - run: cargo build
+YAML
+
+for ok in builds signs public-in-env inherited-overridden comment-mentions-login; do
   tools/check-key-scope "$dir/$ok.yml" > /dev/null || { echo "test-key-scope: $ok must pass"; exit 1; }
 done
 for bad in login-and-cargo key-in-env braced comment inherited; do

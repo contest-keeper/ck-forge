@@ -31,6 +31,7 @@ for file in "${files[@]}"; do
   report=$(awk '
     # A job inherits the login of the top-level permissions unless it sets its own.
     function flush() { if (job != "" && (login || (inherit && !own)) && compiles) print job }
+    /^[[:space:]]*#/ { next }
     /^jobs:/ { injobs = 1; next }
     /^  [A-Za-z0-9_-]+:[[:space:]]*(#.*)?$/ && injobs { flush(); job = $1; sub(/:$/, "", job); login = 0; own = 0; compiles = 0; next }
     /^[^ #]/ { flush(); job = ""; next }
