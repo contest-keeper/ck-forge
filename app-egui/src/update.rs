@@ -97,6 +97,8 @@ struct Platform {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Available {
     pub version: String,
+    /// The key of the build in the feed's `platforms`: the signature names it too.
+    platform: &'static str,
     url: String,
     signature: String,
     /// This build is older than the feed's `min_version`, so it must update.
@@ -121,7 +123,10 @@ pub fn newer_in(feed: &str, current: &str, os: &str) -> Result<Option<Available>
     if newest <= current {
         return Ok(None);
     }
-    let Some(platform) = target(os).and_then(|(key, _)| feed.platforms.get(key)) else {
+    let Some((key, _)) = target(os) else {
+        return Ok(None);
+    };
+    let Some(platform) = feed.platforms.get(key) else {
         return Ok(None);
     };
     // Only a secure address, so the installer cannot be swapped on the way. The signature is
@@ -133,6 +138,7 @@ pub fn newer_in(feed: &str, current: &str, os: &str) -> Result<Option<Available>
     }
     Ok(Some(Available {
         version: feed.version,
+        platform: key,
         url: platform.url.clone(),
         signature: platform.signature.clone(),
         mandatory: is_mandatory(&current, feed.min_version.as_deref()),
@@ -170,8 +176,27 @@ pub fn check() -> Result<Option<Available>, String> {
     newer_in(&text, VERSION, std::env::consts::OS)
 }
 
-/// Checks `data` against the signature of the feed with the key built into this program.
-fn verify(data: &mut impl Read, pubkey_b64: &str, signature_b64: &str) -> Result<(), String> {
+/// What a signature says about the build it signed: the signed comment holds `version=` and
+/// `platform=`, written by `tools/update-signer`.
+fn signed_for(comment: &str, version: &str, platform: &str) -> bool {
+    let word = |name: &str| {
+        comment
+            .split(' ')
+            .find_map(|part| part.strip_prefix(name)?.strip_prefix('='))
+    };
+    word("version") == Some(version) && word("platform") == Some(platform)
+}
+
+/// Checks `data` against the signature of the feed with the key built into this program, and that
+/// the signature was made for this `version` and `platform`. The feed itself is not signed, so
+/// without that an old installer with a valid signature could be offered as a new version.
+fn verify(
+    data: &mut impl Read,
+    pubkey_b64: &str,
+    signature_b64: &str,
+    version: &str,
+    platform: &str,
+) -> Result<(), String> {
     let decode = |text: &str| {
         base64::engine::general_purpose::STANDARD
             .decode(text.trim())
@@ -199,7 +224,12 @@ fn verify(data: &mut impl Read, pubkey_b64: &str, signature_b64: &str) -> Result
     }
     verifier
         .finalize()
-        .map_err(|_| "The download does not match its signature.".to_owned())
+        .map_err(|_| "The download does not match its signature.".to_owned())?;
+    if signed_for(signature.trusted_comment(), version, platform) {
+        Ok(())
+    } else {
+        Err("The signature of the update is not for this version.".to_owned())
+    }
 }
 
 /// Deletes the downloaded installer unless it was kept: every failed path leaves nothing behind.
@@ -267,7 +297,15 @@ pub fn download(
     drop(file);
     let checked = File::open(&setup)
         .map_err(|e| format!("The update could not be read: {e}"))
-        .and_then(|mut file| verify(&mut file, pubkey, &update.signature));
+        .and_then(|mut file| {
+            verify(
+                &mut file,
+                pubkey,
+                &update.signature,
+                &update.version,
+                update.platform,
+            )
+        });
     checked?;
     guard.keep = true;
     Ok(setup)
@@ -478,13 +516,20 @@ mod tests {
 
     /// A key pair, a signed installer and both of them wrapped in base64 the way Tauri keeps them.
     fn signed(data: &[u8]) -> (String, String) {
+        signed_with(
+            data,
+            "ck-forge-update version=0.3.0 platform=windows-x86_64",
+        )
+    }
+
+    fn signed_with(data: &[u8], comment: &str) -> (String, String) {
         let b64 = |text: String| base64::engine::general_purpose::STANDARD.encode(text);
         let pair = minisign::KeyPair::generate_unencrypted_keypair().expect("keys");
         let signature = minisign::sign(
             Some(&pair.pk),
             &pair.sk,
             std::io::Cursor::new(data),
-            None,
+            Some(comment),
             None,
         )
         .expect("signed");
@@ -494,19 +539,44 @@ mod tests {
         )
     }
 
+    const WINDOWS: &str = "windows-x86_64";
+
     #[test]
     fn an_installer_runs_only_when_its_signature_checks_out_against_the_built_in_key() {
         let setup = b"installer bytes".to_vec();
         let (key, signature) = signed(&setup);
-        assert_eq!(verify(&mut setup.as_slice(), &key, &signature), Ok(()));
+        let check = |data: &[u8], key: &str, signature: &str| {
+            verify(&mut &*data, key, signature, "0.3.0", WINDOWS)
+        };
+        assert_eq!(check(&setup, &key, &signature), Ok(()));
 
         // Changed bytes, another key, and garbage all fail.
         let mut changed = setup.clone();
         changed[0] ^= 1;
-        assert!(verify(&mut changed.as_slice(), &key, &signature).is_err());
+        assert!(check(&changed, &key, &signature).is_err());
         let (other_key, _) = signed(&setup);
-        assert!(verify(&mut setup.as_slice(), &other_key, &signature).is_err());
-        assert!(verify(&mut setup.as_slice(), "!!", &signature).is_err());
-        assert!(verify(&mut setup.as_slice(), &key, "!!").is_err());
+        assert!(check(&setup, &other_key, &signature).is_err());
+        assert!(check(&setup, "!!", &signature).is_err());
+        assert!(check(&setup, &key, "!!").is_err());
+    }
+
+    #[test]
+    fn a_signature_made_for_another_version_or_system_is_refused() {
+        // An old installer with a genuine signature, offered by an unsigned feed as version 9.
+        let setup = b"installer bytes".to_vec();
+        let (key, signature) = signed(&setup);
+        let check = |version: &str, platform: &str| {
+            verify(&mut setup.as_slice(), &key, &signature, version, platform)
+        };
+        assert_eq!(check("0.3.0", WINDOWS), Ok(()));
+        assert!(check("9.0.0", WINDOWS).is_err());
+        assert!(check("0.3.0", "darwin-universal").is_err());
+        // A longer version that starts like the signed one is not the same version.
+        assert!(check("0.3.0-rc1", WINDOWS).is_err());
+        assert!(check("0.3", WINDOWS).is_err());
+
+        // Signatures made before the comment existed carry minisign's own text, and are refused.
+        let (key, plain) = signed_with(&setup, "timestamp:1 file:setup.exe");
+        assert!(verify(&mut setup.as_slice(), &key, &plain, "0.3.0", WINDOWS).is_err());
     }
 }

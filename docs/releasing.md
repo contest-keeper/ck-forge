@@ -11,6 +11,14 @@ example the version being released). A copy older than that must update before i
 
 Updates are signed with `tools/update-signer`. Each environment has its own key in its Azure Key Vault,
 made by the pipeline on its first run and read from there afterwards, so no key is stored in GitHub.
+The signature also carries the version and system it is for (its signed comment), because the feed file is
+not signed: the window refuses an installer whose signature was made for another version, so an older
+signed installer cannot be offered as a new one. `cargo run --release --locked --manifest-path tools/update-signer/Cargo.toml -- sign <file> <version> <platform>` writes it.
+It reads the private key from the environment variable `CK_UPDATE_SIGNING_KEY` (the base64 text of the key file; the
+workflows take it from the Key Vault) and the public key from `CK_UPDATE_PUBKEY`. The check of each signature against that public key runs only when
+`CK_UPDATE_PUBKEY` is set, so a manual signer must set it: without it a signature made with the wrong key is written
+and installed copies would refuse it.
+Never put the key on a command line or in a file of the repository.
 The key must never be replaced: installed copies would refuse every later update. A release therefore
 needs the production Hub (and its Key Vault) to be deployed.
 
