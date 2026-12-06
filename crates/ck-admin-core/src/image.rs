@@ -408,11 +408,14 @@ pub fn check_one_stick(image: &Path, sticks: usize) -> Result<(), Error> {
     if sticks <= 1 {
         return Ok(());
     }
-    // Only "no settings" means a plain image. Settings that cannot be read (too long, damaged) must
-    // not pass as plain: the image could carry a stick id and secret that would be copied to every stick.
+    // No settings, or a raw file that is not a disk image at all, is a plain image. Settings that
+    // cannot be read (too long, damaged) must not pass as plain: the image could carry a stick id
+    // and secret that would be copied to every stick.
     let bytes = match image_settings_bytes(image) {
         Ok(bytes) => bytes,
-        Err(Error::ImageNotConfigured) => return Ok(()),
+        Err(Error::ImageNotConfigured | Error::Image(ck_image::Error::NoPartitionTable)) => {
+            return Ok(());
+        }
         Err(other) => return Err(other),
     };
     let id = match parse_image_configuration(&bytes)? {
