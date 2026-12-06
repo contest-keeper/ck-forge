@@ -918,6 +918,78 @@ fn forge_exe() -> Result<PathBuf, String> {
         .ok_or_else(|| format!("The program {HELPER} was not found next to this program."))
 }
 
+/// The team that signed a program, from the report `codesign -d --verbose=2` prints. None for a
+/// program that is signed ad hoc or not at all.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn team_of(report: &str) -> Option<&str> {
+    report
+        .lines()
+        .find_map(|line| line.strip_prefix("TeamIdentifier="))
+        .map(str::trim)
+        .filter(|team| !team.is_empty() && *team != "not set")
+}
+
+/// The code signing requirement of a helper made by `team`: a certificate chain that ends at Apple
+/// and a leaf certificate of that team. Nothing but the letters and digits of a team id gets in.
+// Used on macOS, where the helper is checked; the text is built, and tested, everywhere.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn requirement(team: &str) -> Option<String> {
+    (!team.is_empty() && team.chars().all(|c| c.is_ascii_alphanumeric()))
+        .then(|| format!("anchor apple generic and certificate leaf[subject.OU] = \"{team}\""))
+}
+
+/// On macOS the helper is a file inside an app that the person who installed it can write to, and
+/// it runs as root after the password prompt. So before the prompt: it must carry a valid
+/// signature that chains to Apple, and when this program was signed by a team (every released build),
+/// the same team in the signing certificate.
+/// A development build is unsigned and skips this. A program that cannot tell its own team (ad hoc
+/// signature) cannot compare, and the signature check alone remains.
+#[cfg(target_os = "macos")]
+fn check_helper(exe: &Path) -> Result<(), String> {
+    if cfg!(debug_assertions) {
+        return Ok(());
+    }
+    let refused = || {
+        format!(
+            "The program {HELPER} next to this program is not signed correctly, so it was not started with administrator rights. Please install Keeper Forge again."
+        )
+    };
+    // `codesign` prints its report on the error output.
+    let here = std::env::current_exe().map_err(|e| e.to_string())?;
+    let own_team = Command::new("/usr/bin/codesign")
+        .args(["-d", "--verbose=2"])
+        .arg(&here)
+        .output()
+        .ok()
+        .and_then(|report| {
+            let text = String::from_utf8_lossy(&report.stderr).into_owned()
+                + &String::from_utf8_lossy(&report.stdout);
+            team_of(&text).map(str::to_owned)
+        });
+    let mut verify = Command::new("/usr/bin/codesign");
+    verify.args(["--verify", "--strict"]);
+    if let Some(team) = &own_team {
+        // The signer must chain to Apple and carry this program's team: a string read from the
+        // helper's own report would prove nothing.
+        verify.arg(format!("-R={}", requirement(team).ok_or_else(refused)?));
+    }
+    let valid = verify
+        .arg(exe)
+        .output()
+        .map_err(|e| format!("The signature of {HELPER} could not be checked: {e}"))?;
+    if valid.status.success() {
+        Ok(())
+    } else {
+        Err(refused())
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+#[allow(clippy::unnecessary_wraps)]
+fn check_helper(_exe: &Path) -> Result<(), String> {
+    Ok(())
+}
+
 /// `text` as one single-quoted word of a POSIX shell: only the quote itself is special inside.
 pub(super) fn quote_posix(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
@@ -990,6 +1062,7 @@ fn write_elevated(
     report: &dyn Fn(Progress),
 ) -> Result<(Option<HelperState>, bool), String> {
     let exe = forge_exe()?;
+    check_helper(&exe)?;
     let progress_file = work.join("progress.json");
     let cancel_file = work.join("cancel");
     // A shell quotes every word itself, so there the paths are given as they are.
@@ -1085,6 +1158,25 @@ mod tests {
                 .mode();
             assert_eq!(mode & 0o077, 0, "{mode:o}");
         }
+    }
+
+    #[test]
+    fn the_helper_requirement_names_the_team_and_refuses_odd_team_text() {
+        assert_eq!(
+            requirement("ABCDE12345").as_deref(),
+            Some("anchor apple generic and certificate leaf[subject.OU] = \"ABCDE12345\"")
+        );
+        assert_eq!(requirement(""), None);
+        assert_eq!(requirement("A\" or anchor apple"), None);
+    }
+
+    #[test]
+    fn the_team_comes_from_the_codesign_report_and_not_from_an_ad_hoc_signature() {
+        let signed = "Executable=/Applications/Keeper Forge.app/Contents/MacOS/ck-forge\nIdentifier=ck-forge\nAuthority=Developer ID Application: Example (ABCDE12345)\nTeamIdentifier=ABCDE12345\n";
+        assert_eq!(team_of(signed), Some("ABCDE12345"));
+        assert_eq!(team_of("Signature=adhoc\nTeamIdentifier=not set\n"), None);
+        assert_eq!(team_of("Identifier=ck-forge\n"), None);
+        assert_eq!(team_of("TeamIdentifier=\n"), None);
     }
 
     #[test]
