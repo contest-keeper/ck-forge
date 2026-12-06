@@ -274,8 +274,9 @@ pub(crate) struct ExtraSettings {
     #[arg(long)]
     wifi_ssid: Option<String>,
     /// Ask for the Wi-Fi password at a prompt. Writes it only to the stick (never saved in the
-    /// local profile file or printed); the desktop app additionally syncs it encrypted in the Hub
-    /// when signed into the Hub with a Hub-linked profile
+    /// local profile file or printed); the desktop app additionally tries to sync it encrypted in
+    /// the Hub when signed into the Hub with a Hub-linked profile whose Hub SSID matches (a local
+    /// write still succeeds if syncing is skipped or fails)
     #[arg(long)]
     ask_wifi_password: bool,
 }
