@@ -41,11 +41,11 @@ serde_json = "1.0.154"
 ureq = "3.1.2"
 rfd = "0.18"
 time = { version = "0.3.47", default-features = false, features = ["std", "local-offset", "parsing", "formatting"] }
+tempfile = "3.27.0"
 
 [dev-dependencies]
 egui_kittest = { version = "0.37.0", features = ["wgpu"] }
 minisign = "0.10"
-tempfile = "3.27.0"
 
 [profile.dev.package.sha2]
 opt-level = 3
