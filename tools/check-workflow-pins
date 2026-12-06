@@ -22,7 +22,7 @@ for file in "${files[@]}"; do
   fi
   while IFS= read -r hit; do
     line=${hit%%:*}
-    ref=$(sed -E 's/^[[:space:]]*(-[[:space:]]*)?uses:[[:space:]]*//; s/[[:space:]]+#.*$//; s/[[:space:]]+$//' <<<"${hit#*:}")
+    ref=$(sed -E "s/^[[:space:]]*(-[[:space:]]*)?[\"']?uses[\"']?[[:space:]]*:[[:space:]]*//; s/[[:space:]]+#.*$//; s/[[:space:]]+$//" <<<"${hit#*:}")
     ref=${ref#[\"\']}
     ref=${ref%[\"\']}
     [[ $ref == ./* ]] && continue
@@ -30,7 +30,7 @@ for file in "${files[@]}"; do
       echo "check-workflow-pins: $file:$line uses $ref, which is not pinned to a full commit SHA"
       bad=1
     fi
-  done < <(grep -nE '^[[:space:]]*(-[[:space:]]*)?uses:' "$file" || true)
+  done < <(grep -nE "^[[:space:]]*(-[[:space:]]*)?[\"']?uses[\"']?[[:space:]]*:" "$file" || true)
 done
 [ "$bad" -eq 0 ] && echo "check-workflow-pins: every ref is pinned"
 exit "$bad"
