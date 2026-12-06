@@ -12,14 +12,14 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 use std::time::Duration;
 
-use ck_admin_core::{CreateOptions, Error, detect_image};
+use ck_admin_core::{CreateOptions, Error, default_cache, detect_image};
 use clap::Parser;
 
 use cli::{Cli, Command, ImageCommand, ProfileCommand, RegistryCommand, StickCommand};
 use hub::run_hub;
 use image::{
-    default_cache, image_build, image_catalog, image_configure, image_create, image_import,
-    show_config, show_support,
+    image_build, image_catalog, image_configure, image_create, image_import, show_config,
+    show_support,
 };
 use profile::{profile_check, profile_new, profile_wallpaper};
 use registry::{registry_list, registry_push};
@@ -43,14 +43,7 @@ fn main() -> ExitCode {
 
 /// Plain words for the admin: one line per problem with a profile, one line for anything else.
 fn report(error: &Error) {
-    if let Error::InvalidProfile(problems) = error {
-        eprintln!("error: The profile has the following problems:");
-        for problem in problems {
-            eprintln!("  - {problem}");
-        }
-    } else {
-        eprintln!("error: {error}");
-    }
+    eprintln!("error: {}", error.message());
 }
 
 /// Does the command and returns what to print.

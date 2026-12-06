@@ -9,7 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ck_admin_core::{
-    CreateOptions, CreateStep, HUB_URL, HubImage, HubImageStep, create_base_image,
+    CreateOptions, CreateStep, HUB_URL, HubImage, HubImageStep, create_base_image, default_cache,
     download_hub_image, find_catalog_entry, import_image_cancellable, list_hub_images,
     prepare_hub_image_download, vault,
 };
@@ -91,19 +91,6 @@ impl Default for Screen {
             sender,
         }
     }
-}
-
-/// Where downloads are kept, the same place `ck-forge image create` uses.
-fn default_cache() -> PathBuf {
-    if let Some(base) = std::env::var_os("LOCALAPPDATA") {
-        return PathBuf::from(base).join("ck-forge").join("cache");
-    }
-    if cfg!(target_os = "macos")
-        && let Some(home) = std::env::var_os("HOME")
-    {
-        return PathBuf::from(home).join("Library/Caches/ck-forge");
-    }
-    PathBuf::from("ck-forge-cache")
 }
 
 /// Whether `text` can be a SHA-256: 64 hex digits.
@@ -638,7 +625,10 @@ impl Screen {
         thread::spawn(move || {
             let result = vault::load()
                 .ok_or_else(|| "Please sign in to the Hub first.".to_owned())
-                .and_then(|session| list_hub_images(HUB_URL, &session).map_err(|e| e.to_string()));
+                .and_then(|session| {
+                    vault::forget_ended(&session, list_hub_images(HUB_URL, &session))
+                        .map_err(|e| e.to_string())
+                });
             // The window may be gone by now; then nobody needs the answer.
             let _ = sender.send(Event::Images(account, result));
             ctx.request_repaint();
@@ -669,8 +659,11 @@ impl Screen {
             let result = vault::load()
                 .ok_or_else(|| "Please sign in to the Hub first.".to_owned())
                 .and_then(|session| {
-                    let download = prepare_hub_image_download(HUB_URL, &session, &id)
-                        .map_err(|e| e.to_string())?;
+                    let download = vault::forget_ended(
+                        &session,
+                        prepare_hub_image_download(HUB_URL, &session, &id),
+                    )
+                    .map_err(|e| e.to_string())?;
                     download_hub_image(download, &out, &cancel, |step, done, total| {
                         let phase = match step {
                             HubImageStep::Download => "downloading",

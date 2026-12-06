@@ -26,7 +26,7 @@ pub use ck_base_image::{
     icons_dir, import_image, import_image_cancellable, load_app_catalog, valid_package,
 };
 pub use error::Error;
-pub use file::folder_of;
+pub use file::{default_cache, folder_of};
 pub use hardware::HardwareId;
 pub use host_wifi::{
     HostWifi, cancel_location_wait, host_wifi, host_wifi_name, host_wifi_password_of,

@@ -1,6 +1,6 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -15,6 +15,31 @@ pub fn folder_of(file: &Path) -> &Path {
         Some(folder) if !folder.as_os_str().is_empty() => folder,
         _ => Path::new("."),
     }
+}
+
+/// Where base image downloads are kept under the user's local data or caches folder, so a second
+/// build does not download again.
+#[must_use]
+pub fn default_cache() -> PathBuf {
+    default_cache_from(
+        std::env::var_os("LOCALAPPDATA").as_deref(),
+        std::env::var_os("HOME").as_deref(),
+        cfg!(target_os = "macos"),
+    )
+}
+
+fn default_cache_from(
+    local_app_data: Option<&std::ffi::OsStr>,
+    home: Option<&std::ffi::OsStr>,
+    is_macos: bool,
+) -> PathBuf {
+    if let Some(base) = local_app_data {
+        return PathBuf::from(base).join("ck-forge").join("cache");
+    }
+    if is_macos && let Some(home) = home {
+        return PathBuf::from(home).join("Library/Caches/ck-forge");
+    }
+    PathBuf::from("ck-forge-cache")
 }
 
 /// `None` when the file does not exist.
@@ -82,5 +107,32 @@ impl Lock {
         file.lock()
             .map_err(|e| Error::io(format!("locking {}", lock_path.display()), e))?;
         Ok(Self { _file: file })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsStr;
+
+    use super::*;
+
+    #[test]
+    fn default_cache_prefers_localappdata_then_macos_caches_then_local_folder() {
+        assert_eq!(
+            default_cache_from(Some(OsStr::new("/local")), Some(OsStr::new("/home")), true),
+            PathBuf::from("/local/ck-forge/cache")
+        );
+        assert_eq!(
+            default_cache_from(None, Some(OsStr::new("/Users/admin")), true),
+            PathBuf::from("/Users/admin/Library/Caches/ck-forge")
+        );
+        assert_eq!(
+            default_cache_from(None, Some(OsStr::new("/home/admin")), false),
+            PathBuf::from("ck-forge-cache")
+        );
+        assert_eq!(
+            default_cache_from(None, None, true),
+            PathBuf::from("ck-forge-cache")
+        );
     }
 }
