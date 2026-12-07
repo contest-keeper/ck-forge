@@ -580,16 +580,14 @@ impl Screen {
                     None => size,
                 }
             });
+            widgets::strong(ui, "Image from Keeper Hub");
+            // Only the selector shares the row, so the buttons centre on it, not on the title and hint.
             widgets::row(
                 ui,
                 |ui| {
-                    widgets::strong(ui, "Image from Keeper Hub");
                     ui.add_enabled_ui(ready, |ui| {
                         widgets::select(ui, "hub-image", chosen, &options);
                     });
-                    if let Some(about) = &about {
-                        widgets::hint(ui, about);
-                    }
                 },
                 |ui| {
                     let button = Btn::new("Download and verify\u{2026}").small();
@@ -606,6 +604,9 @@ impl Screen {
                     }
                 },
             );
+            if let Some(about) = &about {
+                widgets::hint(ui, about);
+            }
         });
         if do_refresh {
             self.refresh(ui.ctx().clone());
