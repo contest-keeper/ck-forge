@@ -146,6 +146,14 @@ fn take_host_wifi(settings: &mut Settings, typed: &mut Typed, found: Result<Host
                 typed.wifi_password.clear();
             }
             typed.ssid.clone_from(&wifi.ssid);
+            let password = match wifi.password {
+                Ok(Some(password)) => {
+                    password.expose().clone_into(&mut typed.wifi_password);
+                    "Name and password taken.".to_owned()
+                }
+                Ok(None) => "Name taken. This network is open: it has no password.".to_owned(),
+                Err(why) => format!("Name taken. {why}"),
+            };
             settings.wifi = Some(Wifi {
                 ssid: wifi.ssid,
                 password: None,
@@ -153,13 +161,29 @@ fn take_host_wifi(settings: &mut Settings, typed: &mut Typed, found: Result<Host
                 hidden: wifi.hidden,
             });
             if wifi.hidden {
-                "This network is hidden: the sticks will look for it by name.".to_owned()
+                format!("{password} This network is hidden: the sticks will look for it by name.")
             } else {
-                "Name taken. The password can be taken at the Write step.".to_owned()
+                password
             }
         }
         Err(why) => why,
     };
+}
+
+/// Asks this PC on another thread; the answer comes back through `typed.host`.
+fn ask_host(
+    ui: &Ui,
+    typed: &mut Typed,
+    ask: impl FnOnce() -> Result<HostWifi, String> + Send + 'static,
+) {
+    let (sender, receiver) = channel();
+    let ctx = ui.ctx().clone();
+    std::thread::spawn(move || {
+        // The page may be gone by now; then nobody needs the answer.
+        let _ = sender.send(ask());
+        ctx.request_repaint();
+    });
+    typed.host = Some(receiver);
 }
 
 /// The button that takes the network this PC is on, and what came of it.
@@ -178,14 +202,7 @@ fn host_wifi_ui(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
     if button.enabled(typed.host.is_none()).show(ui).clicked() {
         // On the window's thread: macOS shows its Location question only from there.
         ck_admin_core::request_location_access();
-        let (sender, receiver) = channel();
-        let ctx = ui.ctx().clone();
-        std::thread::spawn(move || {
-            // The page may be gone by now; then nobody needs the answer.
-            let _ = sender.send(ck_admin_core::host_wifi_name());
-            ctx.request_repaint();
-        });
-        typed.host = Some(receiver);
+        ask_host(ui, typed, ck_admin_core::host_wifi);
         typed.host_note.clear();
     }
     if typed.host.is_some() && Btn::new("Cancel").small().show(ui).clicked() {
@@ -251,8 +268,8 @@ fn wifi_password_ui(ui: &mut Ui, settings: &Settings, typed: &mut Typed) {
 }
 
 /// The Wi-Fi settings for a picked network. The password is never set here, and a password network
-/// keeps `security` unset (the stick's default is WPA-PSK): the password is typed only at the Write
-/// step, and a profile with a secured type and no password fails validation (`WifiPasswordMissing`).
+/// keeps `security` unset (the stick's default is WPA-PSK): the password goes to the Hub only, and a
+/// profile with a secured type and no password fails validation (`WifiPasswordMissing`).
 fn wifi_from_choice(network: &ck_macos_wifi::Network) -> Wifi {
     Wifi {
         ssid: network.ssid.clone(),
@@ -273,11 +290,11 @@ fn apply_choice(settings: &mut Settings, typed: &mut Typed, network: &ck_macos_w
     settings.wifi = Some(wifi_from_choice(network));
     // A pending "current network" answer would replace the chosen network when it arrives.
     typed.host = None;
-    "Network chosen. The password can be taken at the Write step.".clone_into(&mut typed.host_note);
+    "Network chosen.".clone_into(&mut typed.host_note);
 }
 
 /// Lists this Mac's saved and nearby networks and lets the admin pick the one for the sticks
-/// (a profile holds one network). The password comes at the Write step from the keychain.
+/// (a profile holds one network), then reads the picked network's password from the keychain.
 fn wifi_picker_ui(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
     if let Some(answer) = &typed.listing {
         match answer.try_recv() {
@@ -339,6 +356,14 @@ fn wifi_picker_ui(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
     }
     if let Some(network) = picked {
         apply_choice(settings, typed, &network);
+        if network.security != ck_macos_wifi::Security::Open {
+            let ssid = network.ssid;
+            ask_host(ui, typed, move || {
+                ck_admin_core::host_wifi_password_of(&ssid)
+            });
+            "Network chosen. Reading its password; macOS may ask to allow it."
+                .clone_into(&mut typed.host_note);
+        }
     }
 }
 
@@ -1181,6 +1206,32 @@ mod tests {
             "choosing the same network again keeps its password"
         );
         assert_eq!(settings.wifi.expect("chosen").ssid, "B");
+    }
+
+    #[test]
+    fn this_pcs_password_fills_the_field_and_never_the_profile() {
+        let mut settings = Profile::template().settings;
+        let mut typed = Typed::read(&Profile::template());
+        let found = |ssid: &str, password| {
+            Ok(HostWifi {
+                ssid: ssid.to_owned(),
+                hidden: false,
+                password,
+            })
+        };
+        take_host_wifi(
+            &mut settings,
+            &mut typed,
+            found("A", Ok(Some(WifiPassword::new("correct horse")))),
+        );
+        assert_eq!(typed.wifi_password, "correct horse");
+        assert_eq!(settings.wifi.as_ref().expect("taken").password, None);
+        take_host_wifi(&mut settings, &mut typed, found("B", Err("refused")));
+        assert!(
+            !typed.has_wifi_password(),
+            "A's password must not be sent for B"
+        );
+        assert_eq!(settings.wifi.expect("taken").ssid, "B");
     }
 
     #[test]
