@@ -33,7 +33,13 @@ keyring = { version = "3", features = ["windows-native"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3", features = ["apple-native"] }
 
+[features]
+# Builders that write a stick with its secret in the settings file, the kind made before enrolment.
+# Forge never uses them: they only let tests make such sticks to check what is still read.
+legacy-token-builders = []
+
 [dev-dependencies]
+ck-admin-core = { path = ".", features = ["legacy-token-builders"] }
 crc32fast = "1.5.5"
 fatfs = { version = "0.3.6", default-features = false, features = ["std", "alloc"] }
 fscommon = "0.1.1"

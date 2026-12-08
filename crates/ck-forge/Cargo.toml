@@ -20,6 +20,7 @@ indicatif = "0.18.0"
 open = "5"
 
 [dev-dependencies]
+ck-admin-core = { path = "../ck-admin-core", version = "0.1.0", features = ["legacy-token-builders"] }
 tempfile = "3.27.0"
 ck-image = { git = "https://github.com/contest-keeper/ck-protocol", rev = "60c09e6058e8d6bbd606552d6f9a7abf1db1f00b", version = "0.1.0" }
 ck-crypto = { git = "https://github.com/contest-keeper/ck-protocol", rev = "60c09e6058e8d6bbd606552d6f9a7abf1db1f00b", version = "0.1.0" }
