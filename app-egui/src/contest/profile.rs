@@ -420,7 +420,7 @@ impl Screen {
     fn follow(&mut self, ctx: &egui::Context, state: &AppState) {
         if self.revision != Some(state.profile_revision) {
             self.revision = Some(state.profile_revision);
-            self.typed = state.profile.as_ref().map(Typed::read).unwrap_or_default();
+            self.typed = state.profile.as_ref().map_or_default(Typed::read);
             self.wallpaper_failure.clear();
         }
         // A save changes `is_unsaved` even when the file and the profile stay the same ones.
@@ -437,10 +437,7 @@ impl Screen {
     }
 
     fn refresh_local(&mut self, state: &AppState) {
-        self.local = state
-            .data()
-            .map(crate::folder::list_local)
-            .unwrap_or_default();
+        self.local = state.data().map_or_default(crate::folder::list_local);
     }
 
     /// The page "Contest profile".
