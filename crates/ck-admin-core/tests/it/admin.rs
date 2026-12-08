@@ -550,3 +550,11 @@ fn the_stick_allows_the_sites_of_its_bookmarks_once_each() {
         [".cppreference.com"]
     );
 }
+
+#[test]
+fn a_new_profile_has_the_network_fallback_on_after_two_minutes() {
+    let profile = Profile::template();
+    let policy = profile.settings.fallback.as_ref().expect("on by default");
+    assert!(policy.enabled);
+    assert_eq!(policy.after_s, 120);
+}

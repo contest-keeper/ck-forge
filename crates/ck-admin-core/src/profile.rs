@@ -1,6 +1,8 @@
 use std::path::Path;
 
-use ck_protocol::{Bookmark, Platform, RecordingMode, Settings, UploadMode, WifiPassword};
+use ck_protocol::{
+    Bookmark, FallbackPolicy, Platform, RecordingMode, Settings, UploadMode, WifiPassword,
+};
 use serde::{Deserialize, Serialize};
 use time::format_description::well_known::Rfc3339;
 use time::{OffsetDateTime, UtcOffset};
@@ -244,6 +246,12 @@ impl Profile {
         settings.team.clear();
         settings.site.clear();
         settings.recording.mode = RecordingMode::Off;
+        // On for a new profile (decision 6). A saved profile without it stays off.
+        settings.fallback = Some(FallbackPolicy {
+            enabled: true,
+            after_s: 120,
+            resolvers: Vec::new(),
+        });
         settings.branding.bookmarks = DEFAULT_BOOKMARKS
             .iter()
             .map(|(title, url)| Bookmark {
