@@ -61,8 +61,7 @@ impl Typed {
             ssid: settings
                 .wifi
                 .as_ref()
-                .map(|wifi| wifi.ssid.clone())
-                .unwrap_or_default(),
+                .map_or_default(|wifi| wifi.ssid.clone()),
             wifi_password: String::new(),
             host: None,
             host_note: String::new(),
