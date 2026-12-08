@@ -5,8 +5,8 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use ck_admin_core::{HostWifi, HubContest, Profile};
 use ck_protocol::{
-    Bookmark, Contest, IdentityRequired, Platform, RecordingMode, Settings, UploadMode, Wifi,
-    WifiPassword,
+    Bookmark, Contest, FallbackPolicy, IdentityRequired, Platform, RecordingMode, Settings,
+    UploadMode, Wifi, WifiPassword,
 };
 use eframe::egui::{self, Align, Layout, Ui, vec2};
 
@@ -1006,6 +1006,68 @@ pub fn connectivity(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
             "Block contestant USB storage",
         );
     });
+    widgets::card(ui, |ui| network_fallback(ui, settings));
+}
+
+/// The card "Network fallback": whether a stick may open the venue network's rules to reach the
+/// judges when the Hub and every judge stay unreachable. A profile without the setting shows off.
+fn network_fallback(ui: &mut Ui, settings: &mut Settings) {
+    widgets::title(ui, "Network fallback");
+    let mut on = settings.fallback.as_ref().is_some_and(|f| f.enabled);
+    ui.horizontal(|ui| {
+        widgets::check(ui, &mut on, "Open a fallback when the judges cannot be reached");
+        widgets::info(
+            ui,
+            "Only when the venue network is up, or gone without the contestant switching it off, and the Hub and every judge are unreachable. DNS is pinned and plain http is refused while it is open.",
+        );
+    });
+    set_fallback_enabled(settings, on);
+    if on {
+        let held = settings
+            .fallback
+            .as_ref()
+            .map_or(DEFAULT_FALLBACK_AFTER_S, |f| f.after_s);
+        let hint = "Seconds both must stay unreachable first: 60 to 600.";
+        number_field(
+            ui,
+            "Wait before opening (seconds)",
+            hint,
+            held.to_string(),
+            |text| {
+                set_fallback_delay(settings, text);
+            },
+        );
+    }
+}
+
+// The range a stick accepts (ck-protocol validation); it exports no constants for it.
+const MIN_FALLBACK_AFTER_S: u16 = 60;
+const MAX_FALLBACK_AFTER_S: u16 = 600;
+const DEFAULT_FALLBACK_AFTER_S: u16 = 120;
+
+/// Switches the fallback on or off and keeps what else the policy holds (delay, resolvers).
+fn set_fallback_enabled(settings: &mut Settings, on: bool) {
+    match &mut settings.fallback {
+        Some(policy) => policy.enabled = on,
+        None if on => {
+            settings.fallback = Some(FallbackPolicy {
+                enabled: true,
+                after_s: DEFAULT_FALLBACK_AFTER_S,
+                resolvers: Vec::new(),
+            });
+        }
+        None => {}
+    }
+}
+
+/// Sets the typed delay, held inside the range a stick accepts.
+fn set_fallback_delay(settings: &mut Settings, text: &str) {
+    if let Some(policy) = &mut settings.fallback {
+        policy.after_s = text
+            .parse()
+            .unwrap_or(MIN_FALLBACK_AFTER_S)
+            .clamp(MIN_FALLBACK_AFTER_S, MAX_FALLBACK_AFTER_S);
+    }
 }
 
 /// What a stick asks for before the desktop appears.
@@ -1120,6 +1182,26 @@ fn recording(ui: &mut Ui, settings: &mut Settings) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_fallback_switch_keeps_the_delay_and_the_delay_stays_in_range() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.fallback, None);
+        set_fallback_enabled(&mut settings, false);
+        assert_eq!(settings.fallback, None, "off must not write a policy");
+        set_fallback_enabled(&mut settings, true);
+        set_fallback_delay(&mut settings, "300");
+        set_fallback_enabled(&mut settings, false);
+        let policy = settings.fallback.clone().unwrap();
+        assert!(!policy.enabled);
+        assert_eq!(policy.after_s, 300);
+        set_fallback_delay(&mut settings, "5");
+        assert_eq!(settings.fallback.as_ref().unwrap().after_s, 60);
+        set_fallback_delay(&mut settings, "9999");
+        assert_eq!(settings.fallback.as_ref().unwrap().after_s, 600);
+        set_fallback_delay(&mut settings, "");
+        assert_eq!(settings.fallback.as_ref().unwrap().after_s, 60);
+    }
 
     #[test]
     fn a_contest_missing_from_the_hub_list_is_edited_by_hand() {
