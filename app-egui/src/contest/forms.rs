@@ -573,9 +573,12 @@ fn hub_contest_field(ui: &mut Ui, settings: &mut Settings, contests: &[HubContes
     field(ui, "Contest", hint.as_deref(), None, |ui, id| {
         widgets::select(ui, "hub-contest", &mut chosen, &options).labelled_by(id);
     });
-    if let Some(at) = current {
-        // The Hub's UTC window follows the Hub, so an extension reaches the next build.
-        settings.contest_window = contests[at].window();
+    if let Some(window) = current.and_then(|at| contests[at].window()) {
+        // The Hub's UTC window follows the Hub, so an extension reaches the next build. A Hub
+        // without times leaves the saved window alone.
+        if settings.contest_window != Some(window) {
+            settings.contest_window = Some(window);
+        }
     }
     if let Some(at) = current
         && settings.admin_password_hash.is_none()
