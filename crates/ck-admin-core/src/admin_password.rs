@@ -113,7 +113,9 @@ mod tests {
         };
         let both =
             r#"{"name":"Cup","starts_at":"2026-12-10T08:00:00Z","ends_at":"2026-12-10T13:00:00Z"}"#;
-        assert_eq!(window(both).unwrap().sha256().len(), 64);
+        let got = window(both).unwrap();
+        assert_eq!(got.start, "2026-12-10T08:00:00Z".parse().unwrap());
+        assert_eq!(got.end, "2026-12-10T13:00:00Z".parse().unwrap());
         assert_eq!(
             window(r#"{"name":"Cup","ends_at":"2026-12-10T13:00:00Z"}"#),
             None

@@ -423,7 +423,7 @@ fn log_files(files: &StickFiles) {
         step(&format!(
             "image: file {} to {}, {} bytes, sha256 {}",
             file.name,
-            file.target.folder().unwrap_or("docs"),
+            file.target.folder().unwrap_or("Docs"),
             file.size,
             file.sha256
         ));
