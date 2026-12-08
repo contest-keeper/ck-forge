@@ -539,7 +539,11 @@ impl Screen {
                 }
             }
             let has = state.profile.is_some();
-            if Btn::new("Save").enabled(has).show(ui).clicked() {
+            if Btn::new("Save")
+                .enabled(has && !self.typed.is_reading_wifi())
+                .show(ui)
+                .clicked()
+            {
                 self.pending_discard = None;
                 self.save(ui.ctx(), state);
             }

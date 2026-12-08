@@ -45,6 +45,12 @@ impl Typed {
         !self.wifi_password.is_empty()
     }
 
+    /// Whether this PC's Wi-Fi name or password is still being read. Save waits for it, so the answer is not
+    /// lost when the typed values are replaced by the saved profile.
+    pub fn is_reading_wifi(&self) -> bool {
+        self.host.is_some()
+    }
+
     pub fn forget_wifi_password(&mut self) {
         self.wifi_password.clear();
     }
@@ -258,10 +264,15 @@ fn wifi_password_ui(ui: &mut Ui, settings: &Settings, typed: &mut Typed) {
             ),
             None,
             |ui, id| {
-                Input::new(&mut typed.wifi_password)
-                    .password()
-                    .show(ui)
-                    .labelled_by(id)
+                // Locked while the lookup runs: its answer would overwrite a correction typed meanwhile.
+                let waiting = typed.host.is_some();
+                ui.add_enabled_ui(!waiting, |ui| {
+                    Input::new(&mut typed.wifi_password)
+                        .password()
+                        .show(ui)
+                        .labelled_by(id)
+                })
+                .inner
             },
         );
     }
@@ -1206,6 +1217,17 @@ mod tests {
             "choosing the same network again keeps its password"
         );
         assert_eq!(settings.wifi.expect("chosen").ssid, "B");
+    }
+
+    #[test]
+    fn a_pending_lookup_holds_back_saving_until_it_is_answered_or_cancelled() {
+        let mut typed = Typed::read(&Profile::template());
+        assert!(!typed.is_reading_wifi());
+        let (_sender, receiver) = channel();
+        typed.host = Some(receiver);
+        assert!(typed.is_reading_wifi());
+        cancel_wait(&mut typed);
+        assert!(!typed.is_reading_wifi());
     }
 
     #[test]
