@@ -18,8 +18,7 @@ use clap::Parser;
 use cli::{Cli, Command, ImageCommand, ProfileCommand, RegistryCommand, StickCommand};
 use hub::run_hub;
 use image::{
-    image_build, image_catalog, image_configure, image_create, image_import, show_config,
-    show_support,
+    image_catalog, image_configure, image_create, image_import, show_config, show_support,
 };
 use profile::{profile_check, profile_new, profile_wallpaper};
 use registry::{registry_list, registry_push};
@@ -86,21 +85,6 @@ fn run(command: Command) -> Result<String, Error> {
             sha256,
             out,
         }) => image_import(&archive, &out, &sha256),
-        Command::Image(ImageCommand::Build {
-            base,
-            out,
-            profile,
-            full_copy,
-            registry,
-            extras,
-        }) => image_build(
-            &base,
-            &out,
-            &profile,
-            &registry.registry,
-            full_copy,
-            &extras,
-        ),
         Command::Image(ImageCommand::Configure {
             image,
             profile,

@@ -5,12 +5,12 @@ use std::path::Path;
 
 use crate::cli::ExtraSettings;
 use ck_admin_core::{
-    CreateOptions, CreateStep, Error, ImageConfiguration, Profile, Registry, StickFiles, Wallpaper,
-    build_image, build_thin_image, catalog, configure_image, create_base_image, folder_of,
-    image_configuration, import_image, local_now, requires_signed_settings, supports_enrolment,
+    CreateOptions, CreateStep, Error, ImageConfiguration, Profile, StickFiles, Wallpaper, catalog,
+    configure_image, create_base_image, folder_of, image_configuration, import_image,
+    requires_signed_settings, supports_enrolment,
 };
 use ck_protocol::{LocalDateTime, Settings, StickConfig, StickId, render_computer_name};
-use indicatif::{ProgressBar, ProgressStyle};
+use indicatif::ProgressBar;
 
 pub(crate) fn image_catalog() -> Result<String, Error> {
     let mut text = String::new();
@@ -61,76 +61,6 @@ pub(crate) fn warn(profile: &Profile) {
     for warning in profile.warnings() {
         eprintln!("warning: {warning}");
     }
-}
-
-pub(crate) fn image_build(
-    base: &Path,
-    image: &Path,
-    profile: &Path,
-    registry: &Path,
-    full_copy: bool,
-    extras: &ExtraSettings,
-) -> Result<String, Error> {
-    let profile_file = profile;
-    let mut profile = Profile::load(profile_file)?;
-    extras.apply(&mut profile)?;
-    let wallpaper = Wallpaper::read(&profile.stick_settings(), folder_of(profile_file))?;
-    let wallpaper_bytes = wallpaper.as_ref().map_or(0, |w| w.bytes.len() as u64);
-    // Before the copy starts, so an image that cannot carry the files is refused at once.
-    let files = StickFiles::prepare(profile_file, &mut profile, base, wallpaper_bytes)?;
-    warn(&profile);
-    let bar = ProgressBar::new(0);
-    bar.set_style(
-        ProgressStyle::with_template("{bar:40} {bytes}/{total_bytes} ({eta})")
-            .unwrap_or_else(|_| ProgressStyle::default_bar()),
-    );
-    let now = local_now();
-    let progress = |done, total| {
-        bar.set_length(total);
-        bar.set_position(done);
-    };
-    let result = if full_copy {
-        build_image(
-            base,
-            image,
-            &profile,
-            wallpaper.as_ref(),
-            registry,
-            now,
-            progress,
-        )
-    } else {
-        build_thin_image(
-            base,
-            image,
-            &profile,
-            wallpaper.as_ref(),
-            registry,
-            now,
-            None,
-            progress,
-        )
-    };
-    bar.finish_and_clear();
-    let built = result?;
-    if let Err(error) = files.write_to(image) {
-        // A stick whose settings list files that are not on it must not be left around, nor stay
-        // in the registry: the next push would send it to the Hub.
-        ck_writer::thin::remove(image);
-        if let Err(left) = Registry::remove(registry, &built.config.stick_id) {
-            eprintln!(
-                "warning: stick {} is still in the registry file: {left}",
-                built.config.stick_id
-            );
-        }
-        return Err(error);
-    }
-    Ok(format!(
-        "Made {}\nRegistered in {}\n{}",
-        image.display(),
-        registry.display(),
-        config_text(&built.config)
-    ))
 }
 
 pub(crate) fn image_configure(

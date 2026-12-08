@@ -161,27 +161,6 @@ pub(crate) enum ImageCommand {
         /// Raw disk image to inspect
         image: PathBuf,
     },
-    /// Make the image of a stick: the base image with its own identity and the profile's settings.
-    /// By default the new image holds only the start of the base (through its settings partition) and
-    /// `stick write` takes the rest from the base, which takes a second instead of minutes
-    Build {
-        /// The raw base image (expand an .img.zst download with `image import` first)
-        #[arg(long)]
-        base: PathBuf,
-        /// The new image to create (must not exist)
-        #[arg(long)]
-        out: PathBuf,
-        /// The contest profile
-        #[arg(long)]
-        profile: PathBuf,
-        /// Copy the whole base image (30 GB), so the new image runs without the base
-        #[arg(long)]
-        full_copy: bool,
-        #[command(flatten)]
-        registry: RegistryFile,
-        #[command(flatten)]
-        extras: ExtraSettings,
-    },
     /// Replace the settings on a stick image, keeping its identity
     Configure {
         /// The stick image to change
