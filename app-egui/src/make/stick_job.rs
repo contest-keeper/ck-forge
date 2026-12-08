@@ -13,10 +13,9 @@ use std::time::{Duration, Instant};
 
 use ck_admin_core::{
     EnrolmentBuild, Error as AdminError, HUB_URL, HardwareId, HubSession, Profile, Registry,
-    SignSettings, StickFiles, Wallpaper, build_enrolment_image, build_thin_image,
-    enrolment_config_sha256, folder_of, local_now, mint_enrolment_code, push_registry_signed_in,
-    record_config_hash, record_stick_write, retire_stick_credential, sign_settings,
-    stick_config_sha256, sync_wifi_password, vault,
+    SignSettings, StickFiles, Wallpaper, build_enrolment_image, enrolment_config_sha256, folder_of,
+    local_now, mint_enrolment_code, record_config_hash, record_stick_write,
+    retire_stick_credential, sign_settings, sync_wifi_password, vault,
 };
 use ck_protocol::{StickId, WifiPassword};
 use serde::Deserialize;
@@ -55,7 +54,6 @@ pub struct Request {
     pub allow_virtual: bool,
     /// Typed for this write: it is not in the profile file.
     pub wifi_password: Option<WifiPassword>,
-    pub first_boot_enrolment: bool,
 }
 
 /// A stick the job made: what the Hub is told about it once its write is finished.
@@ -96,10 +94,9 @@ fn hardware_of(disks: &[u32]) -> Vec<Option<HardwareId>> {
 /// by the window when the admin cancels.
 pub fn run(request: &Request, cancel: &AtomicBool, events: &Sender<Event>, repaint: &dyn Fn()) {
     step(&format!(
-        "write: start; disks {:?}, to file {}, first-boot enrolment {}, wifi password typed {}",
+        "write: start; disks {:?}, to file {}, wifi password typed {}",
         request.disks,
         request.to_file.is_some(),
-        request.first_boot_enrolment,
         request.wifi_password.is_some()
     ));
     let result = write_all(request, cancel, &|progress| {
@@ -552,52 +549,15 @@ fn build_stick(
             "image: the files could not be put on the image: {error}"
         ));
         ck_writer::thin::remove(out);
-        return Err(match (&session, request.first_boot_enrolment) {
-            (Some(session), true) => retire_minted_stick(Some(&made.id), &error, |id| {
+        return Err(match session {
+            Some(session) => retire_minted_stick(Some(&made.id), &error, |id| {
                 retire_stick_credential(HUB_URL, session, id)
             }),
-            // The thin image is already in the registry file and was sent to the Hub: with no
-            // write it must leave both, or the next push would send a stick that does not exist.
-            _ => discard_unwritten(request, session, &made, error.to_string()),
+            // Enrolment needs the sign-in, so the stick cannot have been made without one.
+            None => error.to_string(),
         });
     }
     Ok(made)
-}
-
-/// Takes a stick whose image was built but cannot be written out of the registry file and, when the
-/// Hub knows it, retires it there. What could not be undone is added to the message.
-fn discard_unwritten(
-    request: &Request,
-    session: Option<&HubSession>,
-    made: &MadeStick,
-    message: String,
-) -> String {
-    let registry = registry_of(&request.profile);
-    let sticks = std::slice::from_ref(made);
-    let mut problems = unregister(sticks, |id| {
-        Registry::remove(&registry, id)
-            .map(|_| ())
-            .map_err(|e| e.to_string())
-    });
-    if let Some(session) = session {
-        let failed = retire_unwritten(sticks, |id| {
-            match retire_stick_credential(HUB_URL, session, id) {
-                Ok(()) | Err(AdminError::NoSuchStick) => Ok(()),
-                Err(e) => Err(e.to_string()),
-            }
-        });
-        if !failed.is_empty() {
-            problems.push(format!(
-                "The stick could not be retired on the Hub. Please retire it there: {}",
-                failed.join(", ")
-            ));
-        }
-    }
-    if problems.is_empty() {
-        message
-    } else {
-        format!("{message}\n{}", problems.join("\n"))
-    }
 }
 
 fn build_stick_image(
@@ -630,59 +590,24 @@ fn build_stick_image(
     // An image that only accepts settings the Hub signed gets them signed, by the signed-in admin.
     let signer = |bytes: &[u8]| sign_logged(session, bytes);
     let sign: Option<SignSettings<'_>> = session.map(|_| &signer as SignSettings<'_>);
-    step(&format!(
-        "image: mode {}",
-        if request.first_boot_enrolment {
-            "first-boot enrolment"
-        } else {
-            "thin image"
-        }
-    ));
-    if request.first_boot_enrolment {
-        let Some(session) = session else {
-            return Err("Please sign in to the Hub to use first-boot enrolment.".to_owned());
-        };
-        let options = EnrolmentBuild {
-            base: &request.base,
-            out,
-            profile: &profile,
-            wallpaper,
-            registry: &registry,
-            now,
-            sign,
-        };
-        return build_enrolment_stick(&options, session, hardware, progress);
-    }
-    let built = build_thin_image(
-        &request.base,
+    // A stick whose settings file holds its secret would let anyone with the stick read it, so
+    // Forge only writes sticks that get their credential from the Hub at first boot.
+    let Some(session) = session else {
+        return Err(
+            "Please sign in to the Hub: sticks are enrolled with it at first boot.".to_owned(),
+        );
+    };
+    step("image: first-boot enrolment");
+    let options = EnrolmentBuild {
+        base: &request.base,
         out,
-        &profile,
+        profile: &profile,
         wallpaper,
-        &registry,
+        registry: &registry,
         now,
         sign,
-        progress,
-    )
-    .map_err(|e| e.to_string())?;
-    // The next successful push includes this stick if the Hub is unavailable now.
-    step(&format!(
-        "image: thin image built for stick {}",
-        built.config.stick_id
-    ));
-    if let Some(session) = session {
-        match push_registry_signed_in(HUB_URL, session, &registry) {
-            Ok(_) => step("image: stick sent to the Hub"),
-            Err(e) => step(&format!(
-                "image: could not send the stick to the Hub yet: {e}"
-            )),
-        }
-    }
-    Ok(MadeStick {
-        config_sha256: stick_config_sha256(&built.config),
-        id: built.config.stick_id,
-        disk: hardware.cloned(),
-        registered: session.is_some(),
-    })
+    };
+    build_enrolment_stick(&options, session, hardware, progress)
 }
 
 /// Tells the Hub the settings hash of each stick written, and which disk the sticks that already
@@ -1325,7 +1250,6 @@ mod tests {
             to_file: None,
             allow_virtual: true,
             wifi_password: Some(WifiPassword::new(secret)),
-            first_boot_enrolment: false,
         };
         let arguments = elevated_arguments(
             &[PathBuf::from("a.img"), PathBuf::from("b.img")],
@@ -1427,7 +1351,6 @@ mod tests {
             to_file: None,
             allow_virtual: false,
             wifi_password: None,
-            first_boot_enrolment: false,
         };
         let mut seen = Vec::new();
         let images = each_image(
@@ -1457,7 +1380,6 @@ mod tests {
             to_file: None,
             allow_virtual: false,
             wifi_password: None,
-            first_boot_enrolment: false,
         };
         let cancel = AtomicBool::new(true);
         let work = tempfile::tempdir().expect("folder");

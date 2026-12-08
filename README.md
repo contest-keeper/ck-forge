@@ -104,7 +104,7 @@ The sidebar walks through the steps.
   bookmarks, files), **Network** (sites, Wi-Fi, Bluetooth, USB) and **Screen recording**.
 - **Write**: **Base image** (import a file, download one from the Hub or create one), **Sticks to
   write** and **Review and write** (erase and write).
-- **Add sticks to Hub** adds sticks written while offline, and **Retire old sticks** retires the keys
+- **Add sticks to Hub** adds sticks made by earlier versions while offline, and **Retire old sticks** retires the keys
   of rewritten ones.
 
 Files added under Branding (handouts, input data, templates; up to 20 files and 12 MB in all) appear
@@ -120,7 +120,6 @@ the window itself runs without administrator rights.
 
 ```sh
 ck-forge profile new p.json                  # then edit it, and: ck-forge profile check p.json
-ck-forge image build --base base.img --out stick.img --profile p.json
 ck-forge stick list                          # disks, and which ones may be written
 ck-forge stick write stick.img --disk 3      # administrator terminal (sudo on macOS); erases the stick
 ck-forge registry push --hub https://hub.example.org --user ana
@@ -128,8 +127,9 @@ ck-forge hub sign-in                         # in the browser
 ck-forge hub images                          # then: ck-forge hub download <id> --out base.img
 ```
 
-A stick is written, read back and compared by SHA-256. Only USB disks are written, never the disk the
-computer runs from. Making a base image, thin images and writing several sticks at once are in
+Sticks are made in the window, which enrols each one with the Hub; the command line writes and
+checks them. A stick is written, read back and compared by SHA-256. Only USB disks are written, never the disk the
+computer runs from. Making a base image and writing several sticks at once are in
 [docs/cli.md](docs/cli.md).
 
 ## First use

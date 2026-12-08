@@ -13,7 +13,7 @@ use std::time::Instant;
 
 use ck_admin_core::{
     HUB_URL, HardwareId, HostWifi, HubStick, host_wifi, host_wifi_password_of, list_sticks,
-    requires_signed_settings, supports_enrolment, vault,
+    supports_enrolment, vault,
 };
 use ck_protocol::WifiPassword;
 use ck_writer::{Disk, list_disks};
@@ -46,8 +46,6 @@ enum Event {
 /// What the base image asks of a write.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Support {
-    /// The image only accepts settings the Hub signed.
-    pub(super) signature: bool,
     /// Whether it can make each stick's key at first boot; unknown until it was asked, which is
     /// only done while signed in.
     pub(super) enrolment: Option<bool>,
@@ -294,10 +292,9 @@ impl Screen {
         let signed_in = self.email.is_some();
         let sender = self.sender.clone();
         thread::spawn(move || {
-            // An image that cannot be checked here is checked again when the sticks are built, and
-            // one that cannot be asked about enrolment uses the credential flow.
+            // An image that cannot be asked about enrolment counts as one that cannot enrol: nothing is
+            // written to a stick with it.
             let support = Support {
-                signature: requires_signed_settings(&base).unwrap_or(false),
                 enrolment: signed_in.then(|| supports_enrolment(&base).unwrap_or(false)),
             };
             // The window may be gone by now; then nobody needs the answer.
@@ -457,14 +454,27 @@ impl Screen {
         self.base.is_some() && self.profile.is_some()
     }
 
+    /// Every stick is enrolled with the Hub at its first boot, so there is no writing without a
+    /// sign-in. A stick with its secret in the settings file would let anyone who holds it read
+    /// the secret.
     fn must_sign_in(&self) -> bool {
-        self.support.signature && self.email.is_none()
+        self.email.is_none()
+    }
+
+    /// Signed in, but the base image cannot enrol (or is not read yet): nothing is written.
+    fn enrolment_missing(&self) -> bool {
+        self.email.is_some() && self.support.enrolment != Some(true)
     }
 
     fn can_write(&self, locked: bool) -> bool {
         // A write started while this PC is asked for its password would go without it.
         let waiting = self.asking_host;
-        self.ready() && !self.must_sign_in() && self.job.is_none() && !locked && !waiting
+        self.ready()
+            && !self.must_sign_in()
+            && !self.enrolment_missing()
+            && self.job.is_none()
+            && !locked
+            && !waiting
     }
 
     /// Whether the admin typed the confirmation for exactly the disks that are ticked.
@@ -529,7 +539,6 @@ impl Screen {
             to_file,
             allow_virtual: self.allow_virtual,
             wifi_password: (!password.is_empty()).then(|| WifiPassword::new(password)),
-            first_boot_enrolment: self.support.enrolment == Some(true),
         })
     }
 
@@ -750,19 +759,13 @@ impl Screen {
             widgets::note(
                 ui,
                 Tone::Error,
-                "Please sign in to the Hub (bottom left). This image requires signed settings.",
+                "Please sign in to the Hub (bottom left). Sticks are enrolled with the Hub when they first start.",
             );
-        } else if self.email.is_none() {
+        } else if self.enrolment_missing() && self.base.is_some() {
             widgets::note(
                 ui,
-                Tone::Warn,
-                "You are not signed in to the Hub. The sticks will work offline. Once you are online, you can add them on the page \"Add sticks to Hub\".",
-            );
-        } else if self.support.enrolment == Some(false) && self.base.is_some() {
-            widgets::note(
-                ui,
-                Tone::Warn,
-                "This image stores keys on disk. Newer Keeper OS images activate on first boot.",
+                Tone::Error,
+                "This image cannot be enrolled with the Hub. Please choose a newer Keeper OS image.",
             );
         }
     }
@@ -1080,6 +1083,8 @@ pub(super) mod tests {
 
         screen.base = Some(PathBuf::from("base.img"));
         screen.profile = Some(PathBuf::from("profile.json"));
+        screen.email = Some("admin@example.org".to_owned());
+        screen.support.enrolment = Some(true);
         assert!(screen.can_write(false));
         screen.asking_host = true;
         assert!(!screen.can_write(false), "the answer is still on its way");
@@ -1150,6 +1155,9 @@ pub(super) mod tests {
             base: Some(PathBuf::from("base.img")),
             profile: Some(PathBuf::from("profile.json")),
             email: Some("admin@example.org".to_owned()),
+            support: Support {
+                enrolment: Some(true),
+            },
             chosen: BTreeSet::from([1, 2]),
             earlier,
             wifi_password: typed_wifi_text(),
@@ -1185,10 +1193,19 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn an_image_that_needs_a_signature_writes_nothing_while_signed_out() {
+    fn nothing_is_written_while_signed_out() {
+        // Every stick is enrolled with the Hub: none is made with its secret in config.json.
         let mut screen = two_chosen();
-        screen.support.signature = true;
         screen.email = None;
+        "erase 1 2".clone_into(&mut screen.typed);
+        screen.press(&Context::default());
+        assert!(screen.job.is_none() && screen.asking.is_none());
+    }
+
+    #[test]
+    fn nothing_is_written_with_an_image_that_cannot_enrol() {
+        let mut screen = two_chosen();
+        screen.support.enrolment = Some(false);
         "erase 1 2".clone_into(&mut screen.typed);
         screen.press(&Context::default());
         assert!(screen.job.is_none() && screen.asking.is_none());
