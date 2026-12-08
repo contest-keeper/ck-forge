@@ -738,6 +738,43 @@ mod tests {
     }
 
     #[test]
+    fn the_hub_title_is_above_the_row_and_the_hint_below_it() {
+        use egui_kittest::kittest::Queryable;
+        let image: HubImage = serde_json::from_str(
+            r#"{"id":"1","name":"keeper-os","version":"1.0","profile":"p","size":1024,"filename":"layout-check.img.zst","url":"https://example.invalid/i","sha256":""}"#,
+        )
+        .expect("image");
+        let mut screen = Screen {
+            hub: Some(vec![image]),
+            chosen: 0,
+            ..Screen::default()
+        };
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size([900.0, 400.0])
+            .with_accessibility_check(false)
+            .build_ui(|ui| {
+                crate::theme::apply(ui.ctx(), crate::theme::Look::default());
+                let semibold = crate::theme::font(crate::theme::Weight::Semibold, 1.0).family;
+                if ui.fonts(|fonts| fonts.definitions().families.contains_key(&semibold)) {
+                    screen.hub_ui(ui, true, false);
+                }
+            });
+        harness.run_steps(4);
+        let title = harness.get_by_label("Image from Keeper Hub").rect();
+        let button = harness.get_by_label_contains("Download and verify").rect();
+        let hint = harness.get_by_label_contains("layout-check.img.zst").rect();
+        // A title or hint moved back into the row would stretch it and no longer sit above or below the button.
+        assert!(
+            title.max.y <= button.min.y,
+            "title {title:?} button {button:?}"
+        );
+        assert!(
+            hint.min.y >= button.max.y,
+            "hint {hint:?} button {button:?}"
+        );
+    }
+
+    #[test]
     fn a_raw_image_becomes_the_base_and_a_download_is_checked_first() {
         let mut screen = Screen {
             method: Some(Method::File),
