@@ -625,6 +625,24 @@ pub struct HubContest {
     /// Password of the `admin` account on this contest's sticks. The Hub sends it only to admins.
     #[serde(default)]
     pub admin_password: Option<crate::HubSecret>,
+    /// When the first round starts and the last one ends, in UTC. Left out until the judges have said.
+    #[serde(default)]
+    pub starts_at: Option<ck_protocol::Timestamp>,
+    #[serde(default)]
+    pub ends_at: Option<ck_protocol::Timestamp>,
+}
+
+impl HubContest {
+    /// The window for `Settings.contest_window`: always the Hub's UTC times, never the local ones.
+    /// `None` unless both are known and form a valid window.
+    #[must_use]
+    pub fn window(&self) -> Option<ck_protocol::ContestWindow> {
+        let window = ck_protocol::ContestWindow {
+            start: self.starts_at?,
+            end: self.ends_at?,
+        };
+        window.is_valid().then_some(window)
+    }
 }
 
 /// The contests of the organization the admin is signed in to.

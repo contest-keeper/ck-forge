@@ -185,15 +185,17 @@ dependencies = [
 [[package]]
 name = "ck-crypto"
 version = "0.1.0"
-source = "git+https://github.com/contest-keeper/ck-protocol?rev=60c09e6058e8d6bbd606552d6f9a7abf1db1f00b#60c09e6058e8d6bbd606552d6f9a7abf1db1f00b"
+source = "git+https://github.com/contest-keeper/ck-protocol?rev=c3a4fbf35cb2227fce1ff8e359606ccadfe23c34#c3a4fbf35cb2227fce1ff8e359606ccadfe23c34"
 dependencies = [
  "base64",
  "ck-protocol",
  "ed25519-dalek",
  "hex",
+ "hkdf",
  "hmac",
  "rand",
  "sha2",
+ "subtle",
 ]
 
 [[package]]
@@ -219,7 +221,7 @@ dependencies = [
 [[package]]
 name = "ck-image"
 version = "0.1.0"
-source = "git+https://github.com/contest-keeper/ck-protocol?rev=60c09e6058e8d6bbd606552d6f9a7abf1db1f00b#60c09e6058e8d6bbd606552d6f9a7abf1db1f00b"
+source = "git+https://github.com/contest-keeper/ck-protocol?rev=c3a4fbf35cb2227fce1ff8e359606ccadfe23c34#c3a4fbf35cb2227fce1ff8e359606ccadfe23c34"
 dependencies = [
  "crc32fast",
  "fatfs",
@@ -241,7 +243,7 @@ dependencies = [
 [[package]]
 name = "ck-protocol"
 version = "0.1.0"
-source = "git+https://github.com/contest-keeper/ck-protocol?rev=60c09e6058e8d6bbd606552d6f9a7abf1db1f00b#60c09e6058e8d6bbd606552d6f9a7abf1db1f00b"
+source = "git+https://github.com/contest-keeper/ck-protocol?rev=c3a4fbf35cb2227fce1ff8e359606ccadfe23c34#c3a4fbf35cb2227fce1ff8e359606ccadfe23c34"
 dependencies = [
  "psl",
  "serde",
@@ -691,6 +693,15 @@ name = "hex"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
+
+[[package]]
+name = "hkdf"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4aaa26c720c68b866f2c96ef5c1264b3e6f473fe5d4ce61cd44bbe913e553018"
+dependencies = [
+ "hmac",
+]
 
 [[package]]
 name = "hmac"
