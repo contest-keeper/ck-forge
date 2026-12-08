@@ -292,8 +292,8 @@ impl Screen {
         let signed_in = self.email.is_some();
         let sender = self.sender.clone();
         thread::spawn(move || {
-            // An image that cannot be checked here is checked again when the sticks are built, and
-            // one that cannot be asked about enrolment uses the credential flow.
+            // An image that cannot be asked about enrolment counts as one that cannot enrol: nothing is
+            // written to a stick with it.
             let support = Support {
                 enrolment: signed_in.then(|| supports_enrolment(&base).unwrap_or(false)),
             };

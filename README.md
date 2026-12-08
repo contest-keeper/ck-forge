@@ -104,7 +104,7 @@ The sidebar walks through the steps.
   bookmarks, files), **Network** (sites, Wi-Fi, Bluetooth, USB) and **Screen recording**.
 - **Write**: **Base image** (import a file, download one from the Hub or create one), **Sticks to
   write** and **Review and write** (erase and write).
-- **Add sticks to Hub** adds sticks written while offline, and **Retire old sticks** retires the keys
+- **Add sticks to Hub** adds sticks made by earlier versions while offline, and **Retire old sticks** retires the keys
   of rewritten ones.
 
 Files added under Branding (handouts, input data, templates; up to 20 files and 12 MB in all) appear
