@@ -61,7 +61,7 @@ impl Files {
                 .as_ref()
                 .and_then(|path| std::fs::metadata(copy_of(path, file)).ok())
                 .map_or_else(String::new, |meta| size_text(meta.len()));
-            let folder = file.target.folder();
+            let folder = file.target.folder().unwrap_or("Docs");
             let confirming = self.is_confirming(state.profile_path.as_ref(), &file.name);
             let below = [folder, size.as_str()];
             widgets::path_row(ui, &file.name, &below, |ui| {

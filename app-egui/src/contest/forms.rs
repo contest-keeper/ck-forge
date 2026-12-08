@@ -573,6 +573,13 @@ fn hub_contest_field(ui: &mut Ui, settings: &mut Settings, contests: &[HubContes
     field(ui, "Contest", hint.as_deref(), None, |ui, id| {
         widgets::select(ui, "hub-contest", &mut chosen, &options).labelled_by(id);
     });
+    if let Some(window) = current.and_then(|at| contests[at].window()) {
+        // The Hub's UTC window follows the Hub, so an extension reaches the next build. A Hub
+        // without times leaves the saved window alone.
+        if settings.contest_window != Some(window) {
+            settings.contest_window = Some(window);
+        }
+    }
     if let Some(at) = current
         && settings.admin_password_hash.is_none()
     {
@@ -596,6 +603,7 @@ fn hub_contest_field(ui: &mut Ui, settings: &mut Settings, contests: &[HubContes
                 return;
             }
         }
+        settings.contest_window = picked.window();
         let contest = &mut settings.contest;
         contest.name.clone_from(&picked.name);
         match picked.rounds.first() {
@@ -1119,6 +1127,8 @@ mod tests {
             name: "Cup".to_owned(),
             rounds: Vec::new(),
             admin_password: None,
+            starts_at: None,
+            ends_at: None,
         };
         let mut contest = Contest::default();
         assert!(!is_local_only(std::slice::from_ref(&hub), &contest));
@@ -1310,6 +1320,8 @@ mod tests {
                 round_id: 200,
             }],
             admin_password: None,
+            starts_at: None,
+            ends_at: None,
         };
         let mut contest = Contest {
             name: "Finals".to_owned(),

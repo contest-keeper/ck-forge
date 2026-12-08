@@ -103,4 +103,25 @@ mod tests {
             serde_json::from_str(r#"{"name":"Cup","rounds":[]}"#).unwrap();
         assert_eq!(viewer.admin_password, None);
     }
+
+    #[test]
+    fn a_hub_contest_gives_a_window_only_when_both_ends_are_known_and_valid() {
+        let window = |body: &str| {
+            serde_json::from_str::<crate::HubContest>(body)
+                .unwrap()
+                .window()
+        };
+        let both =
+            r#"{"name":"Cup","starts_at":"2026-12-10T08:00:00Z","ends_at":"2026-12-10T13:00:00Z"}"#;
+        let got = window(both).unwrap();
+        assert_eq!(got.start, "2026-12-10T08:00:00Z".parse().unwrap());
+        assert_eq!(got.end, "2026-12-10T13:00:00Z".parse().unwrap());
+        assert_eq!(
+            window(r#"{"name":"Cup","ends_at":"2026-12-10T13:00:00Z"}"#),
+            None
+        );
+        let backwards =
+            r#"{"name":"Cup","starts_at":"2026-12-10T13:00:00Z","ends_at":"2026-12-10T08:00:00Z"}"#;
+        assert_eq!(window(backwards), None);
+    }
 }
