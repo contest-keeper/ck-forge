@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/contest-keeper/ck-forge/compare/v0.5.0...v0.6.0) (2026-12-06)
+
+
+### Features
+
+* type the wi-fi password next to the network name and keep it in the hub ([#236](https://github.com/contest-keeper/ck-forge/issues/236)) ([c270e7d](https://github.com/contest-keeper/ck-forge/commit/c270e7db95176d4fb39530b111bd6a1809f432b3))
+
 ## [0.5.0](https://github.com/contest-keeper/ck-forge/compare/v0.4.3...v0.5.0) (2026-12-06)
 
 
