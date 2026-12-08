@@ -48,17 +48,20 @@ pub use hub_profile::{
     HUB_URL, LoadedProfile, load_hub_profile, peek_hub_profile, save_hub_profile,
     sync_wifi_password,
 };
+#[cfg(feature = "legacy-token-builders")]
+pub use image::{Built, build_image, build_thin_image};
 pub use image::{
-    Built, EnrolmentBuild, ImageConfiguration, SignSettings, build_enrolment_image, build_image,
-    build_thin_image, check_one_stick, configure_image, enrolment_config_sha256,
-    image_configuration, requires_signed_settings, show_image, stick_config_sha256,
-    supports_enrolment,
+    EnrolmentBuild, ImageConfiguration, SignSettings, build_enrolment_image, check_one_stick,
+    configure_image, enrolment_config_sha256, image_configuration, requires_signed_settings,
+    show_image, stick_config_sha256, supports_enrolment,
 };
 pub use profile::{
     ContestBookmark, Profile, StickKeyWindow, added_sites, contest_url, follow_contest, site_of,
 };
 pub use registry::{CredentialScope, Registry, RegistryEntry};
-pub use stick::{local_now, make_stick_config};
+pub use stick::local_now;
+#[cfg(feature = "legacy-token-builders")]
+pub use stick::make_stick_config;
 pub use stick_files::{
     FILES_FOLDER, ProfileFile, StickFiles, add_file, capacity as files_capacity, copy_files,
     remove_file, sanitise_name,

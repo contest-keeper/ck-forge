@@ -143,6 +143,7 @@ name = "ck-admin-core"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "ck-admin-core",
  "ck-base-image",
  "ck-crypto",
  "ck-image",
