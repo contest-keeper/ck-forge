@@ -1060,13 +1060,10 @@ fn set_fallback_enabled(settings: &mut Settings, on: bool) {
     }
 }
 
-/// Sets the typed delay, held inside the range a stick accepts.
+/// Sets the typed delay, held inside the range a stick accepts. A blank field keeps the old value.
 fn set_fallback_delay(settings: &mut Settings, text: &str) {
-    if let Some(policy) = &mut settings.fallback {
-        policy.after_s = text
-            .parse()
-            .unwrap_or(MIN_FALLBACK_AFTER_S)
-            .clamp(MIN_FALLBACK_AFTER_S, MAX_FALLBACK_AFTER_S);
+    if let (Some(policy), Ok(seconds)) = (&mut settings.fallback, text.parse::<u16>()) {
+        policy.after_s = seconds.clamp(MIN_FALLBACK_AFTER_S, MAX_FALLBACK_AFTER_S);
     }
 }
 
@@ -1200,7 +1197,7 @@ mod tests {
         set_fallback_delay(&mut settings, "9999");
         assert_eq!(settings.fallback.as_ref().unwrap().after_s, 600);
         set_fallback_delay(&mut settings, "");
-        assert_eq!(settings.fallback.as_ref().unwrap().after_s, 60);
+        assert_eq!(settings.fallback.as_ref().unwrap().after_s, 600);
     }
 
     #[test]
