@@ -679,9 +679,19 @@ struct HubPrivacyNotice {
     text: Option<String>,
 }
 
+/// What the Hub says about the organization's privacy notice.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HubNotice {
+    /// This Hub has no such route yet: the profile's notice stays as it is.
+    Unknown,
+    /// Nobody saved a notice: the stick gets none (the Hub's defaults are never used).
+    NoneSaved,
+    /// A saved notice that passed the stick's rule.
+    Saved(String),
+}
+
 /// The privacy notice the organization saved on the Hub, ready for `Settings.privacy_notice`.
-/// `None` when none is saved or this Hub does not know the route yet: the settings stay as they are.
-pub fn fetch_privacy_notice(hub: &str, session: &HubSession) -> Result<Option<String>, Error> {
+pub fn fetch_privacy_notice(hub: &str, session: &HubSession) -> Result<HubNotice, Error> {
     let base = checked_base(hub)?;
     let mut answer = agent()
         .get(session.org_url(base, "/privacy-notice")?)
@@ -699,7 +709,7 @@ pub fn fetch_privacy_notice(hub: &str, session: &HubSession) -> Result<Option<St
             checked_privacy_notice(saved.text)
         }
         // An older Hub has no such route; that is "no notice", not a failure at every sign-in.
-        404 => Ok(None),
+        404 => Ok(HubNotice::Unknown),
         401 => Err(Error::SignedOut(
             "Please sign in again to read the privacy notice.".into(),
         )),
@@ -714,8 +724,10 @@ pub fn fetch_privacy_notice(hub: &str, session: &HubSession) -> Result<Option<St
 
 /// Refuses a notice the stick would not accept. The notice is shown on the login screen, so one with
 /// control or direction characters must never be written; the protocol's own rule decides, not a copy.
-fn checked_privacy_notice(text: Option<String>) -> Result<Option<String>, Error> {
-    let Some(text) = text else { return Ok(None) };
+fn checked_privacy_notice(text: Option<String>) -> Result<HubNotice, Error> {
+    let Some(text) = text else {
+        return Ok(HubNotice::NoneSaved);
+    };
     let probe = Settings {
         privacy_notice: Some(text.clone()),
         ..Settings::default()
@@ -728,7 +740,7 @@ fn checked_privacy_notice(text: Option<String>) -> Result<Option<String>, Error>
             "The privacy notice saved on the Hub cannot go on a stick: it must be 1 to 2000 characters, with line breaks only. Please correct it on the Hub.".into(),
         ));
     }
-    Ok(Some(text))
+    Ok(HubNotice::Saved(text))
 }
 
 /// Every stick of the organization the admin is signed in to.
@@ -1125,19 +1137,62 @@ fn safe_for_password(base: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{HubSession, safe_for_password};
+    use super::{HubNotice, HubSession, safe_for_password};
     use std::path::Path;
+
+    /// Serves one canned answer to each request on this PC and returns the Hub's address.
+    fn stub_hub(status_line: &'static str, body: &'static str) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut request = [0_u8; 2048];
+                let _ = stream.read(&mut request);
+                let answer = format!(
+                    "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(answer.as_bytes());
+            }
+        });
+        address
+    }
+
+    #[test]
+    fn the_notice_route_maps_each_answer() {
+        let session = HubSession::restore("token".to_owned(), "a@example.test".to_owned());
+        session.org.set("acme".to_owned()).unwrap();
+        let fetch = |status, body| super::fetch_privacy_notice(&stub_hub(status, body), &session);
+        // An older Hub: no failure at every sign-in, and nothing to write.
+        assert_eq!(fetch("404 Not Found", "{}").unwrap(), HubNotice::Unknown);
+        assert_eq!(
+            fetch("200 OK", r#"{"text":null,"defaults":{"en":"D","ro":"D"}}"#).unwrap(),
+            HubNotice::NoneSaved
+        );
+        assert_eq!(
+            fetch("200 OK", r#"{"text":"Hello"}"#).unwrap(),
+            HubNotice::Saved("Hello".to_owned())
+        );
+        assert!(fetch("200 OK", r#"{"text":"a\u202eb"}"#).is_err());
+        assert!(fetch("401 Unauthorized", "{}").is_err());
+        assert!(fetch("403 Forbidden", "{}").is_err());
+        assert!(fetch("500 Internal Server Error", "{}").is_err());
+    }
 
     #[test]
     fn a_saved_privacy_notice_is_used_and_a_default_never_is() {
         let body =
             r#"{"text":null,"defaults":{"en":"Default.","ro":"Implicit."},"max_chars":2000}"#;
         let saved: super::HubPrivacyNotice = serde_json::from_str(body).unwrap();
-        assert_eq!(super::checked_privacy_notice(saved.text).unwrap(), None);
+        assert_eq!(
+            super::checked_privacy_notice(saved.text).unwrap(),
+            HubNotice::NoneSaved
+        );
         let own = "We record the screen.\nAsk us.".to_owned();
         assert_eq!(
             super::checked_privacy_notice(Some(own.clone())).unwrap(),
-            Some(own)
+            HubNotice::Saved(own)
         );
         // Characters, not bytes: 2000 of these are 4000 bytes.
         assert!(super::checked_privacy_notice(Some("\u{103}".repeat(2000))).is_ok());
