@@ -3,7 +3,9 @@
 
 use std::path::{Path, PathBuf};
 
-use ck_admin_core::{HUB_URL, Profile, ProfileSummary, add_wallpaper, copy_files, folder_of};
+use ck_admin_core::{
+    HUB_URL, HubNotice, Profile, ProfileSummary, add_wallpaper, copy_files, folder_of,
+};
 use eframe::egui::{self, Ui};
 
 use crate::contest::forms::{self, Typed};
@@ -37,6 +39,8 @@ pub struct Screen {
     pub(super) hub_profiles: Option<Vec<ProfileSummary>>,
     /// The contests of the organization on the Hub, to choose from; none while signed out.
     pub(super) hub_contests: Option<Vec<ck_admin_core::HubContest>>,
+    /// The notice the organization saved on the Hub; none while signed out or when none is saved.
+    hub_privacy_notice: Option<HubNotice>,
     /// The profiles in the Forge folder, read again when the open profile or its file changes.
     local: Vec<Local>,
     local_key: Option<(u64, Option<PathBuf>, bool)>,
@@ -339,6 +343,29 @@ fn profile_files() -> rfd::FileDialog {
     rfd::FileDialog::new().add_filter("Contest profile", &["json"])
 }
 
+/// Puts the Hub's notice into the profile's. Only a notice the Hub saved is ever written, never a
+/// default. Nothing applies unless the Hub's answer belongs to the account signed in now, so another
+/// organization's notice is never copied; an older Hub (`Unknown`) never wipes a notice, and a Hub
+/// with none saved clears it.
+fn apply_notice(
+    listed_for: Option<&str>,
+    signed_in: Option<&str>,
+    notice: &HubNotice,
+    current: &mut Option<String>,
+) {
+    if listed_for != signed_in {
+        return;
+    }
+    let wanted = match notice {
+        HubNotice::Unknown => return,
+        HubNotice::NoneSaved => None,
+        HubNotice::Saved(text) => Some(text.clone()),
+    };
+    if *current != wanted {
+        *current = wanted;
+    }
+}
+
 impl Screen {
     /// Called every frame, whatever page is shown: takes what the Hub answered, follows the shared
     /// state and says whether the profile may be saved now.
@@ -347,10 +374,19 @@ impl Screen {
             self.take(ctx, outcome, state);
         }
         self.follow(ctx, state);
+        if let (Some(notice), Some(profile)) = (&self.hub_privacy_notice, &mut state.profile) {
+            apply_notice(
+                self.listed_for.as_deref(),
+                state.hub_email.as_deref(),
+                notice,
+                &mut profile.settings.privacy_notice,
+            );
+        }
         if self.listed_for != state.hub_email && !self.hub.busy() {
             self.listed_for.clone_from(&state.hub_email);
             self.hub_profiles = None;
             self.hub_contests = None;
+            self.hub_privacy_notice = None;
             if state.hub_email.is_some() {
                 self.hub.list(ctx);
             }
@@ -371,7 +407,13 @@ impl Screen {
                 // The contests come next, for the contest field.
                 self.hub.contests(ctx);
             }
-            Outcome::Contests(contests) => self.hub_contests = Some(contests),
+            Outcome::Contests(contests) => {
+                self.hub_contests = Some(contests);
+                self.hub.privacy_notice(ctx);
+            }
+            Outcome::PrivacyNotice(Ok(notice)) => self.hub_privacy_notice = Some(notice),
+            // Plain and not written: the profile keeps what it had.
+            Outcome::PrivacyNotice(Err(why)) => self.failure = why,
             Outcome::Previewed(id, profile) => {
                 // The pop-up may be closed, or show another profile by now.
                 if let Some(preview) = &mut self.preview
@@ -1098,6 +1140,28 @@ impl Screen {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_hub_notice_is_applied_only_for_the_signed_in_account() {
+        let (me, other) = (Some("a@example.test"), Some("b@example.test"));
+        let run = |listed, notice: &HubNotice| {
+            let mut current = Some("old".to_owned());
+            apply_notice(listed, me, notice, &mut current);
+            current
+        };
+        assert_eq!(
+            run(me, &HubNotice::Saved("new".to_owned())).as_deref(),
+            Some("new")
+        );
+        assert_eq!(run(me, &HubNotice::NoneSaved), None);
+        // An older Hub must not wipe what the profile has.
+        assert_eq!(run(me, &HubNotice::Unknown).as_deref(), Some("old"));
+        // The answer belongs to another account: nothing is copied.
+        assert_eq!(
+            run(other, &HubNotice::Saved("new".to_owned())).as_deref(),
+            Some("old")
+        );
+    }
 
     #[test]
     fn the_preview_says_what_a_new_profile_leaves_empty() {
