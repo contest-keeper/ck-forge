@@ -386,6 +386,9 @@ mod enrolment {
             ("503 Service Unavailable", "{}"),
             ("200 OK", "{"),
             ("200 OK", "{}"),
+            ("200 OK", "null"),
+            ("200 OK", "[null]"),
+            ("200 OK", r#"{"data_recipient":64,"data_recipient":null}"#),
             ("200 OK", r#"{"data_recipient":64}"#),
             ("200 OK", r#"{"data_recipient":"invalid-recipient"}"#),
         ] {

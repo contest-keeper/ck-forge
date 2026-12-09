@@ -672,11 +672,12 @@ pub fn list_contests(hub: &str, session: &HubSession) -> Result<Vec<HubContest>,
     }
 }
 
+// Require the named field so a malformed response cannot silently disable encryption.
 #[derive(Deserialize)]
-struct HubDataRecipient {
-    // The Hub sends null explicitly so an unrelated response cannot silently disable encryption.
-    #[serde(deserialize_with = "Option::deserialize")]
-    data_recipient: Option<String>,
+#[serde(untagged)]
+enum HubDataRecipient {
+    Configured { data_recipient: String },
+    Unconfigured { data_recipient: () },
 }
 
 /// A successful lookup can return no recipient when the organization has no data key configured.
@@ -687,7 +688,7 @@ pub fn fetch_data_recipient(hub: &str, session: &HubSession) -> Result<Option<St
         .header(AUTHORIZATION, session.authorization()?)
         .call()
         .map_err(|e| unreachable_hub(base, &e))?;
-    let recipient: HubDataRecipient = match answer.status().as_u16() {
+    let response: HubDataRecipient = match answer.status().as_u16() {
         200 => answer
             .body_mut()
             .with_config()
@@ -707,7 +708,10 @@ pub fn fetch_data_recipient(hub: &str, session: &HubSession) -> Result<Option<St
         }
     };
     let probe = Settings {
-        data_recipient: recipient.data_recipient,
+        data_recipient: match response {
+            HubDataRecipient::Configured { data_recipient } => Some(data_recipient),
+            HubDataRecipient::Unconfigured { data_recipient: () } => None,
+        },
         ..Settings::default()
     };
     // An invalid recipient would leave recordings unreadable.
