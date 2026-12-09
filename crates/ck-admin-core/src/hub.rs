@@ -672,6 +672,65 @@ pub fn list_contests(hub: &str, session: &HubSession) -> Result<Vec<HubContest>,
     }
 }
 
+/// What the Hub keeps as the organization's privacy notice. Only `text` is read: the Hub's default
+/// texts are for the admin to look at and are never written to a stick.
+#[derive(Deserialize)]
+struct HubPrivacyNotice {
+    text: Option<String>,
+}
+
+/// The privacy notice the organization saved on the Hub, ready for `Settings.privacy_notice`.
+/// `None` when none is saved or this Hub does not know the route yet: the settings stay as they are.
+pub fn fetch_privacy_notice(hub: &str, session: &HubSession) -> Result<Option<String>, Error> {
+    let base = checked_base(hub)?;
+    let mut answer = agent()
+        .get(session.org_url(base, "/privacy-notice")?)
+        .header(AUTHORIZATION, session.authorization()?)
+        .call()
+        .map_err(|e| unreachable_hub(base, &e))?;
+    match answer.status().as_u16() {
+        200 => {
+            let saved: HubPrivacyNotice = answer
+                .body_mut()
+                .with_config()
+                .limit(64 * 1024)
+                .read_json()
+                .map_err(|e| Error::Hub(format!("The Hub returned an unreadable response: {e}")))?;
+            checked_privacy_notice(saved.text)
+        }
+        // An older Hub has no such route; that is "no notice", not a failure at every sign-in.
+        404 => Ok(None),
+        401 => Err(Error::SignedOut(
+            "Please sign in again to read the privacy notice.".into(),
+        )),
+        403 => Err(Error::Hub(
+            "This account is not permitted to read the privacy notice.".into(),
+        )),
+        status => Err(Error::Hub(format!(
+            "The Hub responded with {status} while reading the privacy notice."
+        ))),
+    }
+}
+
+/// Refuses a notice the stick would not accept. The notice is shown on the login screen, so one with
+/// control or direction characters must never be written; the protocol's own rule decides, not a copy.
+fn checked_privacy_notice(text: Option<String>) -> Result<Option<String>, Error> {
+    let Some(text) = text else { return Ok(None) };
+    let probe = Settings {
+        privacy_notice: Some(text.clone()),
+        ..Settings::default()
+    };
+    if probe
+        .validate()
+        .contains(&ck_protocol::Problem::PrivacyNoticeInvalid)
+    {
+        return Err(Error::Hub(
+            "The privacy notice saved on the Hub cannot go on a stick: it must be 1 to 2000 characters, with line breaks only. Please correct it on the Hub.".into(),
+        ));
+    }
+    Ok(Some(text))
+}
+
 /// Every stick of the organization the admin is signed in to.
 pub fn list_sticks(hub: &str, session: &HubSession) -> Result<Vec<HubStick>, Error> {
     let base = checked_base(hub)?;
@@ -1068,6 +1127,42 @@ fn safe_for_password(base: &str) -> bool {
 mod tests {
     use super::{HubSession, safe_for_password};
     use std::path::Path;
+
+    #[test]
+    fn a_saved_privacy_notice_is_used_and_a_default_never_is() {
+        let body =
+            r#"{"text":null,"defaults":{"en":"Default.","ro":"Implicit."},"max_chars":2000}"#;
+        let saved: super::HubPrivacyNotice = serde_json::from_str(body).unwrap();
+        assert_eq!(super::checked_privacy_notice(saved.text).unwrap(), None);
+        let own = "We record the screen.\nAsk us.".to_owned();
+        assert_eq!(
+            super::checked_privacy_notice(Some(own.clone())).unwrap(),
+            Some(own)
+        );
+        // Characters, not bytes: 2000 of these are 4000 bytes.
+        assert!(super::checked_privacy_notice(Some("\u{103}".repeat(2000))).is_ok());
+    }
+
+    #[test]
+    fn a_hostile_or_oversize_privacy_notice_is_refused() {
+        let too_long = "a".repeat(2001);
+        for bad in [
+            "",
+            "\r",
+            "a\tb",
+            "a\0b",
+            "\u{7f}",
+            "\u{85}",
+            "\u{1b}[31mred",
+            "\u{202e}txt",
+            "\u{2066}txt",
+            too_long.as_str(),
+        ] {
+            let refused = super::checked_privacy_notice(Some(bad.to_owned()));
+            assert!(refused.is_err(), "{bad:?}");
+        }
+        assert!(serde_json::from_str::<super::HubPrivacyNotice>(r#"{"text":5}"#).is_err());
+    }
 
     #[test]
     fn only_https_or_this_pc_may_get_a_password() {

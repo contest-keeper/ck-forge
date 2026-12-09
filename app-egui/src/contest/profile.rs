@@ -37,6 +37,8 @@ pub struct Screen {
     pub(super) hub_profiles: Option<Vec<ProfileSummary>>,
     /// The contests of the organization on the Hub, to choose from; none while signed out.
     pub(super) hub_contests: Option<Vec<ck_admin_core::HubContest>>,
+    /// The notice the organization saved on the Hub; none while signed out or when none is saved.
+    hub_privacy_notice: Option<String>,
     /// The profiles in the Forge folder, read again when the open profile or its file changes.
     local: Vec<Local>,
     local_key: Option<(u64, Option<PathBuf>, bool)>,
@@ -347,10 +349,17 @@ impl Screen {
             self.take(ctx, outcome, state);
         }
         self.follow(ctx, state);
+        // Only a notice the Hub saved is written, never a default; the Hub's text follows the Hub.
+        if let (Some(notice), Some(profile)) = (&self.hub_privacy_notice, &mut state.profile)
+            && profile.settings.privacy_notice.as_ref() != Some(notice)
+        {
+            profile.settings.privacy_notice = Some(notice.clone());
+        }
         if self.listed_for != state.hub_email && !self.hub.busy() {
             self.listed_for.clone_from(&state.hub_email);
             self.hub_profiles = None;
             self.hub_contests = None;
+            self.hub_privacy_notice = None;
             if state.hub_email.is_some() {
                 self.hub.list(ctx);
             }
@@ -371,7 +380,11 @@ impl Screen {
                 // The contests come next, for the contest field.
                 self.hub.contests(ctx);
             }
-            Outcome::Contests(contests) => self.hub_contests = Some(contests),
+            Outcome::Contests(contests) => {
+                self.hub_contests = Some(contests);
+                self.hub.privacy_notice(ctx);
+            }
+            Outcome::PrivacyNotice(notice) => self.hub_privacy_notice = notice,
             Outcome::Previewed(id, profile) => {
                 // The pop-up may be closed, or show another profile by now.
                 if let Some(preview) = &mut self.preview
