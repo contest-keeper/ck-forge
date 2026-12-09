@@ -79,6 +79,8 @@ grep -q "^xcrun stapler staple" "$log" || fail "the ticket was not stapled"
 # The image is public: the signing keychain and the decoded certificate must stay out of it.
 grep -q "^packed .*Keeper Forge.app" "$log" || fail "the packed folder was not listed (test is blind)"
 if grep -Eq "^packed .*(keychain|cert\.p12)" "$log"; then fail "the signing keychain or certificate is inside the disk image"; fi
+# A fixed password would let anyone open a keychain that was left behind.
+grep -Eq "^security create-keychain -p [0-9a-f]{32} " "$log" || fail "the keychain password is not random"
 grep -q "^security delete-keychain" "$log" || fail "the keychain was left behind"
 # The window (signed with its bundle) needs the Location entitlement under the hardened runtime; the tool does not.
 grep -q "^codesign .*--options runtime .*--entitlements .*forge.entitlements .*Keeper Forge.app$" "$log" ||
