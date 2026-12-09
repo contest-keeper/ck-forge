@@ -672,6 +672,60 @@ pub fn list_contests(hub: &str, session: &HubSession) -> Result<Vec<HubContest>,
     }
 }
 
+// Require the named field so a malformed response cannot silently disable encryption.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum HubDataRecipient {
+    Configured { data_recipient: String },
+    Unconfigured { data_recipient: () },
+}
+
+/// A successful lookup can return no recipient when the organization has no data key configured.
+pub fn fetch_data_recipient(hub: &str, session: &HubSession) -> Result<Option<String>, Error> {
+    let base = checked_base(hub)?;
+    let mut answer = agent()
+        .get(session.org_url(base, "/data-recipient")?)
+        .header(AUTHORIZATION, session.authorization()?)
+        .call()
+        .map_err(|e| unreachable_hub(base, &e))?;
+    let response: HubDataRecipient = match answer.status().as_u16() {
+        200 => answer
+            .body_mut()
+            .with_config()
+            .limit(4096)
+            .read_json()
+            .map_err(|_| Error::Hub("The Hub returned an unreadable data recipient.".into()))?,
+        401 => return Err(Error::SignedOut("Please sign in to the Hub again.".into())),
+        403 => {
+            return Err(Error::Hub(
+                "This account is not permitted to read the organization's data recipient.".into(),
+            ));
+        }
+        status => {
+            return Err(Error::Hub(format!(
+                "The Hub responded with {status} while reading the organization's data recipient."
+            )));
+        }
+    };
+    let probe = Settings {
+        data_recipient: match response {
+            HubDataRecipient::Configured { data_recipient } => Some(data_recipient),
+            HubDataRecipient::Unconfigured { data_recipient: () } => None,
+        },
+        ..Settings::default()
+    };
+    // An invalid recipient would leave recordings unreadable.
+    if probe
+        .validate()
+        .contains(&ck_protocol::Problem::DataRecipientInvalid)
+    {
+        return Err(Error::Hub(
+            "The Hub returned an invalid data recipient.".into(),
+        ));
+    }
+    Ok(probe.data_recipient)
+}
+
 /// What the Hub keeps as the organization's privacy notice. Only `text` is read: the Hub's default
 /// texts are for the admin to look at and are never written to a stick.
 #[derive(Deserialize)]
