@@ -100,9 +100,11 @@ identity=
 if [[ -n "${CK_APPLE_CERT_P12_BASE64:-}" && -n "${CK_APPLE_CERT_PASSWORD:-}" && -n "${CK_APPLE_ID:-}" &&
   -n "${CK_APPLE_TEAM_ID:-}" && -n "${CK_APPLE_APP_PASSWORD:-}" ]]; then
   keychain="$keys/ck.keychain"
-  base64 --decode <<<"$CK_APPLE_CERT_P12_BASE64" > "$keys/cert.p12"
-  # Random per run, so a leftover keychain cannot be opened with a known password.
+  # Random per run, so a leftover keychain cannot be opened with a known password. Made before the
+  # certificate is written, so a missing openssl stops the script with no key on disk.
+  # shortcut: security takes the password only as an argument, so ps shows it for the length of the run.
   kcpass=$(openssl rand -hex 16)
+  base64 --decode <<<"$CK_APPLE_CERT_P12_BASE64" > "$keys/cert.p12"
   security create-keychain -p "$kcpass" "$keychain"
   security set-keychain-settings "$keychain"
   security unlock-keychain -p "$kcpass" "$keychain"

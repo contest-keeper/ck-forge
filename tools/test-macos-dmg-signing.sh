@@ -22,7 +22,7 @@ case "$tool" in
   hdiutil)
     prev=
     for arg in "\$@"; do
-      [[ \$prev == -srcfolder ]] && find "\$arg" | sed 's/^/packed /' >> "$log"
+      [[ \$prev == -srcfolder ]] && (cd "\$arg" && find .) | sed 's/^/packed /' >> "$log"
       prev=\$arg
     done
     touch "\${@: -1}" ;;
@@ -80,7 +80,10 @@ grep -q "^xcrun stapler staple" "$log" || fail "the ticket was not stapled"
 grep -q "^packed .*Keeper Forge.app" "$log" || fail "the packed folder was not listed (test is blind)"
 if grep -Eq "^packed .*(keychain|cert\.p12)" "$log"; then fail "the signing keychain or certificate is inside the disk image"; fi
 # A fixed password would let anyone open a keychain that was left behind.
-grep -Eq "^security create-keychain -p [0-9a-f]{32} " "$log" || fail "the keychain password is not random"
+password=$(sed -n 's/^security create-keychain -p \([0-9a-f]\{32\}\) .*/\1/p' "$log")
+[[ -n $password ]] || fail "the keychain password is not 32 random hex characters"
+grep -q "^security unlock-keychain -p $password " "$log" || fail "unlock-keychain got another password than create-keychain"
+grep -q "^security set-key-partition-list .* -k $password " "$log" || fail "set-key-partition-list got another password than create-keychain"
 grep -q "^security delete-keychain" "$log" || fail "the keychain was left behind"
 # The window (signed with its bundle) needs the Location entitlement under the hardened runtime; the tool does not.
 grep -q "^codesign .*--options runtime .*--entitlements .*forge.entitlements .*Keeper Forge.app$" "$log" ||
