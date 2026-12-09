@@ -100,12 +100,16 @@ identity=
 if [[ -n "${CK_APPLE_CERT_P12_BASE64:-}" && -n "${CK_APPLE_CERT_PASSWORD:-}" && -n "${CK_APPLE_ID:-}" &&
   -n "${CK_APPLE_TEAM_ID:-}" && -n "${CK_APPLE_APP_PASSWORD:-}" ]]; then
   keychain="$keys/ck.keychain"
+  # Random per run, so a leftover keychain cannot be opened with a known password. Made before the
+  # certificate is written, so a missing openssl stops the script with no key on disk.
+  # shortcut: security takes the password only as an argument, so ps shows it for the length of the run.
+  kcpass=$(openssl rand -hex 16)
   base64 --decode <<<"$CK_APPLE_CERT_P12_BASE64" > "$keys/cert.p12"
-  security create-keychain -p ck "$keychain"
+  security create-keychain -p "$kcpass" "$keychain"
   security set-keychain-settings "$keychain"
-  security unlock-keychain -p ck "$keychain"
+  security unlock-keychain -p "$kcpass" "$keychain"
   security import "$keys/cert.p12" -P "$CK_APPLE_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
-  security set-key-partition-list -S apple-tool:,apple: -s -k ck "$keychain" >/dev/null
+  security set-key-partition-list -S apple-tool:,apple: -s -k "$kcpass" "$keychain" >/dev/null
   # Put the new keychain first and keep the others: the list is not restored afterwards.
   chain=("$keychain")
   while IFS= read -r known; do chain+=("$known"); done < <(security list-keychains -d user | sed 's/^ *"//; s/"$//')

@@ -18,7 +18,14 @@ for tool in sips iconutil lipo codesign security xcrun hdiutil ln; do
 echo "$tool \$*" >> "$log"
 case "$tool" in
   lipo) touch "\$3" ;;
-  hdiutil) touch "\${@: -1}" ;;
+  # The files of the folder that becomes the image are written down, to check no key goes into it.
+  hdiutil)
+    prev=
+    for arg in "\$@"; do
+      [[ \$prev == -srcfolder ]] && (cd "\$arg" && find .) | sed 's/^/packed /' >> "$log"
+      prev=\$arg
+    done
+    touch "\${@: -1}" ;;
   # The entitlements file is a temp file the script deletes, so its content is written down at signing time.
   codesign)
     prev=
@@ -26,7 +33,9 @@ case "$tool" in
       [[ \$prev == --entitlements ]] && echo "entitlements \$(tr -d ' \\n' < "\$arg")" >> "$log"
       prev=\$arg
     done ;;
-  security) [[ \$1 == find-identity ]] && echo '  1) AB12 "Developer ID Application: Example (TEAM1)"' || true ;;
+  # The real tool writes the keychain file; so does the stub, to see where it lands.
+  security) [[ \$1 == create-keychain ]] && touch "\${@: -1}"
+    [[ \$1 == find-identity ]] && echo '  1) AB12 "Developer ID Application: Example (TEAM1)"' || true ;;
 esac
 STUB
   chmod +x "$bin/$tool"
@@ -67,6 +76,14 @@ credentials="CK_APPLE_CERT_P12_BASE64 CK_APPLE_CERT_PASSWORD CK_APPLE_ID CK_APPL
 run "$credentials"
 grep -q "^xcrun notarytool submit" "$log" || fail "the image was not notarized"
 grep -q "^xcrun stapler staple" "$log" || fail "the ticket was not stapled"
+# The image is public: the signing keychain and the decoded certificate must stay out of it.
+grep -q "^packed .*Keeper Forge.app" "$log" || fail "the packed folder was not listed (test is blind)"
+if grep -Eq "^packed .*(keychain|cert\.p12)" "$log"; then fail "the signing keychain or certificate is inside the disk image"; fi
+# A fixed password would let anyone open a keychain that was left behind.
+password=$(sed -n 's/^security create-keychain -p \([0-9a-f]\{32\}\) .*/\1/p' "$log")
+[[ -n $password ]] || fail "the keychain password is not 32 random hex characters"
+grep -q "^security unlock-keychain -p $password " "$log" || fail "unlock-keychain got another password than create-keychain"
+grep -q "^security set-key-partition-list .* -k $password " "$log" || fail "set-key-partition-list got another password than create-keychain"
 grep -q "^security delete-keychain" "$log" || fail "the keychain was left behind"
 # The window (signed with its bundle) needs the Location entitlement under the hardened runtime; the tool does not.
 grep -q "^codesign .*--options runtime .*--entitlements .*forge.entitlements .*Keeper Forge.app$" "$log" ||
