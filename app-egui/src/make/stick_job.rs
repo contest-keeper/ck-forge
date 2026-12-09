@@ -13,9 +13,9 @@ use std::time::{Duration, Instant};
 
 use ck_admin_core::{
     EnrolmentBuild, Error as AdminError, HUB_URL, HardwareId, HubSession, Profile, Registry,
-    SignSettings, StickFiles, Wallpaper, build_enrolment_image, enrolment_config_sha256, folder_of,
-    local_now, mint_enrolment_code, record_config_hash, record_stick_write,
-    retire_stick_credential, sign_settings, sync_wifi_password, vault,
+    SignSettings, StickFiles, Wallpaper, build_enrolment_image, enrolment_config_sha256,
+    fetch_data_recipient, folder_of, local_now, mint_enrolment_code, record_config_hash,
+    record_stick_write, retire_stick_credential, sign_settings, sync_wifi_password, vault,
 };
 use ck_protocol::{StickId, WifiPassword};
 use serde::Deserialize;
@@ -381,6 +381,11 @@ fn each_image(
             )
             .map_err(|e| e.to_string())?;
             log_files(&files);
+            if let Some(session) = session {
+                profile.settings.data_recipient =
+                    vault::forget_ended(session, fetch_data_recipient(HUB_URL, session))
+                        .map_err(|e| e.to_string())?;
+            }
             keep_wifi_password_in_hub(session, &mut profile, request.wifi_password.as_ref());
             snapshot = Some(Snapshot {
                 profile,

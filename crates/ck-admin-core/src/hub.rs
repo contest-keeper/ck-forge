@@ -672,6 +672,56 @@ pub fn list_contests(hub: &str, session: &HubSession) -> Result<Vec<HubContest>,
     }
 }
 
+#[derive(Deserialize)]
+struct HubDataRecipient {
+    // The Hub sends null explicitly so an unrelated response cannot silently disable encryption.
+    #[serde(deserialize_with = "Option::deserialize")]
+    data_recipient: Option<String>,
+}
+
+/// A successful lookup can return no recipient when the organization has no data key configured.
+pub fn fetch_data_recipient(hub: &str, session: &HubSession) -> Result<Option<String>, Error> {
+    let base = checked_base(hub)?;
+    let mut answer = agent()
+        .get(session.org_url(base, "/data-recipient")?)
+        .header(AUTHORIZATION, session.authorization()?)
+        .call()
+        .map_err(|e| unreachable_hub(base, &e))?;
+    let recipient: HubDataRecipient = match answer.status().as_u16() {
+        200 => answer
+            .body_mut()
+            .with_config()
+            .limit(4096)
+            .read_json()
+            .map_err(|_| Error::Hub("The Hub returned an unreadable data recipient.".into()))?,
+        401 => return Err(Error::SignedOut("Please sign in to the Hub again.".into())),
+        403 => {
+            return Err(Error::Hub(
+                "This account is not permitted to read the organization's data recipient.".into(),
+            ));
+        }
+        status => {
+            return Err(Error::Hub(format!(
+                "The Hub responded with {status} while reading the organization's data recipient."
+            )));
+        }
+    };
+    let probe = Settings {
+        data_recipient: recipient.data_recipient,
+        ..Settings::default()
+    };
+    // An invalid recipient would leave recordings unreadable.
+    if probe
+        .validate()
+        .contains(&ck_protocol::Problem::DataRecipientInvalid)
+    {
+        return Err(Error::Hub(
+            "The Hub returned an invalid data recipient.".into(),
+        ));
+    }
+    Ok(probe.data_recipient)
+}
+
 /// What the Hub keeps as the organization's privacy notice. Only `text` is read: the Hub's default
 /// texts are for the admin to look at and are never written to a stick.
 #[derive(Deserialize)]

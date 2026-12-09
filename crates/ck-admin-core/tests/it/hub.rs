@@ -271,10 +271,10 @@ mod hub_images {
 
 mod enrolment {
     use ck_admin_core::{
-        CredentialScope, HardwareId, HubSession, mint_enrolment_code, push_registry_signed_in,
-        record_config_hash, sign_settings,
+        CredentialScope, Error, HardwareId, HubSession, fetch_data_recipient, mint_enrolment_code,
+        push_registry_signed_in, record_config_hash, sign_settings,
     };
-    use ck_protocol::Settings;
+    use ck_protocol::{EnrolmentCode, EnrolmentConfig, Settings};
     use serde_json::{Value, json};
     use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
@@ -324,6 +324,81 @@ mod enrolment {
             bytes, settings,
             "the Hub gets exactly the bytes that will be written"
         );
+    }
+
+    #[test]
+    fn the_org_recipient_goes_in_the_signed_bytes_only_when_configured() {
+        let recipient = "age15feryxhrdz9m6y09mr8wrerwzgj6f8ntxvhxyrdlm5aahn0t09nl4ujy86";
+        let config = EnrolmentConfig::new(
+            ck_protocol::StickId::parse("12345678-1234-1234-1234-1234567890ab").expect("stick ID"),
+            "2026-11-10T15:22".parse().expect("time"),
+            Some(1),
+            EnrolmentCode::parse("ABCD-EFGH-JKLM-NPQR-STUV").expect("code"),
+            Settings::default(),
+        );
+        let legacy = serde_json::to_vec_pretty(&config).expect("legacy settings");
+        for expected in [Some(recipient), None] {
+            let (hub, requests) = fake_hub(vec![
+                me(),
+                reply(
+                    "200 OK",
+                    "",
+                    &json!({"data_recipient": expected}).to_string(),
+                ),
+                reply("200 OK", "", r#"{"signature":"fixture-signature"}"#),
+            ]);
+            let session = session();
+            let mut config = config.clone();
+            config.settings.data_recipient =
+                fetch_data_recipient(&hub, &session).expect("recipient lookup");
+            let bytes = serde_json::to_vec_pretty(&config).expect("settings");
+            sign_settings(&hub, &session, &bytes).expect("signed");
+            let requests = requests.join().expect("Hub requests");
+            assert!(requests[1].starts_with("GET /api/v1/orgs/acm/data-recipient HTTP/1.1\r\n"));
+            assert!(
+                requests[1]
+                    .to_ascii_lowercase()
+                    .contains("authorization: bearer fixture-admin-session")
+            );
+            let (_, body) = requests[2].split_once("\r\n\r\n").expect("HTTP request");
+            let body: Value = serde_json::from_str(body).expect("request");
+            let signed = base64::Engine::decode(
+                &base64::engine::general_purpose::STANDARD,
+                body["config"].as_str().expect("base64"),
+            )
+            .expect("signed settings bytes");
+            if let Some(expected) = expected {
+                let payload: Value = serde_json::from_slice(&signed).expect("signed settings");
+                assert_eq!(payload["data_recipient"], expected);
+            } else {
+                assert_eq!(signed, legacy);
+                assert!(!String::from_utf8_lossy(&signed).contains("data_recipient"));
+            }
+        }
+    }
+
+    #[test]
+    fn an_unavailable_or_invalid_org_recipient_is_refused() {
+        for (status, body) in [
+            ("401 Unauthorized", "{}"),
+            ("403 Forbidden", "{}"),
+            ("404 Not Found", "{}"),
+            ("503 Service Unavailable", "{}"),
+            ("200 OK", "{"),
+            ("200 OK", "{}"),
+            ("200 OK", r#"{"data_recipient":64}"#),
+            ("200 OK", r#"{"data_recipient":"invalid-recipient"}"#),
+        ] {
+            let (hub, requests) = fake_hub(vec![me(), reply(status, "", body)]);
+            let error = fetch_data_recipient(&hub, &session()).expect_err("recipient refused");
+            if status == "401 Unauthorized" {
+                assert!(matches!(error, Error::SignedOut(_)));
+            } else {
+                assert!(matches!(error, Error::Hub(_)));
+            }
+            assert!(!error.to_string().contains("invalid-recipient"));
+            requests.join().expect("Hub requests");
+        }
     }
 
     // The password typed on the Network card goes to the Hub with the profile and nowhere else: the file stays free of it.
