@@ -1467,7 +1467,8 @@ mod tests {
         let folder = tempfile::tempdir().expect("folder");
         let path = folder.path().join("profile.json");
         let mut profile = Profile::template();
-        profile.settings.data_recipient = Some("recipient-from-an-old-session".to_owned());
+        profile.settings.data_recipient =
+            Some("age15feryxhrdz9m6y09mr8wrerwzgj6f8ntxvhxyrdlm5aahn0t09nl4ujy86".to_owned());
         profile.save(&path).expect("saved");
         let request = Request {
             base: PathBuf::from("no-such-base.img"),
