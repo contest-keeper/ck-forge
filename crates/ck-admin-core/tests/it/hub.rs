@@ -135,6 +135,19 @@ mod contest_docs {
         let mut profile = profile();
         profile.name = "Cup Final".into();
         profile.settings.contest.name.clear();
+        // A cache file nobody has used for months goes; the image next to it is new and stays.
+        let stale = dir.path().join("a".repeat(64));
+        std::fs::write(&stale, b"old").expect("stale file");
+        std::fs::File::options()
+            .write(true)
+            .open(&stale)
+            .and_then(|file| {
+                file.set_modified(
+                    std::time::SystemTime::now() - std::time::Duration::from_hours(1440),
+                )
+            })
+            .expect("old mtime");
+        let mut reports = Vec::new();
         let docs = StickDocs::prepare(
             &hub,
             &session(),
@@ -144,8 +157,13 @@ mod contest_docs {
             dir.path(),
             &AtomicBool::new(false),
             false,
+            &mut |done, total| reports.push((done, total)),
         )
         .expect("prepare notes");
+        let size = TEXT.len() as u64;
+        assert_eq!(reports.last(), Some(&(size, size)));
+        assert!(reports.iter().all(|&(done, total)| done <= total));
+        assert!(!stale.exists() && image.exists());
         docs.write_to(&image, &AtomicBool::new(false))
             .expect("write selected documents");
         let entries = &profile.settings.files;
@@ -198,6 +216,7 @@ mod contest_docs {
             dir.path(),
             &AtomicBool::new(false),
             false,
+            &mut |_, _| {},
         );
         assert!(
             result
@@ -257,6 +276,7 @@ mod contest_docs {
             dir.path(),
             &AtomicBool::new(false),
             false,
+            &mut |_, _| {},
         )
         .expect("prepare cppreference");
         assert_eq!(std::fs::read(&cached).expect("repaired cache"), archive);
@@ -288,6 +308,7 @@ mod contest_docs {
             dir.path(),
             &AtomicBool::new(false),
             false,
+            &mut |_, _| {},
         )
         .expect("use the cache");
         assert_eq!(second.settings.docs, first.settings.docs);
@@ -313,6 +334,7 @@ mod contest_docs {
             dir.path(),
             &AtomicBool::new(false),
             false,
+            &mut |_, _| {},
         );
         assert!(
             result
@@ -351,6 +373,7 @@ mod contest_docs {
             dir.path(),
             &AtomicBool::new(false),
             false,
+            &mut |_, _| {},
         );
         assert!(
             result
@@ -379,6 +402,7 @@ mod contest_docs {
                 dir.path(),
                 &AtomicBool::new(false),
                 allow,
+                &mut |_, _| {},
             );
             assert_eq!(result.is_ok(), ok);
             if !ok {
@@ -409,6 +433,7 @@ mod contest_docs {
             dir.path(),
             &AtomicBool::new(false),
             false,
+            &mut |_, _| {},
         );
         assert!(
             result

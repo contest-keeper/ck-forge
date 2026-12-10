@@ -31,9 +31,14 @@ pub enum Event {
     Done(Result<String, String>),
 }
 
+/// The phase that tells the size of the contest documents each stick carries.
+pub const DOCUMENTS: &str = "documents";
+/// The phase while the contest documents are downloaded from the Hub.
+pub const DOCUMENTS_DOWNLOAD: &str = "documents-download";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Progress {
-    /// `building`, `writing` or `checking`.
+    /// `building`, `writing` or `checking`, or one of the documents phases.
     pub phase: &'static str,
     pub done: u64,
     pub total: u64,
@@ -318,21 +323,28 @@ fn build_images(
     } else {
         hardware_of(&request.disks)
     };
-    each_image(request, session, cancel, work, |index, settings, image| {
-        let docs = settings.docs.total_bytes();
-        if index == 0 && docs > 0 {
-            report(Progress {
-                phase: "documents",
-                done: docs,
-                total: docs,
-                checked: 0,
-            });
-        }
-        let disk = hardware.get(index).and_then(Option::as_ref);
-        let stick = build_stick(request, session, settings, image, disk, cancel, report)?;
-        made.push(stick);
-        Ok(())
-    })
+    each_image(
+        request,
+        session,
+        cancel,
+        work,
+        report,
+        |index, settings, image| {
+            let docs = settings.docs.total_bytes();
+            if index == 0 && docs > 0 {
+                report(Progress {
+                    phase: DOCUMENTS,
+                    done: docs,
+                    total: docs,
+                    checked: 0,
+                });
+            }
+            let disk = hardware.get(index).and_then(Option::as_ref);
+            let stick = build_stick(request, session, settings, image, disk, cancel, report)?;
+            made.push(stick);
+            Ok(())
+        },
+    )
 }
 
 /// Stores a typed Wi-Fi password in the Hub, or takes the one it kept, so the admin types it once.
@@ -374,6 +386,7 @@ fn each_image(
     session: Option<&HubSession>,
     cancel: &AtomicBool,
     work: &Path,
+    report: &dyn Fn(Progress),
     mut build: impl FnMut(usize, &Snapshot, &Path) -> Result<(), String>,
 ) -> Result<Vec<PathBuf>, String> {
     let mut snapshot = None;
@@ -402,6 +415,7 @@ fn each_image(
             .map_err(|e| e.to_string())?;
             log_files(&files);
             let docs = if let Some(session) = session {
+                let mut last_step = 0;
                 step(
                     "image: fetching the data recipient and the contest documents (a first download can take minutes)",
                 );
@@ -420,6 +434,19 @@ fn each_image(
                         &default_cache().join("docs"),
                         cancel,
                         request.allow_no_docs,
+                        &mut |done, total| {
+                            // The progress line moves in steps, not once per read.
+                            let step = done / DOWNLOAD_STEP;
+                            if done == total || step > last_step {
+                                last_step = step;
+                                report(Progress {
+                                    phase: DOCUMENTS_DOWNLOAD,
+                                    done,
+                                    total,
+                                    checked: 0,
+                                });
+                            }
+                        },
                     ),
                 )
                 .map_err(|e| e.to_string())?
@@ -454,6 +481,9 @@ fn each_image(
     }
     Ok(images)
 }
+
+/// Download progress is reported once per this many bytes.
+const DOWNLOAD_STEP: u64 = 1024 * 1024;
 
 const NOT_SIGNED_IN: &str =
     "Please sign in to the Hub so the stick gets the organisation's encryption key.";
@@ -1420,6 +1450,7 @@ mod tests {
             None,
             &AtomicBool::new(false),
             folder.path(),
+            &|_| {},
             |_, snapshot, _| {
                 seen.push(snapshot.profile.name.clone());
                 "after".clone_into(&mut profile.name);
@@ -1429,6 +1460,40 @@ mod tests {
         .expect("images");
         assert_eq!(seen, ["before", "before"]);
         assert_eq!(images.len(), 2);
+    }
+
+    #[test]
+    fn without_a_hub_session_the_profiles_data_recipient_is_not_written() {
+        let folder = tempfile::tempdir().expect("folder");
+        let path = folder.path().join("profile.json");
+        let mut profile = Profile::template();
+        profile.settings.data_recipient =
+            Some("age15feryxhrdz9m6y09mr8wrerwzgj6f8ntxvhxyrdlm5aahn0t09nl4ujy86".to_owned());
+        profile.save(&path).expect("saved");
+        let request = Request {
+            base: PathBuf::from("no-such-base.img"),
+            profile: path,
+            disks: vec![98],
+            confirmed: Vec::new(),
+            to_file: None,
+            allow_virtual: false,
+            allow_no_docs: false,
+            wifi_password: None,
+        };
+        let mut recipients = Vec::new();
+        each_image(
+            &request,
+            None,
+            &AtomicBool::new(false),
+            folder.path(),
+            &|_| {},
+            |_, snapshot, _| {
+                recipients.push(snapshot.profile.settings.data_recipient.clone());
+                Ok(())
+            },
+        )
+        .expect("images");
+        assert_eq!(recipients, [None]);
     }
 
     #[test]

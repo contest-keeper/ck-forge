@@ -5,7 +5,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use ck_image::{find_config, read_config_file, read_partitions};
 use ck_protocol::{
@@ -18,15 +18,17 @@ use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
-use ureq::http::header::{ACCEPT_ENCODING, AUTHORIZATION, CONTENT_ENCODING, LOCATION};
+use ureq::http::header::{ACCEPT_ENCODING, CONTENT_ENCODING, LOCATION};
 use ureq::http::{Response, StatusCode, Uri};
 
-use crate::hub::{HubSession, agent, checked_base};
-use crate::hub_images::valid_download_location;
+use crate::hub::{HubSession, checked_base};
+use crate::hub_images::{hub_get, hub_status, valid_download_location};
 use crate::stick_files::{PARTITION_RESERVE, megabytes};
 use crate::{Error, Profile};
 
 const DOCS_MARKER: &str = "ck-docs-v1";
+const DOCS_ACTION: &str = "prepare contest documents";
+const CACHE_KEEP: Duration = Duration::from_hours(30 * 24);
 const MAX_PICKS_BYTES: u64 = 64 * 1024;
 const PATH_SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'-')
@@ -90,6 +92,7 @@ impl StickDocs {
         cache: &Path,
         cancel: &AtomicBool,
         allow_missing: bool,
+        progress: &mut dyn FnMut(u64, u64),
     ) -> Result<Self, Error> {
         let hub = checked_base(hub)?;
         let settings = profile.stick_settings();
@@ -134,8 +137,18 @@ impl StickDocs {
         let mut docs = Self::default();
         let mut packages = Vec::new();
         let mut allocated = 0;
+        prune_cache(
+            cache,
+            &picks.iter().map(|pick| pick.sha256.as_str()).collect(),
+        );
+        let total = picks.iter().map(|pick| pick.size).sum();
+        let mut before = 0;
         for pick in picks {
-            let input = open_download(hub, session, &pick, cache, cancel)?;
+            let input = open_download(hub, session, &pick, cache, cancel, &mut |done| {
+                progress((before + done).min(total), total);
+            })?;
+            before += pick.size;
+            progress(before, total);
             let (archive, size, sha256) = prepare_archive(input, &pick, cache, cancel)?;
             allocated += allocated_bytes(size, cluster);
             // Stop before downloading more once the selection cannot fit.
@@ -211,12 +224,14 @@ impl StickDocs {
 }
 
 fn list_picks(hub: &str, session: &HubSession, url: &str) -> Result<Option<Vec<Pick>>, Error> {
-    let answer = hub_get(session, url)?;
-    if answer.status() == StatusCode::NOT_FOUND {
-        return Ok(None);
-    }
-    check_status(&answer)?;
     let invalid = || Error::Hub("The Hub returned an invalid list of contest documents.".into());
+    let root = url.strip_prefix(hub).ok_or_else(invalid)?;
+    let answer = hub_get(hub, session, root)?;
+    match answer.status() {
+        StatusCode::OK => {}
+        StatusCode::NOT_FOUND => return Ok(None),
+        status => return Err(hub_status(status, DOCS_ACTION)),
+    }
     let mut bytes = Vec::new();
     answer
         .into_body()
@@ -228,7 +243,6 @@ fn list_picks(hub: &str, session: &HubSession, url: &str) -> Result<Option<Vec<P
         return Err(invalid());
     }
     let picks: Picks = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
-    let root = url.strip_prefix(hub).ok_or_else(invalid)?;
     let mut ids = HashSet::new();
     if picks.packages.len() > MAX_DOC_PACKAGES {
         return Err(invalid());
@@ -247,31 +261,6 @@ fn list_picks(hub: &str, session: &HubSession, url: &str) -> Result<Option<Vec<P
         }
     }
     Ok(Some(picks.packages))
-}
-
-fn hub_get(session: &HubSession, url: &str) -> Result<Response<ureq::Body>, Error> {
-    agent()
-        .get(url)
-        .header(AUTHORIZATION, session.authorization()?)
-        .header(ACCEPT_ENCODING, "identity")
-        .call()
-        .map_err(|_| Error::Hub("The Hub could not be reached to load contest documents.".into()))
-}
-
-fn check_status(answer: &Response<ureq::Body>) -> Result<(), Error> {
-    match answer.status() {
-        StatusCode::OK => Ok(()),
-        StatusCode::UNAUTHORIZED => {
-            Err(Error::SignedOut("Please sign in to the Hub again.".into()))
-        }
-        StatusCode::FORBIDDEN => Err(Error::Hub(
-            "This account is not permitted to prepare contest documents.".into(),
-        )),
-        other => Err(Error::Hub(format!(
-            "The document request returned HTTP {}.",
-            other.as_u16()
-        ))),
-    }
 }
 
 fn storage_get(hub: &str, answer: &Response<ureq::Body>) -> Result<Response<ureq::Body>, Error> {
@@ -317,12 +306,18 @@ fn open_download(
     pick: &Pick,
     cache: &Path,
     cancel: &AtomicBool,
+    tick: &mut dyn FnMut(u64),
 ) -> Result<File, Error> {
     let path = cache.join(&pick.sha256);
     if fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file())
         && let Ok(mut file) = File::open(&path)
         && checked_transfer(&mut file, io::sink(), pick, cancel).is_ok()
     {
+        // A file in use stays young, so pruning counts from the last use.
+        let _ = File::options()
+            .write(true)
+            .open(&path)
+            .and_then(|touch| touch.set_modified(SystemTime::now()));
         return Ok(file);
     }
     if cancel.load(Ordering::Relaxed) {
@@ -330,12 +325,11 @@ fn open_download(
             "The document preparation was cancelled.".into(),
         ));
     }
-    let answer = hub_get(session, &format!("{hub}{}", pick.url))?;
-    let answer = if answer.status() == StatusCode::FOUND {
-        storage_get(hub, &answer)?
-    } else {
-        check_status(&answer)?;
-        answer
+    let answer = hub_get(hub, session, &pick.url)?;
+    let answer = match answer.status() {
+        StatusCode::FOUND => storage_get(hub, &answer)?,
+        StatusCode::OK => answer,
+        status => return Err(hub_status(status, DOCS_ACTION)),
     };
     if answer
         .headers()
@@ -350,7 +344,12 @@ fn open_download(
     }
     let mut archive =
         NamedTempFile::new_in(cache).map_err(|e| Error::io("creating a temporary download", e))?;
-    checked_transfer(answer.into_body().into_reader(), &mut archive, pick, cancel)?;
+    let body = Counting {
+        input: answer.into_body().into_reader(),
+        done: 0,
+        tick,
+    };
+    checked_transfer(body, &mut archive, pick, cancel)?;
     // A concurrent batch may already have this digest. Keep this verified handle even if the
     // path exists, without replacing the other file.
     match archive.persist_noclobber(&path) {
@@ -442,6 +441,76 @@ impl<R: Read> Read for DocumentReader<'_, R> {
     }
 }
 
+struct HashingWriter<W> {
+    out: W,
+    length: u64,
+    hash: Sha256,
+}
+
+impl<W> HashingWriter<W> {
+    fn new(out: W) -> Self {
+        Self {
+            out,
+            length: 0,
+            hash: Sha256::new(),
+        }
+    }
+
+    fn result(self) -> (u64, String) {
+        (self.length, hex::encode(self.hash.finalize()))
+    }
+}
+
+impl<W: Write> Write for HashingWriter<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let size = self.out.write(buf)?;
+        self.length += size as u64;
+        self.hash.update(&buf[..size]);
+        Ok(size)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.out.flush()
+    }
+}
+
+/// Reports how many bytes have been read so far.
+struct Counting<'a, R> {
+    input: R,
+    done: u64,
+    tick: &'a mut dyn FnMut(u64),
+}
+
+impl<R: Read> Read for Counting<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let size = self.input.read(buf)?;
+        self.done += size as u64;
+        (self.tick)(self.done);
+        Ok(size)
+    }
+}
+
+/// Removes cache files not used for `CACHE_KEEP` that no pick of this batch needs. Best effort:
+/// a file another batch has open stays readable on unix and refuses deletion on Windows.
+fn prune_cache(cache: &Path, keep: &HashSet<&str>) {
+    let Ok(entries) = fs::read_dir(cache) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let old = entry
+            .metadata()
+            .ok()
+            .filter(fs::Metadata::is_file)
+            .and_then(|meta| meta.modified().ok())
+            .is_some_and(|time| time.elapsed().is_ok_and(|age| age > CACHE_KEEP));
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if old && is_valid_sha256(&name) && !keep.contains(name.as_ref()) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
 fn prepare_archive(
     mut input: File,
     pick: &Pick,
@@ -462,7 +531,8 @@ fn prepare_archive(
     }
     let make = |e| Error::io("packaging a standalone document", e);
     let mut archive = tempfile::tempfile_in(cache).map_err(make)?;
-    let encoder = zstd::stream::write::Encoder::new(&mut archive, 3).map_err(make)?;
+    let encoder =
+        zstd::stream::write::Encoder::new(HashingWriter::new(&mut archive), 3).map_err(make)?;
     let mut tar = tar::Builder::new(encoder);
     let mut header = tar::Header::new_gnu();
     header.set_entry_type(tar::EntryType::Regular);
@@ -475,18 +545,19 @@ fn prepare_archive(
     if length != pick.size || digest != pick.sha256 {
         return Err(invalid_download());
     }
-    tar.into_inner().map_err(make)?.finish().map_err(make)?;
-    let size = archive.metadata().map_err(make)?.len();
+    // Hashed while it is written: no second pass over the packaged archive.
+    let (size, digest) = tar
+        .into_inner()
+        .map_err(make)?
+        .finish()
+        .map_err(make)?
+        .result();
     if size > MAX_DOCS_ARCHIVE_BYTES {
         return Err(Error::Files(
             "A packaged document exceeds the 512 MiB archive limit.".into(),
         ));
     }
     archive.rewind().map_err(make)?;
-    let (read, digest) = transfer(&mut archive, io::sink(), size, cancel)?;
-    if read != size {
-        return Err(invalid_download());
-    }
     Ok((archive, size, digest))
 }
 
