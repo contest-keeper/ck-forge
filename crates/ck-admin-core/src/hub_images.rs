@@ -77,7 +77,7 @@ pub fn list_hub_images(hub: &str, session: &HubSession) -> Result<Vec<HubImage>,
         StatusCode::NOT_FOUND | StatusCode::SERVICE_UNAVAILABLE => {
             return Err(Error::Hub("The Hub image catalogue is unavailable.".into()));
         }
-        status => return Err(hub_status(status)),
+        status => return Err(hub_status(status, "download Keeper OS images")),
     }
     let unreadable = || Error::Hub("The Hub returned an invalid image catalogue.".into());
     let mut bytes = Vec::new();
@@ -128,7 +128,7 @@ pub fn prepare_hub_image_download(
         .ok_or_else(|| Error::Hub("The selected image is no longer listed by the Hub.".into()))?;
     let answer = hub_get(hub, session, &image.url)?;
     if answer.status() != StatusCode::FOUND {
-        return Err(hub_status(answer.status()));
+        return Err(hub_status(answer.status(), "download Keeper OS images"));
     }
     let invalid = || Error::Hub("The Hub returned an invalid image download link.".into());
     let location = answer
@@ -156,25 +156,30 @@ pub(crate) fn valid_download_location(hub: &str, location: &Uri) -> bool {
             && matches!(authority.host(), "127.0.0.1" | "localhost"))
 }
 
-fn hub_get(hub: &str, session: &HubSession, path: &str) -> Result<Response<ureq::Body>, Error> {
+pub(crate) fn hub_get(
+    hub: &str,
+    session: &HubSession,
+    path: &str,
+) -> Result<Response<ureq::Body>, Error> {
     let hub = checked_base(hub)?;
     let bearer = session.authorization()?;
     agent()
         .get(format!("{hub}{path}"))
         .header(AUTHORIZATION, bearer)
+        .header(ACCEPT_ENCODING, "identity")
         .call()
-        .map_err(|_| Error::Hub("The Hub image catalogue could not be reached.".into()))
+        .map_err(|_| Error::Hub("The Hub could not be reached.".into()))
 }
 
-fn hub_status(status: StatusCode) -> Error {
+/// The error for a status other than the expected one. `action` finishes "This account is not
+/// permitted to ...".
+pub(crate) fn hub_status(status: StatusCode, action: &str) -> Error {
     let message = match status {
         StatusCode::UNAUTHORIZED => {
             return Error::SignedOut("Please sign in to the Hub again.".into());
         }
-        StatusCode::FORBIDDEN => {
-            "This account is not permitted to download Keeper OS images.".into()
-        }
-        _ => format!("The Hub image request returned HTTP {}.", status.as_u16()),
+        StatusCode::FORBIDDEN => format!("This account is not permitted to {action}."),
+        _ => format!("The Hub request returned HTTP {}.", status.as_u16()),
     };
     Error::Hub(message)
 }

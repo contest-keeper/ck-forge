@@ -31,9 +31,14 @@ pub enum Event {
     Done(Result<String, String>),
 }
 
+/// The phase that tells the size of the contest documents each stick carries.
+pub const DOCUMENTS: &str = "documents";
+/// The phase while the contest documents are downloaded from the Hub.
+pub const DOCUMENTS_DOWNLOAD: &str = "documents-download";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Progress {
-    /// `building`, `writing` or `checking`.
+    /// `building`, `writing` or `checking`, or one of the documents phases.
     pub phase: &'static str,
     pub done: u64,
     pub total: u64,
@@ -53,6 +58,8 @@ pub struct Request {
     /// A file to write the first image to: a test without a stick, which needs no rights.
     pub to_file: Option<PathBuf>,
     pub allow_virtual: bool,
+    /// The admin accepted a stick without contest documents when the Hub has no list for the contest.
+    pub allow_no_docs: bool,
     /// Typed for this write: it is not in the profile file.
     pub wifi_password: Option<WifiPassword>,
 }
@@ -240,6 +247,13 @@ fn make_and_write(
     report: &dyn Fn(Progress),
     made: &mut Vec<MadeStick>,
 ) -> Result<String, String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(CANCELLED_BEFORE_WRITING.to_owned());
+    }
+    // Without a session the stick would get no organisation key (or a stale one): never build it.
+    if session.is_none() {
+        return Err(NOT_SIGNED_IN.to_owned());
+    }
     let images = build_images(request, session, cancel, work, report, made)?;
     step(&format!("write: {} image(s) built", images.len()));
     // A cancel during the last image must not start the write either.
@@ -309,21 +323,28 @@ fn build_images(
     } else {
         hardware_of(&request.disks)
     };
-    each_image(request, session, cancel, work, |index, settings, image| {
-        let docs = settings.docs.total_bytes();
-        if index == 0 && docs > 0 {
-            report(Progress {
-                phase: "documents",
-                done: docs,
-                total: docs,
-                checked: 0,
-            });
-        }
-        let disk = hardware.get(index).and_then(Option::as_ref);
-        let stick = build_stick(request, session, settings, image, disk, report)?;
-        made.push(stick);
-        Ok(())
-    })
+    each_image(
+        request,
+        session,
+        cancel,
+        work,
+        report,
+        |index, settings, image| {
+            let docs = settings.docs.total_bytes();
+            if index == 0 && docs > 0 {
+                report(Progress {
+                    phase: DOCUMENTS,
+                    done: docs,
+                    total: docs,
+                    checked: 0,
+                });
+            }
+            let disk = hardware.get(index).and_then(Option::as_ref);
+            let stick = build_stick(request, session, settings, image, disk, cancel, report)?;
+            made.push(stick);
+            Ok(())
+        },
+    )
 }
 
 /// Stores a typed Wi-Fi password in the Hub, or takes the one it kept, so the admin types it once.
@@ -365,6 +386,7 @@ fn each_image(
     session: Option<&HubSession>,
     cancel: &AtomicBool,
     work: &Path,
+    report: &dyn Fn(Progress),
     mut build: impl FnMut(usize, &Snapshot, &Path) -> Result<(), String>,
 ) -> Result<Vec<PathBuf>, String> {
     let mut snapshot = None;
@@ -392,9 +414,16 @@ fn each_image(
             )
             .map_err(|e| e.to_string())?;
             log_files(&files);
-            let mut docs = StickDocs::default();
-            if let Some(session) = session {
-                docs = vault::forget_ended(
+            let docs = if let Some(session) = session {
+                let mut last_step = 0;
+                step(
+                    "image: fetching the data recipient and the contest documents (a first download can take minutes)",
+                );
+                // The cheap lookup first: a refused recipient must not come after a long download.
+                profile.settings.data_recipient =
+                    vault::forget_ended(session, fetch_data_recipient(HUB_URL, session))
+                        .map_err(|e| e.to_string())?;
+                vault::forget_ended(
                     session,
                     StickDocs::prepare(
                         HUB_URL,
@@ -404,13 +433,33 @@ fn each_image(
                         wallpaper_bytes,
                         &default_cache().join("docs"),
                         cancel,
+                        request.allow_no_docs,
+                        &mut |done, total| {
+                            // The progress line moves in steps, not once per read.
+                            let step = done / DOWNLOAD_STEP;
+                            if done == total || step > last_step {
+                                last_step = step;
+                                report(Progress {
+                                    phase: DOCUMENTS_DOWNLOAD,
+                                    done,
+                                    total,
+                                    checked: 0,
+                                });
+                            }
+                        },
                     ),
                 )
-                .map_err(|e| e.to_string())?;
-                profile.settings.data_recipient =
-                    vault::forget_ended(session, fetch_data_recipient(HUB_URL, session))
-                        .map_err(|e| e.to_string())?;
-            }
+                .map_err(|e| e.to_string())?
+            } else {
+                // Without a Hub session nothing is signed, so a recipient the profile may hold is
+                // not the organisation's current one: never write it.
+                if profile.settings.data_recipient.take().is_some() {
+                    step(
+                        "image: not signed in to the Hub, the profile's data recipient is dropped",
+                    );
+                }
+                StickDocs::default()
+            };
             keep_wifi_password_in_hub(session, &mut profile, request.wifi_password.as_ref());
             snapshot = Some(Snapshot {
                 profile,
@@ -433,6 +482,11 @@ fn each_image(
     Ok(images)
 }
 
+/// Download progress is reported once per this many bytes.
+const DOWNLOAD_STEP: u64 = 1024 * 1024;
+
+const NOT_SIGNED_IN: &str =
+    "Please sign in to the Hub so the stick gets the organisation's encryption key.";
 const CANCELLED_BEFORE_WRITING: &str = "The write was cancelled. Nothing was written.";
 
 /// Has the Hub sign the settings of an image, when signed in, and logs how that went.
@@ -571,13 +625,14 @@ fn build_stick(
     snapshot: &Snapshot,
     out: &Path,
     hardware: Option<&HardwareId>,
+    cancel: &AtomicBool,
     report: &dyn Fn(Progress),
 ) -> Result<MadeStick, String> {
     let made = build_stick_image(request, session, snapshot, out, hardware, report)?;
     if let Err(error) = snapshot
         .files
         .write_to(out)
-        .and_then(|()| snapshot.docs.write_to(out))
+        .and_then(|()| snapshot.docs.write_to(out, cancel))
     {
         // The settings list files that are not on the stick: it must not be written.
         step(&format!(
@@ -1284,6 +1339,7 @@ mod tests {
             confirmed: vec![(3, "ab12".to_owned()), (4, "cd34".to_owned())],
             to_file: None,
             allow_virtual: true,
+            allow_no_docs: false,
             wifi_password: Some(WifiPassword::new(secret)),
         };
         let arguments = elevated_arguments(
@@ -1385,6 +1441,7 @@ mod tests {
             confirmed: Vec::new(),
             to_file: None,
             allow_virtual: false,
+            allow_no_docs: false,
             wifi_password: None,
         };
         let mut seen = Vec::new();
@@ -1393,6 +1450,7 @@ mod tests {
             None,
             &AtomicBool::new(false),
             folder.path(),
+            &|_| {},
             |_, snapshot, _| {
                 seen.push(snapshot.profile.name.clone());
                 "after".clone_into(&mut profile.name);
@@ -1405,6 +1463,40 @@ mod tests {
     }
 
     #[test]
+    fn without_a_hub_session_the_profiles_data_recipient_is_not_written() {
+        let folder = tempfile::tempdir().expect("folder");
+        let path = folder.path().join("profile.json");
+        let mut profile = Profile::template();
+        profile.settings.data_recipient =
+            Some("age15feryxhrdz9m6y09mr8wrerwzgj6f8ntxvhxyrdlm5aahn0t09nl4ujy86".to_owned());
+        profile.save(&path).expect("saved");
+        let request = Request {
+            base: PathBuf::from("no-such-base.img"),
+            profile: path,
+            disks: vec![98],
+            confirmed: Vec::new(),
+            to_file: None,
+            allow_virtual: false,
+            allow_no_docs: false,
+            wifi_password: None,
+        };
+        let mut recipients = Vec::new();
+        each_image(
+            &request,
+            None,
+            &AtomicBool::new(false),
+            folder.path(),
+            &|_| {},
+            |_, snapshot, _| {
+                recipients.push(snapshot.profile.settings.data_recipient.clone());
+                Ok(())
+            },
+        )
+        .expect("images");
+        assert_eq!(recipients, [None]);
+    }
+
+    #[test]
     fn a_cancel_before_the_first_image_stops_everything_and_writes_nothing() {
         let request = Request {
             base: PathBuf::from("no-such-base.img"),
@@ -1414,6 +1506,7 @@ mod tests {
             confirmed: Vec::new(),
             to_file: None,
             allow_virtual: false,
+            allow_no_docs: false,
             wifi_password: None,
         };
         let cancel = AtomicBool::new(true);
@@ -1427,6 +1520,30 @@ mod tests {
             &mut Vec::new(),
         );
         assert_eq!(result, Err(CANCELLED_BEFORE_WRITING.to_owned()));
+    }
+
+    #[test]
+    fn a_write_without_a_hub_session_is_refused_before_anything_is_built() {
+        let request = Request {
+            base: PathBuf::from("no-such-base.img"),
+            profile: PathBuf::from("no-such-profile.json"),
+            disks: vec![99],
+            confirmed: Vec::new(),
+            to_file: None,
+            allow_virtual: false,
+            allow_no_docs: false,
+            wifi_password: None,
+        };
+        let work = tempfile::tempdir().expect("folder");
+        let result = make_and_write(
+            &request,
+            None,
+            &AtomicBool::new(false),
+            work.path(),
+            &|_| {},
+            &mut Vec::new(),
+        );
+        assert_eq!(result, Err(NOT_SIGNED_IN.to_owned()));
     }
 
     #[test]
