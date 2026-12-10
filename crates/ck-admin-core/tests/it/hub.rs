@@ -241,6 +241,9 @@ mod contest_docs {
         .into_bytes();
         blob.extend_from_slice(&archive);
         let (hub, seen) = fake_hub(vec![me().into_bytes(), pick.clone().into_bytes(), blob]);
+        // A corrupt entry at the digest path must be replaced by the verified download.
+        let cached = dir.path().join(ck_crypto::sha256_hex(&archive));
+        std::fs::write(&cached, b"corrupt").expect("corrupt cache entry");
         let mut first = profile();
         let docs = StickDocs::prepare(
             &hub,
@@ -252,6 +255,7 @@ mod contest_docs {
             &AtomicBool::new(false),
         )
         .expect("prepare cppreference");
+        assert_eq!(std::fs::read(&cached).expect("repaired cache"), archive);
         assert_eq!(docs.total_bytes(), archive.len() as u64);
         docs.write_to(&image).expect("write fixture");
         assert_eq!(
