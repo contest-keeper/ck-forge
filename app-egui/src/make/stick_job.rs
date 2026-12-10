@@ -402,7 +402,9 @@ fn each_image(
             .map_err(|e| e.to_string())?;
             log_files(&files);
             let docs = if let Some(session) = session {
-                step("image: fetching the data recipient and the contest documents (a first download can take minutes)");
+                step(
+                    "image: fetching the data recipient and the contest documents (a first download can take minutes)",
+                );
                 // The cheap lookup first: a refused recipient must not come after a long download.
                 profile.settings.data_recipient =
                     vault::forget_ended(session, fetch_data_recipient(HUB_URL, session))
@@ -425,7 +427,9 @@ fn each_image(
                 // Without a Hub session nothing is signed, so a recipient the profile may hold is
                 // not the organisation's current one: never write it.
                 if profile.settings.data_recipient.take().is_some() {
-                    step("image: not signed in to the Hub, the profile's data recipient is dropped");
+                    step(
+                        "image: not signed in to the Hub, the profile's data recipient is dropped",
+                    );
                 }
                 StickDocs::default()
             };
