@@ -384,7 +384,7 @@ fn each_image(
 ) -> Result<Vec<PathBuf>, String> {
     let mut snapshot = None;
     let mut images = Vec::new();
-        for index in 0..request.disks.len().max(1) {
+    for index in 0..request.disks.len().max(1) {
         if cancel.load(Ordering::Relaxed) {
             return Err(CANCELLED_BEFORE_WRITING.to_owned());
         }

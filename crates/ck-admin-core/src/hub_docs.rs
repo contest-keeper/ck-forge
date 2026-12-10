@@ -5,7 +5,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use ck_image::{find_config, read_config_file, read_partitions};
 use ck_protocol::{
@@ -145,7 +145,7 @@ impl StickDocs {
         let mut before = 0;
         for pick in picks {
             let input = open_download(hub, session, &pick, cache, cancel, &mut |done| {
-                progress(before + done, total);
+                progress((before + done).min(total), total);
             })?;
             before += pick.size;
             progress(before, total);
@@ -313,6 +313,11 @@ fn open_download(
         && let Ok(mut file) = File::open(&path)
         && checked_transfer(&mut file, io::sink(), pick, cancel).is_ok()
     {
+        // A file in use stays young, so pruning counts from the last use.
+        let _ = File::options()
+            .write(true)
+            .open(&path)
+            .and_then(|touch| touch.set_modified(SystemTime::now()));
         return Ok(file);
     }
     if cancel.load(Ordering::Relaxed) {
@@ -498,7 +503,9 @@ fn prune_cache(cache: &Path, keep: &HashSet<&str>) {
             .filter(|meta| meta.is_file())
             .and_then(|meta| meta.modified().ok())
             .is_some_and(|time| time.elapsed().is_ok_and(|age| age > CACHE_KEEP));
-        if old && !keep.contains(entry.file_name().to_string_lossy().as_ref()) {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if old && is_valid_sha256(&name) && !keep.contains(name.as_ref()) {
             let _ = fs::remove_file(entry.path());
         }
     }

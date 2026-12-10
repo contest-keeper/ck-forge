@@ -136,7 +136,7 @@ mod contest_docs {
         profile.name = "Cup Final".into();
         profile.settings.contest.name.clear();
         // A cache file nobody has used for months goes; the image next to it is new and stays.
-        let stale = dir.path().join("stale-document");
+        let stale = dir.path().join("a".repeat(64));
         std::fs::write(&stale, b"old").expect("stale file");
         std::fs::File::options()
             .write(true)
