@@ -28,7 +28,7 @@ use crate::{Error, Profile};
 
 const DOCS_MARKER: &str = "ck-docs-v1";
 const DOCS_ACTION: &str = "prepare contest documents";
-const CACHE_KEEP: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+const CACHE_KEEP: Duration = Duration::from_hours(30 * 24);
 const MAX_PICKS_BYTES: u64 = 64 * 1024;
 const PATH_SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'-')
@@ -500,7 +500,7 @@ fn prune_cache(cache: &Path, keep: &HashSet<&str>) {
         let old = entry
             .metadata()
             .ok()
-            .filter(|meta| meta.is_file())
+            .filter(fs::Metadata::is_file)
             .and_then(|meta| meta.modified().ok())
             .is_some_and(|time| time.elapsed().is_ok_and(|age| age > CACHE_KEEP));
         let name = entry.file_name();

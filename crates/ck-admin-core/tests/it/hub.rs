@@ -143,7 +143,7 @@ mod contest_docs {
             .open(&stale)
             .and_then(|file| {
                 file.set_modified(
-                    std::time::SystemTime::now() - std::time::Duration::from_secs(60 * 86_400),
+                    std::time::SystemTime::now() - std::time::Duration::from_hours(1440),
                 )
             })
             .expect("old mtime");
