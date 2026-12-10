@@ -102,6 +102,8 @@ pub struct Screen {
     pub(super) email: Option<String>,
     pub(super) support: Support,
     allow_virtual: bool,
+    /// Go on without contest documents when the Hub has no list for the contest.
+    allow_no_docs: bool,
     /// The Wi-Fi password, typed for this write only. It is never saved, logged or shown.
     wifi_password: String,
     /// A file to write to instead of a disk.
@@ -167,6 +169,7 @@ impl Default for Screen {
             email: None,
             support: Support::default(),
             allow_virtual: false,
+            allow_no_docs: false,
             wifi_password: String::new(),
             to_file: None,
             chosen: BTreeSet::new(),
@@ -413,6 +416,7 @@ impl Screen {
         };
         self.typed.clear();
         self.wifi_password.clear();
+        self.allow_no_docs = false;
         let took = format::duration(job.started.elapsed().as_secs());
         match &result {
             Ok(_) => {
@@ -538,6 +542,7 @@ impl Screen {
             confirmed,
             to_file,
             allow_virtual: self.allow_virtual,
+            allow_no_docs: self.allow_no_docs,
             wifi_password: (!password.is_empty()).then(|| WifiPassword::new(password)),
         })
     }
@@ -605,6 +610,13 @@ impl Screen {
                     );
                 });
             }
+        });
+        ui.add_enabled_ui(idle, |ui| {
+            widgets::check(
+                ui,
+                &mut self.allow_no_docs,
+                "Make the sticks without contest documents if the Hub has no list for this contest",
+            );
         });
         if !self.ready() {
             widgets::hint(

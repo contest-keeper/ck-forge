@@ -88,7 +88,7 @@ mod contest_docs {
     use std::sync::atomic::AtomicBool;
 
     use super::{fake_hub, me, reply};
-    use ck_admin_core::{HubSession, Profile, StickDocs};
+    use ck_admin_core::{Error, HubSession, Profile, StickDocs};
     use serde_json::json;
     use tempfile::TempDir;
 
@@ -143,9 +143,11 @@ mod contest_docs {
             0,
             dir.path(),
             &AtomicBool::new(false),
+            false,
         )
         .expect("prepare notes");
-        docs.write_to(&image).expect("write selected documents");
+        docs.write_to(&image, &AtomicBool::new(false))
+            .expect("write selected documents");
         let entries = &profile.settings.files;
         let [file] = entries.as_slice() else {
             panic!("expected exactly one file")
@@ -195,6 +197,7 @@ mod contest_docs {
             0,
             dir.path(),
             &AtomicBool::new(false),
+            false,
         );
         assert!(
             result
@@ -253,16 +256,26 @@ mod contest_docs {
             0,
             dir.path(),
             &AtomicBool::new(false),
+            false,
         )
         .expect("prepare cppreference");
         assert_eq!(std::fs::read(&cached).expect("repaired cache"), archive);
         assert_eq!(docs.total_bytes(), archive.len() as u64);
-        docs.write_to(&image).expect("write fixture");
+        docs.write_to(&image, &AtomicBool::new(false))
+            .expect("write fixture");
         assert_eq!(
             ck_image::read_config_file(&image, "file-1").expect("written archive"),
             archive
         );
         assert_eq!(seen.join().expect("Hub requests").len(), 3);
+        // A cancel stops the copy, and a cache file swapped after preflight is never written.
+        assert!(docs.write_to(&image, &AtomicBool::new(true)).is_err());
+        std::fs::write(&cached, vec![b'x'; archive.len()]).expect("swap the cache entry");
+        assert!(matches!(
+            docs.write_to(&image, &AtomicBool::new(false)),
+            Err(Error::Files(_))
+        ));
+        std::fs::write(&cached, &archive).expect("restore the cache entry");
 
         let (hub, seen) = fake_hub(vec![me(), pick]);
         let mut second = profile();
@@ -274,6 +287,7 @@ mod contest_docs {
             0,
             dir.path(),
             &AtomicBool::new(false),
+            false,
         )
         .expect("use the cache");
         assert_eq!(second.settings.docs, first.settings.docs);
@@ -298,6 +312,7 @@ mod contest_docs {
             570 * 1024 * 1024,
             dir.path(),
             &AtomicBool::new(false),
+            false,
         );
         assert!(
             result
@@ -335,6 +350,7 @@ mod contest_docs {
             0,
             dir.path(),
             &AtomicBool::new(false),
+            false,
         );
         assert!(
             result
@@ -345,6 +361,32 @@ mod contest_docs {
         );
         assert_eq!(profile.settings.docs, Vec::<ck_protocol::DocPackage>::new());
         assert_eq!(seen.join().expect("Hub requests").len(), 2);
+    }
+
+    #[test]
+    fn a_missing_document_list_stops_the_stick_unless_the_admin_accepted_it() {
+        let dir = TempDir::new().expect("temp directory");
+        let image = crate::support::make_image_with_config_size(&dir, "docs.img", 576);
+        for (allow, ok) in [(false, false), (true, true)] {
+            let (hub, _seen) = fake_hub(vec![me(), reply("404 Not Found", "", "")]);
+            let mut profile = profile();
+            let result = StickDocs::prepare(
+                &hub,
+                &session(),
+                &mut profile,
+                &image,
+                0,
+                dir.path(),
+                &AtomicBool::new(false),
+                allow,
+            );
+            assert_eq!(result.is_ok(), ok);
+            if !ok {
+                let why = result.err().expect("refused").to_string();
+                assert!(why.contains("no document list") && why.contains("Cup Final"));
+            }
+            assert!(profile.settings.files.is_empty() && profile.settings.docs.is_empty());
+        }
     }
 
     #[test]
@@ -366,6 +408,7 @@ mod contest_docs {
             0,
             dir.path(),
             &AtomicBool::new(false),
+            false,
         );
         assert!(
             result
