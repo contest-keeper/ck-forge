@@ -120,7 +120,15 @@ impl StickDocs {
             let input = open_download(hub, session, &pick, cache, cancel)?;
             let (archive, size, sha256) = prepare_archive(input, &pick, cache, cancel)?;
             allocated += allocated_bytes(size, cluster);
-            let name = format!("{}.tar.zst", pick.id);
+            // Stop before downloading more once the selection cannot fit.
+            if allocated > room {
+                return Err(Error::Files(format!(
+                    "The documents need at least {} of space on this image, which has {} free.",
+                    megabytes(allocated),
+                    megabytes(room)
+                )));
+            }
+            let name = format!("docs-{}.tar.zst", pick.id);
             let file = StickFile {
                 name: name.clone(),
                 target: FileTarget::Docs,
@@ -135,15 +143,6 @@ impl StickDocs {
                 size,
             });
             docs.files.push((file, archive));
-        }
-        if allocated > room {
-            check_room(docs.total_bytes(), room)?;
-            return Err(Error::Files(format!(
-                "The documents weigh {} and need {} of space on this image, which has {} free.",
-                megabytes(docs.total_bytes()),
-                megabytes(allocated),
-                megabytes(room)
-            )));
         }
         profile
             .settings
@@ -340,10 +339,24 @@ fn open_download(
     match archive.persist_noclobber(path) {
         Ok(file) => Ok(file),
         Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
-            Ok(error.file.into_file())
+            let intact = File::open(path_of(cache, pick)).is_ok_and(|mut cached| {
+                checked_transfer(&mut cached, io::sink(), pick, cancel).is_ok()
+            });
+            if intact {
+                return Ok(error.file.into_file());
+            }
+            // The existing entry is corrupt: replace it with the verified download.
+            error
+                .file
+                .persist(path_of(cache, pick))
+                .map_err(|e| Error::io("caching the checked document", e.error))
         }
         Err(error) => Err(Error::io("caching the checked document", error.error)),
     }
+}
+
+fn path_of(cache: &Path, pick: &Pick) -> std::path::PathBuf {
+    cache.join(&pick.sha256)
 }
 
 fn invalid_download() -> Error {

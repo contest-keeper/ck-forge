@@ -151,7 +151,9 @@ mod contest_docs {
             panic!("expected exactly one file")
         };
         let bytes = ck_image::read_config_file(&image, "file-1").expect("stored archive");
-        assert_eq!(file.name, "notes.tar.zst");
+        assert_eq!(file.name, "docs-notes.tar.zst");
+        assert!(ck_protocol::is_valid_stick_file_name(&file.name));
+        assert_eq!(profile.settings.docs[0].file, file.name);
         assert_eq!(file.target, ck_protocol::FileTarget::Docs);
         assert_eq!(file.size, docs.total_bytes());
         assert_eq!(file.size, bytes.len() as u64);

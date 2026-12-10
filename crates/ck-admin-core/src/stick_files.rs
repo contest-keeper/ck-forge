@@ -380,6 +380,7 @@ impl StickFiles {
             if !is_valid_stick_file_name(&file.name) {
                 return Err(problem(format!("The name {} is not allowed.", file.name)));
             }
+            // A local file must not bypass the Hub selection and its download checks.
             if file.target == FileTarget::Docs {
                 return Err(problem("Choose contest documents in the Hub library."));
             }
