@@ -84,6 +84,302 @@ fn me() -> String {
     reply("200 OK", "", r#"{"organizations":[{"slug":"acm"}]}"#)
 }
 
+mod contest_docs {
+    use std::sync::atomic::AtomicBool;
+
+    use super::{fake_hub, me, reply};
+    use ck_admin_core::{HubSession, Profile, StickDocs};
+    use serde_json::json;
+    use tempfile::TempDir;
+
+    const ROOT: &str = "/api/v1/orgs/acm/contests/Cup%20Final/docs";
+    const TEXT: &str = "Contest notes";
+
+    fn profile() -> Profile {
+        let mut profile = Profile::template();
+        profile.settings.contest.name = "Cup Final".into();
+        profile
+    }
+
+    fn picks(sha256: &str) -> String {
+        reply(
+            "200 OK",
+            "",
+            &json!({"packages": [{
+                "id": "notes", "name": "Notes", "filename": "notes.txt", "kind": "text",
+                "url": format!("{ROOT}/notes"), "size": TEXT.len(), "sha256": sha256
+            }]})
+            .to_string(),
+        )
+    }
+
+    fn session() -> HubSession {
+        HubSession::restore("fixture-bearer".to_owned(), "admin@example.test".to_owned())
+    }
+
+    #[test]
+    fn standalone_document_is_wrapped_and_only_the_hub_receives_credentials() {
+        let dir = TempDir::new().expect("temp directory");
+        let image = crate::support::make_image_with_config_size(&dir, "docs.img", 576);
+        ck_image::write_config_file(&image, "ck-docs-v1", b"1\n").expect("marker");
+        let (storage, storage_seen) = fake_hub(vec![reply("200 OK", "", TEXT)]);
+        let (hub, hub_seen) = fake_hub(vec![
+            me(),
+            picks(&ck_crypto::sha256_hex(TEXT.as_bytes())),
+            reply(
+                "302 Found",
+                &format!("location: {storage}/notes?sig=fixture\r\n"),
+                "",
+            ),
+        ]);
+        let mut profile = profile();
+        profile.name = "Cup Final".into();
+        profile.settings.contest.name.clear();
+        let docs = StickDocs::prepare(
+            &hub,
+            &session(),
+            &mut profile,
+            &image,
+            0,
+            dir.path(),
+            &AtomicBool::new(false),
+        )
+        .expect("prepare notes");
+        docs.write_to(&image).expect("write selected documents");
+        let entries = &profile.settings.files;
+        let [file] = entries.as_slice() else {
+            panic!("expected exactly one file")
+        };
+        let bytes = ck_image::read_config_file(&image, "file-1").expect("stored archive");
+        assert_eq!(file.name, "docs-notes.tar.zst");
+        assert!(ck_protocol::is_valid_stick_file_name(&file.name));
+        assert_eq!(profile.settings.docs[0].file, file.name);
+        assert_eq!(file.target, ck_protocol::FileTarget::Docs);
+        assert_eq!(file.size, docs.total_bytes());
+        assert_eq!(file.size, bytes.len() as u64);
+        assert_eq!(file.sha256, ck_crypto::sha256_hex(&bytes));
+        assert_eq!(profile.settings.docs[0].sha256, file.sha256);
+        let package = zstd::stream::decode_all(bytes.as_slice()).expect("zstd archive");
+        let mut tar = tar::Archive::new(package.as_slice());
+        let mut entries = tar.entries().expect("archive entries");
+        let mut entry = entries.next().expect("one entry").expect("regular member");
+        assert_eq!(
+            entry.path().expect("file path"),
+            std::path::Path::new("notes.txt")
+        );
+        let mut contents = String::new();
+        std::io::Read::read_to_string(&mut entry, &mut contents).expect("notes");
+        assert_eq!(contents, TEXT);
+        assert!(entries.next().is_none());
+        let requests = hub_seen.join().expect("Hub received requests");
+        assert!(requests[1].starts_with(&format!("GET {ROOT} ")));
+        assert!(
+            requests[2]
+                .to_lowercase()
+                .contains("authorization: bearer fixture-bearer")
+        );
+        let requests = storage_seen.join().expect("storage received the download");
+        assert!(!requests[0].to_lowercase().contains("authorization:"));
+    }
+
+    #[test]
+    fn old_images_refuse_documents_before_requesting_the_download() {
+        let dir = TempDir::new().expect("temp directory");
+        let image = crate::support::make_image_with_config(&dir, "old.img");
+        let (hub, seen) = fake_hub(vec![me(), picks(&ck_crypto::sha256_hex(TEXT.as_bytes()))]);
+        let result = StickDocs::prepare(
+            &hub,
+            &session(),
+            &mut profile(),
+            &image,
+            0,
+            dir.path(),
+            &AtomicBool::new(false),
+        );
+        assert!(
+            result
+                .err()
+                .expect("unsupported image")
+                .to_string()
+                .contains("support")
+        );
+        assert_eq!(seen.join().expect("Hub requests").len(), 2);
+    }
+
+    fn cppreference_picks(size: u64, digest: &str) -> String {
+        reply(
+            "200 OK",
+            "",
+            &json!({"packages": [{
+                "id": "cppreference-fixture", "name": "C and C++ reference",
+                "filename": "cppreference-fixture.tar.zst", "kind": "tar_zst",
+                "url": format!("{ROOT}/cppreference-fixture"), "size": size, "sha256": digest
+            }]})
+            .to_string(),
+        )
+    }
+
+    #[test]
+    fn curated_cppreference_is_copied_exactly_and_reused_from_the_checked_cache() {
+        let dir = TempDir::new().expect("temp directory");
+        let image = crate::support::make_image_with_config_size(&dir, "docs.img", 576);
+        ck_image::write_config_file(&image, "ck-docs-v1", b"1\n").expect("marker");
+        let contents = b"<html><h1>C and C++ reference fixture</h1></html>";
+        let mut tar = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_gnu();
+        header.set_mode(0o644);
+        header.set_size(contents.len() as u64);
+        tar.append_data(&mut header, "index.html", contents.as_slice())
+            .expect("fixture entry");
+        let tar = tar.into_inner().expect("finish tar");
+        let archive = zstd::stream::encode_all(tar.as_slice(), 1).expect("fixture zstd");
+        let pick = cppreference_picks(archive.len() as u64, &ck_crypto::sha256_hex(&archive));
+        let mut blob = format!(
+            "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+            archive.len()
+        )
+        .into_bytes();
+        blob.extend_from_slice(&archive);
+        let (hub, seen) = fake_hub(vec![me().into_bytes(), pick.clone().into_bytes(), blob]);
+        // A corrupt entry at the digest path must be replaced by the verified download.
+        let cached = dir.path().join(ck_crypto::sha256_hex(&archive));
+        std::fs::write(&cached, b"corrupt").expect("corrupt cache entry");
+        let mut first = profile();
+        let docs = StickDocs::prepare(
+            &hub,
+            &session(),
+            &mut first,
+            &image,
+            0,
+            dir.path(),
+            &AtomicBool::new(false),
+        )
+        .expect("prepare cppreference");
+        assert_eq!(std::fs::read(&cached).expect("repaired cache"), archive);
+        assert_eq!(docs.total_bytes(), archive.len() as u64);
+        docs.write_to(&image).expect("write fixture");
+        assert_eq!(
+            ck_image::read_config_file(&image, "file-1").expect("written archive"),
+            archive
+        );
+        assert_eq!(seen.join().expect("Hub requests").len(), 3);
+
+        let (hub, seen) = fake_hub(vec![me(), pick]);
+        let mut second = profile();
+        StickDocs::prepare(
+            &hub,
+            &session(),
+            &mut second,
+            &image,
+            0,
+            dir.path(),
+            &AtomicBool::new(false),
+        )
+        .expect("use the cache");
+        assert_eq!(second.settings.docs, first.settings.docs);
+        assert_eq!(seen.join().expect("only Hub list requests").len(), 2);
+    }
+
+    #[test]
+    fn insufficient_document_space_is_refused_before_downloading() {
+        let dir = TempDir::new().expect("temp directory");
+        let image = crate::support::make_image_with_config_size(&dir, "docs.img", 576);
+        ck_image::write_config_file(&image, "ck-docs-v1", b"1\n").expect("marker");
+        let (hub, seen) = fake_hub(vec![
+            me(),
+            cppreference_picks(10 * 1024 * 1024, &"1".repeat(64)),
+        ]);
+        let mut profile = profile();
+        let result = StickDocs::prepare(
+            &hub,
+            &session(),
+            &mut profile,
+            &image,
+            570 * 1024 * 1024,
+            dir.path(),
+            &AtomicBool::new(false),
+        );
+        assert!(
+            result
+                .err()
+                .expect("insufficient room")
+                .to_string()
+                .contains("room")
+        );
+        assert_eq!(profile.settings.docs, Vec::<ck_protocol::DocPackage>::new());
+        assert_eq!(seen.join().expect("only Hub list requests").len(), 2);
+    }
+
+    #[test]
+    fn a_pick_whose_url_leaves_the_contest_path_is_refused_without_a_download() {
+        let dir = TempDir::new().expect("temp directory");
+        let image = crate::support::make_image_with_config_size(&dir, "docs.img", 576);
+        ck_image::write_config_file(&image, "ck-docs-v1", b"1\n").expect("marker");
+        let other = reply(
+            "200 OK",
+            "",
+            &json!({"packages": [{
+                "id": "notes", "name": "Notes", "filename": "notes.txt", "kind": "text",
+                "url": "/api/v1/orgs/other/contests/Cup%20Final/docs/notes",
+                "size": TEXT.len(), "sha256": "1".repeat(64)
+            }]})
+            .to_string(),
+        );
+        let (hub, seen) = fake_hub(vec![me(), other]);
+        let mut profile = profile();
+        let result = StickDocs::prepare(
+            &hub,
+            &session(),
+            &mut profile,
+            &image,
+            0,
+            dir.path(),
+            &AtomicBool::new(false),
+        );
+        assert!(
+            result
+                .err()
+                .expect("foreign url")
+                .to_string()
+                .contains("invalid list")
+        );
+        assert_eq!(profile.settings.docs, Vec::<ck_protocol::DocPackage>::new());
+        assert_eq!(seen.join().expect("Hub requests").len(), 2);
+    }
+
+    #[test]
+    fn a_bad_document_digest_never_puts_an_archive_in_the_settings() {
+        let dir = TempDir::new().expect("temp directory");
+        let image = crate::support::make_image_with_config_size(&dir, "docs.img", 576);
+        ck_image::write_config_file(&image, "ck-docs-v1", b"1\n").expect("marker");
+        let (hub, seen) = fake_hub(vec![
+            me(),
+            picks(&"1".repeat(64)),
+            reply("200 OK", "", TEXT),
+        ]);
+        let mut profile = profile();
+        let result = StickDocs::prepare(
+            &hub,
+            &session(),
+            &mut profile,
+            &image,
+            0,
+            dir.path(),
+            &AtomicBool::new(false),
+        );
+        assert!(
+            result
+                .err()
+                .expect("wrong digest")
+                .to_string()
+                .contains("SHA-256")
+        );
+        assert!(profile.settings.files.is_empty() && profile.settings.docs.is_empty());
+        assert!(!dir.path().join("1".repeat(64)).exists());
+        assert_eq!(seen.join().expect("Hub requests").len(), 3);
+    }
+}
+
 mod hub_images {
     use std::sync::atomic::{AtomicBool, Ordering};
 

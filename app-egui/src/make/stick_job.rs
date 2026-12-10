@@ -13,9 +13,10 @@ use std::time::{Duration, Instant};
 
 use ck_admin_core::{
     EnrolmentBuild, Error as AdminError, HUB_URL, HardwareId, HubSession, Profile, Registry,
-    SignSettings, StickFiles, Wallpaper, build_enrolment_image, enrolment_config_sha256,
-    fetch_data_recipient, folder_of, local_now, mint_enrolment_code, record_config_hash,
-    record_stick_write, retire_stick_credential, sign_settings, sync_wifi_password, vault,
+    SignSettings, StickDocs, StickFiles, Wallpaper, build_enrolment_image, default_cache,
+    enrolment_config_sha256, fetch_data_recipient, folder_of, local_now, mint_enrolment_code,
+    record_config_hash, record_stick_write, retire_stick_credential, sign_settings,
+    sync_wifi_password, vault,
 };
 use ck_protocol::{StickId, WifiPassword};
 use serde::Deserialize;
@@ -309,6 +310,15 @@ fn build_images(
         hardware_of(&request.disks)
     };
     each_image(request, session, cancel, work, |index, settings, image| {
+        let docs = settings.docs.total_bytes();
+        if index == 0 && docs > 0 {
+            report(Progress {
+                phase: "documents",
+                done: docs,
+                total: docs,
+                checked: 0,
+            });
+        }
         let disk = hardware.get(index).and_then(Option::as_ref);
         let stick = build_stick(request, session, settings, image, disk, report)?;
         made.push(stick);
@@ -345,6 +355,7 @@ struct Snapshot {
     wallpaper: Option<Wallpaper>,
     /// The profile's files for the Desktop and Documents, read and hashed once for every stick.
     files: StickFiles,
+    docs: StickDocs,
 }
 
 /// Calls `build` for each stick image of the write. The profile is read once, so a profile saved
@@ -381,7 +392,21 @@ fn each_image(
             )
             .map_err(|e| e.to_string())?;
             log_files(&files);
+            let mut docs = StickDocs::default();
             if let Some(session) = session {
+                docs = vault::forget_ended(
+                    session,
+                    StickDocs::prepare(
+                        HUB_URL,
+                        session,
+                        &mut profile,
+                        &request.base,
+                        wallpaper_bytes,
+                        &default_cache().join("docs"),
+                        cancel,
+                    ),
+                )
+                .map_err(|e| e.to_string())?;
                 profile.settings.data_recipient =
                     vault::forget_ended(session, fetch_data_recipient(HUB_URL, session))
                         .map_err(|e| e.to_string())?;
@@ -391,6 +416,7 @@ fn each_image(
                 profile,
                 wallpaper,
                 files,
+                docs,
             });
         }
         let image = work.join(format!("stick-{}.img", index + 1));
@@ -548,7 +574,11 @@ fn build_stick(
     report: &dyn Fn(Progress),
 ) -> Result<MadeStick, String> {
     let made = build_stick_image(request, session, snapshot, out, hardware, report)?;
-    if let Err(error) = snapshot.files.write_to(out) {
+    if let Err(error) = snapshot
+        .files
+        .write_to(out)
+        .and_then(|()| snapshot.docs.write_to(out))
+    {
         // The settings list files that are not on the stick: it must not be written.
         step(&format!(
             "image: the files could not be put on the image: {error}"

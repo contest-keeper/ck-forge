@@ -27,7 +27,7 @@ pub const FILES_FOLDER: &str = "files";
 
 /// What the settings file, its signature and the FAT structures need on the partition, besides the
 /// wallpaper and the files: the real use is a few KiB, the rest is rounding up to whole clusters.
-const PARTITION_RESERVE: u64 = 1024 * 1024;
+pub(crate) const PARTITION_RESERVE: u64 = 1024 * 1024;
 
 /// A file of a profile: the name the contestant sees and the folder it goes to. The bytes are in
 /// the profile's `files` folder under that name.
@@ -41,7 +41,7 @@ fn problem(text: impl Into<String>) -> Error {
     Error::Files(text.into())
 }
 
-fn megabytes(bytes: u64) -> String {
+pub(crate) fn megabytes(bytes: u64) -> String {
     let tenths = bytes.saturating_mul(10) / (1024 * 1024);
     format!("{}.{} MB", tenths / 10, tenths % 10)
 }
@@ -380,6 +380,10 @@ impl StickFiles {
             if !is_valid_stick_file_name(&file.name) {
                 return Err(problem(format!("The name {} is not allowed.", file.name)));
             }
+            // A local file must not bypass the Hub selection and its download checks.
+            if file.target == FileTarget::Docs {
+                return Err(problem("Choose contest documents in the Hub library."));
+            }
             let path = stored_path(profile_path, &file.name)?;
             let bytes = read_limited(&path, limit.saturating_sub(total), &file.name)?;
             total += bytes.len() as u64;
@@ -408,6 +412,7 @@ impl StickFiles {
         base: &Path,
         wallpaper_bytes: u64,
     ) -> Result<Self, Error> {
+        profile.settings.docs.clear();
         if profile.files.is_empty() {
             // A list left in the settings would be signed and name files that are not on the stick.
             profile.settings.files.clear();
