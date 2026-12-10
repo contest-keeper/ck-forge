@@ -242,6 +242,13 @@ fn make_and_write(
     report: &dyn Fn(Progress),
     made: &mut Vec<MadeStick>,
 ) -> Result<String, String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(CANCELLED_BEFORE_WRITING.to_owned());
+    }
+    // Without a session the stick would get no organisation key (or a stale one): never build it.
+    if session.is_none() {
+        return Err(NOT_SIGNED_IN.to_owned());
+    }
     let images = build_images(request, session, cancel, work, report, made)?;
     step(&format!("write: {} image(s) built", images.len()));
     // A cancel during the last image must not start the write either.
@@ -444,6 +451,8 @@ fn each_image(
     Ok(images)
 }
 
+const NOT_SIGNED_IN: &str =
+    "Please sign in to the Hub so the stick gets the organisation's encryption key.";
 const CANCELLED_BEFORE_WRITING: &str = "The write was cancelled. Nothing was written.";
 
 /// Has the Hub sign the settings of an image, when signed in, and logs how that went.
@@ -1442,6 +1451,30 @@ mod tests {
             &mut Vec::new(),
         );
         assert_eq!(result, Err(CANCELLED_BEFORE_WRITING.to_owned()));
+    }
+
+    #[test]
+    fn a_write_without_a_hub_session_is_refused_before_anything_is_built() {
+        let request = Request {
+            base: PathBuf::from("no-such-base.img"),
+            profile: PathBuf::from("no-such-profile.json"),
+            disks: vec![99],
+            confirmed: Vec::new(),
+            to_file: None,
+            allow_virtual: false,
+            allow_no_docs: false,
+            wifi_password: None,
+        };
+        let work = tempfile::tempdir().expect("folder");
+        let result = make_and_write(
+            &request,
+            None,
+            &AtomicBool::new(false),
+            work.path(),
+            &|_| {},
+            &mut Vec::new(),
+        );
+        assert_eq!(result, Err(NOT_SIGNED_IN.to_owned()));
     }
 
     #[test]
