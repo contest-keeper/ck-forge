@@ -10,7 +10,7 @@ use ck_admin_core::{
     files_capacity, remove_file, sanitise_name, show_image,
 };
 use ck_protocol::{
-    FileTarget, MAX_STICK_FILES, MAX_STICK_FILES_TOTAL_BYTES, is_valid_stick_file_name,
+    DocPackage, FileTarget, MAX_STICK_FILES, MAX_STICK_FILES_TOTAL_BYTES, is_valid_stick_file_name,
 };
 use tempfile::TempDir;
 
@@ -470,8 +470,15 @@ fn a_stale_list_in_the_settings_is_cleared_when_the_profile_has_no_files() {
     assert_eq!(files.entries().len(), 1);
 
     profile.files.clear();
+    profile.settings.docs.push(DocPackage {
+        name: "old-notes".into(),
+        file: "old-notes.tar.zst".into(),
+        sha256: ck_crypto::sha256_hex(b"old"),
+        size: 3,
+    });
     let none = StickFiles::prepare(&path, &mut profile, &base, 0).expect("prepare");
     assert!(none.is_empty() && profile.settings.files.is_empty());
+    assert_eq!(profile.settings.docs, Vec::<DocPackage>::new());
 }
 
 #[test]

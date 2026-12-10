@@ -22,6 +22,7 @@ pub struct Bar {
     progress: Option<Progress>,
     main: Option<Clock>,
     check: Option<Clock>,
+    documents: u64,
 }
 
 fn label(phase: &str) -> &'static str {
@@ -67,6 +68,10 @@ impl Bar {
 
     /// Takes the latest report in, `now` being when it came.
     pub fn update(&mut self, progress: Progress, now: Instant) {
+        if progress.phase == "documents" {
+            self.documents = progress.total;
+            return;
+        }
         let seen = self.progress.map(|last| last.phase);
         let fresh = Clock {
             start: now,
@@ -101,6 +106,15 @@ impl Bar {
     }
 
     pub fn show(&self, ui: &mut Ui) {
+        if self.documents > 0 {
+            widgets::hint(
+                ui,
+                &format!(
+                    "Contest documents: {} per stick, checked to fit the image.",
+                    format::bytes(self.documents)
+                ),
+            );
+        }
         let Some(progress) = self.progress else {
             return;
         };

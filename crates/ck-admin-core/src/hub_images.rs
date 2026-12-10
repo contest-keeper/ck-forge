@@ -142,7 +142,7 @@ pub fn prepare_hub_image_download(
     Ok(HubImageDownload { image, location })
 }
 
-fn valid_download_location(hub: &str, location: &Uri) -> bool {
+pub(crate) fn valid_download_location(hub: &str, location: &Uri) -> bool {
     let Some(authority) = location.authority() else {
         return false;
     };
