@@ -428,7 +428,7 @@ fn upload_evidence_file(
             "Only an organisation admin may upload evidence.".into(),
         )),
         404 => Err(Error::NoSuchStick),
-        400 | 409 | 413 | 429 => Ok(Err(format!(
+        400 | 409 | 413 => Ok(Err(format!(
             "the Hub refused it ({})",
             answer.status().as_u16()
         ))),
