@@ -580,6 +580,10 @@ fn hub_contest_field(ui: &mut Ui, settings: &mut Settings, contests: &[HubContes
             settings.contest_window = Some(window);
         }
     }
+    if let Some(at) = current {
+        // Follows the Hub, also back to none: the stick then shows English first again.
+        settings.notice_language = contests[at].notice_language();
+    }
     if let Some(at) = current
         && settings.admin_password_hash.is_none()
     {
@@ -604,6 +608,7 @@ fn hub_contest_field(ui: &mut Ui, settings: &mut Settings, contests: &[HubContes
             }
         }
         settings.contest_window = picked.window();
+        settings.notice_language = picked.notice_language();
         let contest = &mut settings.contest;
         contest.name.clone_from(&picked.name);
         match picked.rounds.first() {
@@ -1208,6 +1213,7 @@ mod tests {
             admin_password: None,
             starts_at: None,
             ends_at: None,
+            notice_language: None,
         };
         let mut contest = Contest::default();
         assert!(!is_local_only(std::slice::from_ref(&hub), &contest));
@@ -1401,6 +1407,7 @@ mod tests {
             admin_password: None,
             starts_at: None,
             ends_at: None,
+            notice_language: None,
         };
         let mut contest = Contest {
             name: "Finals".to_owned(),

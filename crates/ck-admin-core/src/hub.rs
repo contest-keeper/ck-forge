@@ -630,9 +630,21 @@ pub struct HubContest {
     pub starts_at: Option<ck_protocol::Timestamp>,
     #[serde(default)]
     pub ends_at: Option<ck_protocol::Timestamp>,
+    /// The language the organiser chose for the notice and How-to. Left out for English.
+    #[serde(default)]
+    pub notice_language: Option<String>,
 }
 
 impl HubContest {
+    /// The value for `Settings.notice_language`: the Hub's code when it is 2 or 3 lowercase ASCII
+    /// letters, else `None` (English). A code the Hub should have refused is never written.
+    #[must_use]
+    pub fn notice_language(&self) -> Option<String> {
+        self.notice_language.clone().filter(|code| {
+            (2..=3).contains(&code.len()) && code.bytes().all(|b| b.is_ascii_lowercase())
+        })
+    }
+
     /// The window for `Settings.contest_window`: always the Hub's UTC times, never the local ones.
     /// `None` unless both are known and form a valid window.
     #[must_use]

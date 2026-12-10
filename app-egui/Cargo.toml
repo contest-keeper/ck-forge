@@ -29,7 +29,7 @@ missing_errors_doc = "allow"
 ck-admin-core = { path = "../crates/ck-admin-core" }
 ck-macos-wifi = { path = "../crates/ck-macos-wifi" }
 ck-writer = { path = "../crates/ck-writer" }
-ck-protocol = { git = "https://github.com/contest-keeper/ck-protocol", rev = "a0d247246b74f70bb168e0d24c35b3466c62a404", version = "0.1.0" }
+ck-protocol = { git = "https://github.com/contest-keeper/ck-protocol", rev = "116cddac95ad05ff45d553666905422bbab13d96", version = "0.1.0" }
 eframe = { version = "0.37", default-features = false, features = ["clipboard", "default_fonts", "glow", "wayland", "x11"] }
 base64 = "0.23.1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "ico"] }
