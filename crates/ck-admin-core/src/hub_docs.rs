@@ -80,6 +80,7 @@ pub struct StickDocs {
 impl StickDocs {
     /// Downloads and checks the contest's picks and verifies the image has room before adding
     /// entries to the settings. Prepare the profile's ordinary files before calling this.
+    #[allow(clippy::too_many_arguments)]
     pub fn prepare(
         hub: &str,
         session: &HubSession,
@@ -88,6 +89,7 @@ impl StickDocs {
         wallpaper_bytes: u64,
         cache: &Path,
         cancel: &AtomicBool,
+        allow_missing: bool,
     ) -> Result<Self, Error> {
         let hub = checked_base(hub)?;
         let settings = profile.stick_settings();
@@ -96,7 +98,20 @@ impl StickDocs {
         }
         let contest = utf8_percent_encode(&settings.contest.name, PATH_SEGMENT);
         let url = session.org_url(hub, &format!("/contests/{contest}/docs"))?;
-        let picks = list_picks(hub, session, &url)?;
+        let Some(picks) = list_picks(hub, session, &url)? else {
+            // A 404 is also a wrong or renamed contest or a Hub without the library: never make
+            // a stick without the documents the admin may have picked unless they accepted that.
+            return if allow_missing {
+                Ok(Self::default())
+            } else {
+                Err(Error::Hub(format!(
+                    "The Hub has no document list for the contest \"{}\" (404). The contest may \
+                     be local to Forge, renamed, or the Hub may be out of date. Tick \"Make the \
+                     sticks without contest documents\" to go on without documents.",
+                    settings.contest.name
+                )))
+            };
+        };
         if picks.is_empty() {
             return Ok(Self::default());
         }
@@ -160,7 +175,7 @@ impl StickDocs {
     }
 
     /// Streams the checked archives to the same filenames used in the signed settings.
-    pub fn write_to(&self, image: &Path) -> Result<(), Error> {
+    pub fn write_to(&self, image: &Path, cancel: &AtomicBool) -> Result<(), Error> {
         if self.files.is_empty() {
             return Ok(());
         }
@@ -178,7 +193,7 @@ impl StickDocs {
                 target
                     .truncate()
                     .map_err(|e| Error::io("replacing the document on the stick image", e))?;
-                let result = transfer(source, &mut target, entry.size, &AtomicBool::new(false))?;
+                let result = transfer(source, &mut target, entry.size, cancel)?;
                 target
                     .flush()
                     .map_err(|e| Error::io("saving the document on the stick image", e))?;
@@ -195,11 +210,10 @@ impl StickDocs {
     }
 }
 
-fn list_picks(hub: &str, session: &HubSession, url: &str) -> Result<Vec<Pick>, Error> {
+fn list_picks(hub: &str, session: &HubSession, url: &str) -> Result<Option<Vec<Pick>>, Error> {
     let answer = hub_get(session, url)?;
     if answer.status() == StatusCode::NOT_FOUND {
-        // The contest is local to Forge, or the Hub predates the library.
-        return Ok(Vec::new());
+        return Ok(None);
     }
     check_status(&answer)?;
     let invalid = || Error::Hub("The Hub returned an invalid list of contest documents.".into());
@@ -232,7 +246,7 @@ fn list_picks(hub: &str, session: &HubSession, url: &str) -> Result<Vec<Pick>, E
             return Err(invalid());
         }
     }
-    Ok(picks.packages)
+    Ok(Some(picks.packages))
 }
 
 fn hub_get(session: &HubSession, url: &str) -> Result<Response<ureq::Body>, Error> {
@@ -339,10 +353,10 @@ fn open_download(
     checked_transfer(answer.into_body().into_reader(), &mut archive, pick, cancel)?;
     // A concurrent batch may already have this digest. Keep this verified handle even if the
     // path exists, without replacing the other file.
-    match archive.persist_noclobber(path) {
+    match archive.persist_noclobber(&path) {
         Ok(file) => Ok(file),
         Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
-            let intact = File::open(path_of(cache, pick)).is_ok_and(|mut cached| {
+            let intact = File::open(&path).is_ok_and(|mut cached| {
                 checked_transfer(&mut cached, io::sink(), pick, cancel).is_ok()
             });
             if intact {
@@ -351,15 +365,11 @@ fn open_download(
             // The existing entry is corrupt: replace it with the verified download.
             error
                 .file
-                .persist(path_of(cache, pick))
+                .persist(&path)
                 .map_err(|e| Error::io("caching the checked document", e.error))
         }
         Err(error) => Err(Error::io("caching the checked document", error.error)),
     }
-}
-
-fn path_of(cache: &Path, pick: &Pick) -> std::path::PathBuf {
-    cache.join(&pick.sha256)
 }
 
 fn invalid_download() -> Error {

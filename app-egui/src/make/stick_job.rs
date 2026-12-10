@@ -53,6 +53,8 @@ pub struct Request {
     /// A file to write the first image to: a test without a stick, which needs no rights.
     pub to_file: Option<PathBuf>,
     pub allow_virtual: bool,
+    /// The admin accepted a stick without contest documents when the Hub has no list for the contest.
+    pub allow_no_docs: bool,
     /// Typed for this write: it is not in the profile file.
     pub wifi_password: Option<WifiPassword>,
 }
@@ -320,7 +322,7 @@ fn build_images(
             });
         }
         let disk = hardware.get(index).and_then(Option::as_ref);
-        let stick = build_stick(request, session, settings, image, disk, report)?;
+        let stick = build_stick(request, session, settings, image, disk, cancel, report)?;
         made.push(stick);
         Ok(())
     })
@@ -392,9 +394,13 @@ fn each_image(
             )
             .map_err(|e| e.to_string())?;
             log_files(&files);
-            let mut docs = StickDocs::default();
-            if let Some(session) = session {
-                docs = vault::forget_ended(
+            let docs = if let Some(session) = session {
+                step("image: fetching the data recipient and the contest documents (a first download can take minutes)");
+                // The cheap lookup first: a refused recipient must not come after a long download.
+                profile.settings.data_recipient =
+                    vault::forget_ended(session, fetch_data_recipient(HUB_URL, session))
+                        .map_err(|e| e.to_string())?;
+                vault::forget_ended(
                     session,
                     StickDocs::prepare(
                         HUB_URL,
@@ -404,13 +410,18 @@ fn each_image(
                         wallpaper_bytes,
                         &default_cache().join("docs"),
                         cancel,
+                        request.allow_no_docs,
                     ),
                 )
-                .map_err(|e| e.to_string())?;
-                profile.settings.data_recipient =
-                    vault::forget_ended(session, fetch_data_recipient(HUB_URL, session))
-                        .map_err(|e| e.to_string())?;
-            }
+                .map_err(|e| e.to_string())?
+            } else {
+                // Without a Hub session nothing is signed, so a recipient the profile may hold is
+                // not the organisation's current one: never write it.
+                if profile.settings.data_recipient.take().is_some() {
+                    step("image: not signed in to the Hub, the profile's data recipient is dropped");
+                }
+                StickDocs::default()
+            };
             keep_wifi_password_in_hub(session, &mut profile, request.wifi_password.as_ref());
             snapshot = Some(Snapshot {
                 profile,
@@ -571,13 +582,14 @@ fn build_stick(
     snapshot: &Snapshot,
     out: &Path,
     hardware: Option<&HardwareId>,
+    cancel: &AtomicBool,
     report: &dyn Fn(Progress),
 ) -> Result<MadeStick, String> {
     let made = build_stick_image(request, session, snapshot, out, hardware, report)?;
     if let Err(error) = snapshot
         .files
         .write_to(out)
-        .and_then(|()| snapshot.docs.write_to(out))
+        .and_then(|()| snapshot.docs.write_to(out, cancel))
     {
         // The settings list files that are not on the stick: it must not be written.
         step(&format!(
@@ -1284,6 +1296,7 @@ mod tests {
             confirmed: vec![(3, "ab12".to_owned()), (4, "cd34".to_owned())],
             to_file: None,
             allow_virtual: true,
+            allow_no_docs: false,
             wifi_password: Some(WifiPassword::new(secret)),
         };
         let arguments = elevated_arguments(
@@ -1385,6 +1398,7 @@ mod tests {
             confirmed: Vec::new(),
             to_file: None,
             allow_virtual: false,
+            allow_no_docs: false,
             wifi_password: None,
         };
         let mut seen = Vec::new();
@@ -1414,6 +1428,7 @@ mod tests {
             confirmed: Vec::new(),
             to_file: None,
             allow_virtual: false,
+            allow_no_docs: false,
             wifi_password: None,
         };
         let cancel = AtomicBool::new(true);
