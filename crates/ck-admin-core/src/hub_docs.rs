@@ -91,6 +91,9 @@ impl StickDocs {
     ) -> Result<Self, Error> {
         let hub = checked_base(hub)?;
         let settings = profile.stick_settings();
+        if settings.contest.name.is_empty() {
+            return Ok(Self::default());
+        }
         let contest = utf8_percent_encode(&settings.contest.name, PATH_SEGMENT);
         let url = session.org_url(hub, &format!("/contests/{contest}/docs"))?;
         let picks = list_picks(hub, session, &url)?;
