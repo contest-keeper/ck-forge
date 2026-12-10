@@ -133,6 +133,8 @@ mod contest_docs {
             ),
         ]);
         let mut profile = profile();
+        profile.name = "Cup Final".into();
+        profile.settings.contest.name.clear();
         let docs = StickDocs::prepare(
             &hub,
             &session(),

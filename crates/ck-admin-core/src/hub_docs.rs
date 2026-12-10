@@ -90,7 +90,8 @@ impl StickDocs {
         cancel: &AtomicBool,
     ) -> Result<Self, Error> {
         let hub = checked_base(hub)?;
-        let contest = utf8_percent_encode(&profile.settings.contest.name, PATH_SEGMENT);
+        let settings = profile.stick_settings();
+        let contest = utf8_percent_encode(&settings.contest.name, PATH_SEGMENT);
         let url = session.org_url(hub, &format!("/contests/{contest}/docs"))?;
         let picks = list_picks(hub, session, &url)?;
         if picks.is_empty() {
