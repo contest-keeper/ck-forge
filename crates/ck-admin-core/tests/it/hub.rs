@@ -305,6 +305,43 @@ mod contest_docs {
     }
 
     #[test]
+    fn a_pick_whose_url_leaves_the_contest_path_is_refused_without_a_download() {
+        let dir = TempDir::new().expect("temp directory");
+        let image = crate::support::make_image_with_config_size(&dir, "docs.img", 576);
+        ck_image::write_config_file(&image, "ck-docs-v1", b"1\n").expect("marker");
+        let other = reply(
+            "200 OK",
+            "",
+            &json!({"packages": [{
+                "id": "notes", "name": "Notes", "filename": "notes.txt", "kind": "text",
+                "url": "/api/v1/orgs/other/contests/Cup%20Final/docs/notes",
+                "size": TEXT.len(), "sha256": "1".repeat(64)
+            }]})
+            .to_string(),
+        );
+        let (hub, seen) = fake_hub(vec![me(), other]);
+        let mut profile = profile();
+        let result = StickDocs::prepare(
+            &hub,
+            &session(),
+            &mut profile,
+            &image,
+            0,
+            dir.path(),
+            &AtomicBool::new(false),
+        );
+        assert!(
+            result
+                .err()
+                .expect("foreign url")
+                .to_string()
+                .contains("invalid list")
+        );
+        assert_eq!(profile.settings.docs, Vec::<ck_protocol::DocPackage>::new());
+        assert_eq!(seen.join().expect("Hub requests").len(), 2);
+    }
+
+    #[test]
     fn a_bad_document_digest_never_puts_an_archive_in_the_settings() {
         let dir = TempDir::new().expect("temp directory");
         let image = crate::support::make_image_with_config_size(&dir, "docs.img", 576);
