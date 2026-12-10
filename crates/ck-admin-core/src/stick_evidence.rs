@@ -29,6 +29,9 @@ const MAX_LOG_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_PICTURE_BYTES: u64 = 8 * 1024 * 1024;
 /// A stick that wrote more files than this is not read further.
 const MAX_FILES: usize = 10_000;
+/// All file bodies are held in memory before the first upload; a stick with more than this is read in
+/// several runs (the uploaded files are then skipped by the Hub as the same content).
+const MAX_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
 
 /// One file taken off the stick, named as the Hub keeps it (a picture loses its `.age`, as when the
 /// stick uploads it itself, so a later upload by the stick finds the same file).
@@ -115,7 +118,9 @@ pub fn read_stick_evidence<R: Read + Seek + Send + 'static>(
         Err(e) => return Err(problem(format!("The evidence folder cannot be read: {e}"))),
     };
     let mut found = StickEvidence::default();
-    for entry in entries.take(MAX_FILES) {
+    let mut entries = entries;
+    let mut total = 0_u64;
+    for entry in entries.by_ref().take(MAX_FILES) {
         let entry =
             entry.map_err(|e| problem(format!("The evidence folder cannot be read: {e}")))?;
         let Ok(name) = entry.file_name().as_str().map(str::to_owned) else {
@@ -137,6 +142,13 @@ pub fn read_stick_evidence<R: Read + Seek + Send + 'static>(
             found.skipped.push((name, "too big for the Hub".to_owned()));
             continue;
         }
+        if total + size > MAX_TOTAL_BYTES {
+            found
+                .skipped
+                .push((name, "over the memory limit of one run".to_owned()));
+            continue;
+        }
+        total += size;
         let mut bytes = Vec::new();
         fs.open(&entry.path())
             .map_err(|e| problem(format!("{name} cannot be read: {e}")))?
@@ -148,6 +160,12 @@ pub fn read_stick_evidence<R: Read + Seek + Send + 'static>(
             name: hub_name,
             bytes,
         });
+    }
+    if entries.next().is_some() {
+        found.skipped.push((
+            EVIDENCE_DIR.to_owned(),
+            format!("more than {MAX_FILES} entries: the rest were not read"),
+        ));
     }
     // Logs first, so the Hub has them even if a picture is refused.
     found.files.sort_by(|a, b| {
@@ -168,6 +186,7 @@ impl<R: Read + Seek + Send> Ext4Read for PartitionReader<R> {
         offset: u64,
         dst: &mut [u8],
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        // Fails closed: a filesystem offset past CKSTATE would read the next partition's bytes.
         if offset > self.len || dst.len() as u64 > self.len - offset {
             return Err(io::Error::from(io::ErrorKind::UnexpectedEof).into());
         }
@@ -202,6 +221,8 @@ impl<R: Read + Seek> AlignedDisk<R> {
     }
 
     fn load(&mut self, start: u64) -> io::Result<()> {
+        // The buffer is overwritten below; a failed read must not leave it labelled as the old block.
+        self.block_start = None;
         self.inner.seek(SeekFrom::Start(start))?;
         self.block.resize(READ_BLOCK, 0);
         let mut filled = 0;
@@ -277,6 +298,8 @@ pub struct Recovery {
     pub uploaded: Vec<String>,
     /// Files that were not sent, with the reason.
     pub skipped: Vec<(String, String)>,
+    /// Why the upload stopped early (the Hub or the link failed); `uploaded` is still what went up.
+    pub failed: Option<String>,
 }
 
 /// Reads the evidence of the stick at `disk` (a disk or an image file) and uploads it to the Hub for
@@ -313,9 +336,16 @@ pub fn send_stick_evidence<R: Read + Seek + Send + 'static>(
         ..Recovery::default()
     };
     for evidence in found.files {
-        match upload_evidence_file(hub, session, stick_id, &evidence)? {
-            Ok(()) => recovery.uploaded.push(evidence.name),
-            Err(why) => recovery.skipped.push((evidence.name, why)),
+        match upload_evidence_file(hub, session, stick_id, &evidence) {
+            Ok(Ok(())) => recovery.uploaded.push(evidence.name),
+            Ok(Err(why)) => recovery.skipped.push((evidence.name, why)),
+            // An ended session is the caller's to handle; any other failure keeps what already went up.
+            Err(e @ Error::SignedOut(_)) => return Err(e),
+            Err(e) if recovery.uploaded.is_empty() => return Err(e),
+            Err(e) => {
+                recovery.failed = Some(e.to_string());
+                break;
+            }
         }
     }
     Ok(recovery)
@@ -435,5 +465,44 @@ fn upload_evidence_file(
         status => Err(Error::Hub(format!(
             "The Hub responded with {status} while uploading the evidence."
         ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    /// Fails every read at or past `fail_from`, after delivering a few bytes of it.
+    struct Flaky(Cursor<Vec<u8>>, u64);
+    impl Read for Flaky {
+        fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+            if self.0.position() >= self.1 {
+                return Err(io::Error::other("boom"));
+            }
+            let n = out.len().min(16);
+            self.0.read(&mut out[..n])
+        }
+    }
+    impl Seek for Flaky {
+        fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+            self.0.seek(to)
+        }
+    }
+
+    #[test]
+    fn a_failed_block_load_is_not_served_as_the_old_block() {
+        let data: Vec<u8> = (0..READ_BLOCK * 2)
+            .map(|i| u8::try_from(i % 251).unwrap())
+            .collect();
+        let mut disk = AlignedDisk::new(Flaky(Cursor::new(data.clone()), READ_BLOCK as u64 + 16));
+        let mut first = [0; 8];
+        disk.read_exact(&mut first).unwrap();
+        disk.seek(SeekFrom::Start(READ_BLOCK as u64)).unwrap();
+        assert!(disk.read(&mut first).is_err());
+        disk.seek(SeekFrom::Start(0)).unwrap();
+        let mut again = [0; 8];
+        disk.read_exact(&mut again).unwrap();
+        assert_eq!(again, data[..8]);
     }
 }

@@ -162,6 +162,9 @@ fn hub_evidence(disk: &Path) -> Result<String, Error> {
     for (name, why) in &recovery.skipped {
         let _ = writeln!(text, "  skipped {}: {}", plain(name), plain(why));
     }
+    if let Some(why) = &recovery.failed {
+        let _ = writeln!(text, "  stopped: {}", plain(why));
+    }
     Ok(text)
 }
 
