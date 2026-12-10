@@ -323,21 +323,28 @@ fn build_images(
     } else {
         hardware_of(&request.disks)
     };
-    each_image(request, session, cancel, work, report, |index, settings, image| {
-        let docs = settings.docs.total_bytes();
-        if index == 0 && docs > 0 {
-            report(Progress {
-                phase: DOCUMENTS,
-                done: docs,
-                total: docs,
-                checked: 0,
-            });
-        }
-        let disk = hardware.get(index).and_then(Option::as_ref);
-        let stick = build_stick(request, session, settings, image, disk, cancel, report)?;
-        made.push(stick);
-        Ok(())
-    })
+    each_image(
+        request,
+        session,
+        cancel,
+        work,
+        report,
+        |index, settings, image| {
+            let docs = settings.docs.total_bytes();
+            if index == 0 && docs > 0 {
+                report(Progress {
+                    phase: DOCUMENTS,
+                    done: docs,
+                    total: docs,
+                    checked: 0,
+                });
+            }
+            let disk = hardware.get(index).and_then(Option::as_ref);
+            let stick = build_stick(request, session, settings, image, disk, cancel, report)?;
+            made.push(stick);
+            Ok(())
+        },
+    )
 }
 
 /// Stores a typed Wi-Fi password in the Hub, or takes the one it kept, so the admin types it once.
