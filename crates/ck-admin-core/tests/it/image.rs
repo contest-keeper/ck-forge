@@ -344,3 +344,18 @@ fn a_failed_thin_build_leaves_no_image_or_manifest_behind() {
     assert!(!fixture.path("thin.img").exists());
     assert!(!ck_writer::thin::manifest_path(&fixture.path("thin.img")).exists());
 }
+
+#[test]
+fn reads_the_stick_id_through_a_raw_device_that_takes_only_aligned_reads() {
+    let mut fixture = Fixture::new();
+    fixture.base = crate::support::make_image_with_config(&fixture.dir, "config-base.img");
+    let built = fixture
+        .build("stick-raw.img", &profile("Team A"))
+        .expect("build");
+    let file = std::fs::File::open(fixture.path("stick-raw.img")).expect("open");
+    let mut disk = ck_admin_core::AlignedDisk::new(crate::support::StrictDevice(file));
+    assert_eq!(
+        ck_admin_core::read_stick_id(&mut disk).expect("stick id"),
+        built.config.stick_id.to_string()
+    );
+}

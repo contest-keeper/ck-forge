@@ -145,6 +145,26 @@ fn hub_retire(id: &str) -> Result<String, Error> {
     Ok(format!("Retired the key of {id}\n"))
 }
 
+fn hub_evidence(disk: &Path) -> Result<String, Error> {
+    let session = session()?;
+    let recovery = forget_ended(
+        &session,
+        ck_admin_core::recover_stick_evidence(HUB_URL, &session, disk),
+    )?;
+    let mut text = format!(
+        "Stick {}: {} evidence file(s) are now on the Hub\n",
+        plain(&recovery.stick_id),
+        recovery.uploaded.len()
+    );
+    for name in &recovery.uploaded {
+        let _ = writeln!(text, "  sent    {}", plain(name));
+    }
+    for (name, why) in &recovery.skipped {
+        let _ = writeln!(text, "  skipped {}: {}", plain(name), plain(why));
+    }
+    Ok(text)
+}
+
 fn hub_images() -> Result<String, Error> {
     let session = session()?;
     let images = forget_ended(&session, ck_admin_core::list_hub_images(HUB_URL, &session))?;
@@ -198,6 +218,7 @@ pub(crate) fn run_hub(command: HubCommand) -> Result<String, Error> {
         HubCommand::Push { file } => hub_push(&file),
         HubCommand::Sticks => hub_sticks(),
         HubCommand::Retire { id } => hub_retire(&id),
+        HubCommand::Evidence { disk } => hub_evidence(&disk),
         HubCommand::Images => hub_images(),
         HubCommand::Download { id, out } => hub_download(&id, &out),
     }

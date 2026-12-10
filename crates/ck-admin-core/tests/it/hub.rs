@@ -1354,3 +1354,114 @@ mod profiles {
         );
     }
 }
+
+mod stick_evidence {
+    use std::fs::File;
+    use std::io::Write;
+
+    use crate::support::StrictDevice;
+    use ck_admin_core::{AlignedDisk, Error, HubSession, read_stick_evidence, send_stick_evidence};
+    use tempfile::TempDir;
+
+    use super::{fake_hub, me, reply};
+
+    const FIXTURE: &[u8] = include_bytes!("../fixtures/stick-state.img.zst");
+    const STICK: &str = "11111111-aaaa-4aaa-8aaa-111111111111";
+    const FIRST: &str = "11111111-1111-4111-8111-111111111111.log";
+    const LAST: &str = "22222222-2222-4222-8222-222222222222.log";
+    // Kept on the stick as `<boot id>-screenshot-1.jpg.age`; the stick uploads it as `screenshot-1.jpg`.
+    const PICTURE: &str = "screenshot-1.jpg";
+
+    /// A disk of 4 MiB with one GPT partition named CKSTATE holding an ext4 tree: `var/lib/ck/evidence`
+    /// with two logs, one picture (`.jpg.age`), a `.sent` marker and a stray text file. Made with
+    /// `sgdisk -n 1:2048:0 -c 1:CKSTATE` and `mkfs.ext4 -d tree`; the files are opaque text, as Forge
+    /// never opens them.
+    fn stick(dir: &TempDir) -> AlignedDisk<StrictDevice<File>> {
+        let path = dir.path().join("stick.img");
+        File::create(&path)
+            .expect("image")
+            .write_all(&zstd::decode_all(FIXTURE).expect("fixture"))
+            .expect("write");
+        AlignedDisk::new(StrictDevice(File::open(path).expect("open")))
+    }
+
+    fn session() -> HubSession {
+        HubSession::restore("fixture-bearer".to_owned(), "admin@example.test".to_owned())
+    }
+
+    #[test]
+    fn reads_the_logs_and_pictures_and_nothing_else() {
+        let dir = TempDir::new().expect("dir");
+        let found = read_stick_evidence(stick(&dir)).expect("evidence");
+        let names: Vec<_> = found.files.iter().map(|f| f.name.as_str()).collect();
+        // Logs first; the picture has lost its `.age`; the marker and the stray file are left alone.
+        assert_eq!(names, [FIRST, LAST, PICTURE]);
+        assert!(found.skipped.is_empty(), "{:?}", found.skipped);
+        let last = &found.files[1];
+        assert_eq!(last.bytes, b"bGluZSBvZiB0aGUgbGFzdCBib290\n");
+        assert_eq!(last.sha256, ck_crypto::sha256_hex(&last.bytes));
+        assert!(found.files[2].bytes.starts_with(b"age-encryption.org/v1"));
+    }
+
+    #[test]
+    fn a_disk_without_a_state_partition_or_a_filesystem_is_refused() {
+        let blank = tempfile::tempfile().expect("file");
+        blank.set_len(1 << 20).expect("size");
+        assert!(read_stick_evidence(AlignedDisk::new(blank)).is_err());
+        // A GPT without CKSTATE is not a stick: a base image made by the support code.
+        let dir = TempDir::new().expect("dir");
+        let image = crate::support::make_image(&dir, "plain.img");
+        let plain = AlignedDisk::new(File::open(image).expect("open"));
+        let Err(Error::Files(why)) = read_stick_evidence(plain) else {
+            panic!("a disk without CKSTATE must be refused");
+        };
+        assert!(why.contains("CKSTATE"), "{why}");
+        // A damaged partition table or filesystem fails, never panics.
+        let dir = TempDir::new().expect("dir");
+        let mut bytes = zstd::decode_all(FIXTURE).expect("fixture");
+        for at in [(2048 * 512 + 1024 + 0x38) as usize, 512 + 8, 1024 + 40] {
+            bytes[at] ^= 0xff;
+        }
+        let path = dir.path().join("broken.img");
+        std::fs::write(&path, bytes).expect("write");
+        assert!(read_stick_evidence(AlignedDisk::new(File::open(path).expect("open"))).is_err());
+    }
+
+    #[test]
+    fn uploads_each_file_by_name_with_its_hash_and_reports_a_refusal() {
+        let dir = TempDir::new().expect("dir");
+        let ok = reply("200 OK", "", r#"{"complete":true}"#);
+        let (hub, seen) = fake_hub(vec![
+            me(),
+            ok.clone(),
+            reply("409 Conflict", "", r#"{"error":"other content"}"#),
+            ok,
+        ]);
+        let recovery = send_stick_evidence(&hub, &session(), STICK, stick(&dir)).expect("recovery");
+        assert_eq!(recovery.uploaded, [FIRST, PICTURE]);
+        assert_eq!(recovery.skipped.len(), 1);
+        assert_eq!(recovery.skipped[0].0, LAST);
+        let seen = seen.join().expect("requests");
+        let (head, body) = seen[1].split_once("\r\n\r\n").expect("request");
+        let head = head.to_ascii_lowercase();
+        assert!(head.starts_with(&format!(
+            "put /api/v1/orgs/acm/sticks/{STICK}/evidence/{FIRST} http/1.1"
+        )));
+        assert!(head.contains("authorization: bearer fixture-bearer"));
+        assert!(head.contains(&format!(
+            "x-ck-file-sha256: {}",
+            ck_crypto::sha256_hex(body.as_bytes())
+        )));
+        assert!(head.contains("content-type: application/octet-stream"));
+    }
+
+    #[test]
+    fn a_signed_out_session_stops_the_upload() {
+        let dir = TempDir::new().expect("dir");
+        let (hub, _) = fake_hub(vec![me(), reply("401 Unauthorized", "", "")]);
+        let Err(Error::SignedOut(_)) = send_stick_evidence(&hub, &session(), STICK, stick(&dir))
+        else {
+            panic!("a 401 must ask for a new sign-in");
+        };
+    }
+}

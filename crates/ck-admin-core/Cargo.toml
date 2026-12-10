@@ -25,6 +25,7 @@ base64 = "0.23.1"
 uuid = { version = "1.26.1", features = ["v4"] }
 ck-macos-wifi = { path = "../ck-macos-wifi", version = "0.1.0" }
 sha-crypt = { version = "0.6.0", features = ["getrandom"] }
+ext4-view = { version = "1.0.0", features = ["std"] }
 fatfs = { version = "0.3.6", default-features = false, features = ["std", "alloc"] }
 fscommon = "0.1.1"
 hex = "0.4.3"
