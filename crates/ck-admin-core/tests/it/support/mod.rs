@@ -144,3 +144,37 @@ fn write_gpt_with(file: &mut File, partitions: &[(Guid, u8, u64, u64, &str)]) {
     }
     write_gpt_table(file, &entries);
 }
+
+// This file is also included by other test binaries that never use the device.
+#[allow(unused_imports)]
+pub use strict::StrictDevice;
+
+mod strict {
+    use std::io::{self, Read, Seek, SeekFrom};
+
+    /// A disk that behaves like a raw device: it takes reads only at sector boundaries and in whole
+    /// sectors, and it cannot be asked for its end.
+    pub struct StrictDevice<R>(pub R);
+
+    impl<R: Read + Seek> Read for StrictDevice<R> {
+        fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+            let at = self.0.stream_position()?;
+            if !at.is_multiple_of(512) || !out.len().is_multiple_of(512) {
+                return Err(io::Error::other(format!(
+                    "unaligned read of {} bytes at {at}",
+                    out.len()
+                )));
+            }
+            self.0.read(out)
+        }
+    }
+
+    impl<R: Read + Seek> Seek for StrictDevice<R> {
+        fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+            if matches!(to, SeekFrom::End(_)) {
+                return Err(io::Error::other("a raw disk has no known end"));
+            }
+            self.0.seek(to)
+        }
+    }
+}

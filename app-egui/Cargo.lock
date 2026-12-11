@@ -369,6 +369,7 @@ dependencies = [
  "ck-macos-wifi",
  "ck-protocol",
  "ck-writer",
+ "ext4-view",
  "fatfs",
  "fscommon",
  "hex",

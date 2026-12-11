@@ -459,7 +459,7 @@ fn image_settings_bytes(image: &Path) -> Result<Vec<u8>, Error> {
     }
 }
 
-fn parse_image_configuration(bytes: &[u8]) -> Result<ImageConfiguration, Error> {
+pub(crate) fn parse_image_configuration(bytes: &[u8]) -> Result<ImageConfiguration, Error> {
     let json: serde_json::Value =
         serde_json::from_slice(bytes).map_err(Error::ImageSettingsUnreadable)?;
     if json.get("schema").and_then(serde_json::Value::as_u64) == Some(u64::from(ENROLMENT_SCHEMA)) {

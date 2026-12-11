@@ -68,6 +68,12 @@ pub(crate) enum HubCommand {
         /// The stick id shown by `hub sticks`
         id: String,
     },
+    /// Read the evidence a stick wrote and never sent (from its CKSTATE partition) and upload it to the Hub.
+    /// The files stay encrypted: Forge holds no key. A raw disk needs an administrator terminal
+    Evidence {
+        /// A disk of the stick (`\\.\PhysicalDrive2`, `/dev/rdisk4`) or a stick image file
+        disk: PathBuf,
+    },
     /// List the base images the Hub offers
     Images,
     /// Download a base image from the Hub, verify it and expand it to a raw .img

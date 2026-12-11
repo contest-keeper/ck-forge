@@ -1135,7 +1135,7 @@ pub(crate) fn check_profile_id(id: &str) -> Result<(), Error> {
     Ok(())
 }
 
-fn unreachable_hub(base: &str, error: &ureq::Error) -> Error {
+pub(crate) fn unreachable_hub(base: &str, error: &ureq::Error) -> Error {
     Error::Hub(format!("The Hub at {base} could not be reached: {error}"))
 }
 

@@ -151,6 +151,7 @@ dependencies = [
  "ck-protocol",
  "ck-writer",
  "crc32fast",
+ "ext4-view",
  "fatfs",
  "fscommon",
  "hex",
