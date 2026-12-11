@@ -113,7 +113,19 @@ impl Picker {
             "Added to the standard apps. Such an image is for your own use, not for publishing.",
         );
         if self.loading {
-            widgets::hint(ui, &format!("{}\u{2026}", self.status));
+            if !self.status.is_empty() {
+                widgets::hint(ui, &format!("{}\u{2026}", self.status));
+            }
+            widgets::skeleton(
+                ui,
+                &[
+                    (1.0, 28.0),
+                    (1.0, 28.0),
+                    (0.9, 28.0),
+                    (1.0, 28.0),
+                    (0.8, 28.0),
+                ],
+            );
             return;
         }
         if !self.failure.is_empty() {

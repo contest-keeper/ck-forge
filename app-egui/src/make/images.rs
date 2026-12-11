@@ -546,7 +546,7 @@ impl Screen {
         let Some(images) = self.hub.as_ref().filter(|images| !images.is_empty()) else {
             let none = self.hub.is_some();
             if self.loading {
-                widgets::hint(ui, "Finding images\u{2026}");
+                widgets::skeleton(ui, &[(0.4, 14.0), (1.0, 30.0)]);
             } else {
                 if Btn::new("Refresh")
                     .small()

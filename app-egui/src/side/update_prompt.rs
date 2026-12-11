@@ -357,7 +357,7 @@ impl Banner {
             const MB: u64 = 1024 * 1024;
             if total == 0 {
                 words(ui, &format!("Downloading the update: {} MB", done / MB));
-                ui.spinner();
+                widgets::skeleton(ui, &[(1.0, 8.0)]);
             } else {
                 widgets::split_line(
                     ui,
@@ -720,6 +720,10 @@ mod tests {
         });
         capture("update-mandatory", 0.0, |forge| {
             forge.update = Banner::offering(true);
+        });
+        capture("update-downloading-unknown", 0.0, |forge| {
+            forge.update = Banner::offering(false);
+            forge.update.state = State::Downloading(21 << 20, 0);
         });
         capture("update-downloading", 0.0, |forge| {
             forge.update = Banner::offering(false);

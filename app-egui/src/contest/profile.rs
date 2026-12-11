@@ -507,6 +507,8 @@ impl Screen {
                     profile,
                     state.profile_revision,
                     self.hub_contests.as_deref(),
+                    // Signed in and the Hub is answering: the list is on its way.
+                    state.hub_email.is_some() && self.hub_contests.is_none() && self.hub.busy(),
                 );
             }
             self.contest_buttons(ui, state, ready);
@@ -621,12 +623,14 @@ impl Screen {
         let lines = match entry.file.as_deref().map(Profile::load) {
             Some(Ok(profile)) => summary(&profile),
             Some(Err(error)) => vec![("Problem", error.to_string())],
-            None => {
-                if let Some(id) = &entry.hub_id {
+            // No lines yet: the pop-up shows a skeleton until the Hub answers or fails.
+            None => match &entry.hub_id {
+                Some(id) => {
                     self.hub.peek(ctx, id.clone());
+                    Vec::new()
                 }
-                vec![("Settings", "Loading from the Hub\u{2026}".to_owned())]
-            }
+                None => vec![("Problem", "This profile has no file.".to_owned())],
+            },
         };
         self.preview = Some(Preview { entry, lines });
     }
@@ -638,6 +642,9 @@ impl Screen {
         };
         let (open, dismissed) = widgets::dialog(ctx, "profile-preview", 520.0, |ui| {
             let close = widgets::dialog_title(ui, &preview.entry.name);
+            if preview.lines.is_empty() {
+                widgets::skeleton(ui, &[(0.7, 14.0), (0.9, 14.0), (0.5, 14.0), (0.8, 14.0)]);
+            }
             for (label, value) in &preview.lines {
                 ui.horizontal_top(|ui| {
                     ui.add_sized([150.0, 0.0], egui::Label::new(*label));
@@ -794,7 +801,13 @@ impl Screen {
                     }
                 });
             });
-            if entries.is_empty() {
+            if entries.is_empty()
+                && state.hub_email.is_some()
+                && self.hub_profiles.is_none()
+                && self.hub.busy()
+            {
+                widgets::skeleton(ui, &[(1.0, 36.0)]);
+            } else if entries.is_empty() {
                 let text = if state.hub_email.is_some() {
                     "There are no saved profiles yet. Save this one and it will be listed here."
                 } else {
