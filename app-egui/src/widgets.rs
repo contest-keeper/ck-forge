@@ -1046,7 +1046,7 @@ pub fn skeleton(ui: &mut Ui, bars: &[(f32, f32)]) {
         info
     });
     let animated = ui.style().animation_time > 0.0;
-    let mix = if animated {
+    let mix = if animated && ui.is_rect_visible(rect) {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(33));
         pulse(ui.input(|input| input.time))
