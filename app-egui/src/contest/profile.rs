@@ -507,6 +507,8 @@ impl Screen {
                     profile,
                     state.profile_revision,
                     self.hub_contests.as_deref(),
+                    // Signed in and the Hub is answering: the list is on its way.
+                    state.hub_email.is_some() && self.hub_contests.is_none() && self.hub.busy(),
                 );
             }
             self.contest_buttons(ui, state, ready);

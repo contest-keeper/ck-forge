@@ -1051,9 +1051,9 @@ pub fn skeleton(ui: &mut Ui, bars: &[(f32, f32)]) {
             .request_repaint_after(std::time::Duration::from_millis(33));
         pulse(ui.input(|input| input.time))
     } else {
-        0.0
+        0.5
     };
-    let colour = t.c.soft.lerp_to_gamma(t.c.line, mix);
+    let colour = t.c.line.lerp_to_gamma(t.c.line_strong, mix);
     let radius = if t.classic() { 0.0 } else { 4.0 };
     let mut top = rect.top();
     for &(share, bar) in bars {

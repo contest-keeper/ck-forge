@@ -491,7 +491,13 @@ fn number_field(ui: &mut Ui, label: &str, hint: &str, held: String, apply: impl 
 }
 
 /// The card "Contest".
-pub fn contest(ui: &mut Ui, profile: &mut Profile, revision: u64, hub: Option<&[HubContest]>) {
+pub fn contest(
+    ui: &mut Ui,
+    profile: &mut Profile,
+    revision: u64,
+    hub: Option<&[HubContest]>,
+    loading: bool,
+) {
     let was = (
         profile.settings.contest.platform,
         profile.settings.contest.contest_id.clone(),
@@ -518,6 +524,8 @@ pub fn contest(ui: &mut Ui, profile: &mut Profile, revision: u64, hub: Option<&[
         _ => {
             if let Some(contests) = listed {
                 hub_contest_field(ui, &mut profile.settings, contests);
+            } else if loading {
+                widgets::skeleton(ui, &[(0.3, 12.0), (1.0, 30.0)]);
             } else {
                 let hint = if hub.is_some() {
                     "There are no contests on the Hub yet. Please add one on the Contests page of the Hub."
@@ -533,7 +541,7 @@ pub fn contest(ui: &mut Ui, profile: &mut Profile, revision: u64, hub: Option<&[
             }
         }
     });
-    if listed.is_none() {
+    if listed.is_none() && !loading {
         // Without the Hub the judge and the number are typed, as before.
         grid(ui, &[0, 1], |ui, at| match at {
             0 => platform_field(ui, &mut profile.settings.contest),

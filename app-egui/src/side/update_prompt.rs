@@ -721,6 +721,10 @@ mod tests {
         capture("update-mandatory", 0.0, |forge| {
             forge.update = Banner::offering(true);
         });
+        capture("update-downloading-unknown", 0.0, |forge| {
+            forge.update = Banner::offering(false);
+            forge.update.state = State::Downloading(21 << 20, 0);
+        });
         capture("update-downloading", 0.0, |forge| {
             forge.update = Banner::offering(false);
             forge.update.state = State::Downloading(21 << 20, 48 << 20);
