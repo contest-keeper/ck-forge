@@ -357,7 +357,7 @@ impl Banner {
             const MB: u64 = 1024 * 1024;
             if total == 0 {
                 words(ui, &format!("Downloading the update: {} MB", done / MB));
-                ui.spinner();
+                widgets::skeleton(ui, &[(1.0, 8.0)]);
             } else {
                 widgets::split_line(
                     ui,

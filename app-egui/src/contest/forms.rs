@@ -343,6 +343,7 @@ fn wifi_picker_ui(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
             ui,
             "Looking for networks. macOS may ask for Location first.",
         );
+        widgets::skeleton(ui, &[(1.0, 24.0), (1.0, 24.0), (0.8, 24.0)]);
         if Btn::new("Cancel").small().show(ui).clicked() {
             cancel_wait(typed);
         }

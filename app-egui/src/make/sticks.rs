@@ -457,12 +457,11 @@ impl Screen {
                 "Retire old keys after verifying rewritten sticks and finishing uploads. History stays in the Hub.",
             );
             if rows.is_empty() {
-                let text = if self.loading {
-                    "Loading sticks from the Hub\u{2026}"
+                if self.loading {
+                    widgets::skeleton(ui, &[(1.0, 32.0), (1.0, 32.0), (1.0, 32.0)]);
                 } else {
-                    "There are no sticks with an active key."
-                };
-                widgets::hint(ui, text);
+                    widgets::hint(ui, "There are no sticks with an active key.");
+                }
             }
             for (name, id, old) in rows {
                 widgets::path_row(ui, &name, &[id.as_str()], |ui| {
@@ -516,7 +515,7 @@ impl Screen {
         };
         if self.others.is_none() {
             if self.loading {
-                widgets::hint(ui, "Loading sticks from the Hub\u{2026}");
+                widgets::skeleton(ui, &[(1.0, 28.0), (1.0, 28.0)]);
             } else if Btn::new("Refresh").small().enabled(idle).show(ui).clicked() {
                 self.refresh(ui.ctx().clone());
             }
