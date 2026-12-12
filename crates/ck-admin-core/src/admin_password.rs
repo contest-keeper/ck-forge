@@ -103,4 +103,48 @@ mod tests {
             serde_json::from_str(r#"{"name":"Cup","rounds":[]}"#).unwrap();
         assert_eq!(viewer.admin_password, None);
     }
+
+    #[test]
+    fn a_hub_contest_gives_a_notice_language_only_when_it_is_a_short_lowercase_code() {
+        let language = |body: &str| {
+            serde_json::from_str::<crate::HubContest>(body)
+                .unwrap()
+                .notice_language()
+        };
+        assert_eq!(language(r#"{"name":"Cup"}"#), None);
+        assert_eq!(language(r#"{"name":"Cup","notice_language":null}"#), None);
+        assert_eq!(
+            language(r#"{"name":"Cup","notice_language":"ro"}"#).as_deref(),
+            Some("ro")
+        );
+        assert_eq!(
+            language(r#"{"name":"Cup","notice_language":"fil"}"#).as_deref(),
+            Some("fil")
+        );
+        for bad in ["", "r", "RO", "r0", "roma", "r\u{103}"] {
+            let body = format!(r#"{{"name":"Cup","notice_language":"{bad}"}}"#);
+            assert_eq!(language(&body), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_hub_contest_gives_a_window_only_when_both_ends_are_known_and_valid() {
+        let window = |body: &str| {
+            serde_json::from_str::<crate::HubContest>(body)
+                .unwrap()
+                .window()
+        };
+        let both =
+            r#"{"name":"Cup","starts_at":"2026-12-10T08:00:00Z","ends_at":"2026-12-10T13:00:00Z"}"#;
+        let got = window(both).unwrap();
+        assert_eq!(got.start, "2026-12-10T08:00:00Z".parse().unwrap());
+        assert_eq!(got.end, "2026-12-10T13:00:00Z".parse().unwrap());
+        assert_eq!(
+            window(r#"{"name":"Cup","ends_at":"2026-12-10T13:00:00Z"}"#),
+            None
+        );
+        let backwards =
+            r#"{"name":"Cup","starts_at":"2026-12-10T13:00:00Z","ends_at":"2026-12-10T08:00:00Z"}"#;
+        assert_eq!(window(backwards), None);
+    }
 }

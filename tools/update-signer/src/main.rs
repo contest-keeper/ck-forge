@@ -13,7 +13,8 @@ use minisign::{KeyPair, PublicKeyBox, SecretKeyBox, SignatureBox};
 
 const KEY_VARIABLE: &str = "CK_UPDATE_SIGNING_KEY";
 const PUBKEY_VARIABLE: &str = "CK_UPDATE_PUBKEY";
-const USAGE: &str = "usage: update-signer generate <private-out> <public-out> | sign <file>";
+const USAGE: &str =
+    "usage: update-signer generate <private-out> <public-out> | sign <file> <version> <platform>";
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -21,14 +22,21 @@ fn main() -> ExitCode {
         [command, private, public] if command == "generate" => {
             generate(Path::new(private), Path::new(public))
         }
-        [command, file] if command == "sign" => match std::env::var(KEY_VARIABLE) {
-            Ok(key) => sign(
-                &key,
-                std::env::var(PUBKEY_VARIABLE).ok().as_deref(),
-                Path::new(file),
-            ),
-            Err(_) => Err(format!("{KEY_VARIABLE} is not set or is not text")),
-        },
+        [command, file, version, platform] if command == "sign" => {
+            match (
+                std::env::var(KEY_VARIABLE),
+                binding(&version.to_string_lossy(), &platform.to_string_lossy()),
+            ) {
+                (Ok(key), Ok(comment)) => sign(
+                    &key,
+                    std::env::var(PUBKEY_VARIABLE).ok().as_deref(),
+                    Path::new(file),
+                    &comment,
+                ),
+                (_, Err(error)) => Err(error),
+                (Err(_), _) => Err(format!("{KEY_VARIABLE} is not set or is not text")),
+            }
+        }
         _ => Err(USAGE.to_owned()),
     };
     match result {
@@ -89,9 +97,29 @@ fn check(pubkey: &str, signature: &SignatureBox, file: &Path) -> Result<(), Stri
         .map_err(|_| format!("the signature does not match {PUBKEY_VARIABLE}"))
 }
 
-/// Writes `<file>.sig`, after checking it against `pubkey` when one is given. No error here may quote
-/// the key.
-fn sign(key: &str, pubkey: Option<&str>, file: &Path) -> Result<(), String> {
+/// The signed (trusted) comment of a signature: which version and system it is for. The update feed
+/// is not signed, so this is what stops an old installer, which has a valid signature of its own,
+/// from being served as a new version. `app-egui/src/update.rs` reads it back.
+fn binding(version: &str, platform: &str) -> Result<String, String> {
+    // One plain word each: the comment is split on spaces by the app.
+    let plain = |text: &str| {
+        !text.is_empty()
+            && text
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || ".-_+".contains(c))
+    };
+    if plain(version) && plain(platform) {
+        Ok(format!(
+            "ck-forge-update version={version} platform={platform}"
+        ))
+    } else {
+        Err("the version and the platform must be plain words".to_owned())
+    }
+}
+
+/// Writes `<file>.sig`, after checking it against `pubkey` when one is given. `comment` becomes the
+/// signed comment of the signature. No error here may quote the key.
+fn sign(key: &str, pubkey: Option<&str>, file: &Path, comment: &str) -> Result<(), String> {
     let text = STANDARD
         .decode(key.trim())
         .ok()
@@ -104,7 +132,7 @@ fn sign(key: &str, pubkey: Option<&str>, file: &Path) -> Result<(), String> {
             format!("{KEY_VARIABLE} is not a minisign private key with an empty password")
         })?;
     let data = File::open(file).map_err(|e| format!("could not read {}: {e}", file.display()))?;
-    let signature = minisign::sign(None, &secret, data, None, None)
+    let signature = minisign::sign(None, &secret, data, Some(comment), None)
         .map_err(|e| format!("could not sign {}: {e}", file.display()))?;
     if let Some(pubkey) = pubkey {
         check(pubkey, &signature, file)?;
@@ -153,7 +181,8 @@ mod tests {
         std::fs::write(&setup, b"installer bytes").expect("setup");
         // A trailing newline is what a secret store or a shell may add.
         let shared = std::fs::read_to_string(&public).expect("public key");
-        sign(&format!("{key}\n"), Some(&shared), &setup).expect("signed");
+        let comment = binding("1.2.3", "windows-x86_64").expect("comment");
+        sign(&format!("{key}\n"), Some(&shared), &setup, &comment).expect("signed");
 
         // A public key of another pair is refused and nothing is written.
         let (other_private, other_public) = (folder.join("p2"), folder.join("pub2"));
@@ -161,7 +190,7 @@ mod tests {
         let wrong = std::fs::read_to_string(&other_public).expect("public key");
         let unsigned = folder.join("unsigned.exe");
         std::fs::write(&unsigned, b"x").expect("file");
-        assert!(sign(&key, Some(&wrong), &unsigned).is_err());
+        assert!(sign(&key, Some(&wrong), &unsigned, &comment).is_err());
         assert!(!folder.join("unsigned.exe.sig").exists());
 
         // The same checks as `verify` in app-egui/src/update.rs.
@@ -170,6 +199,11 @@ mod tests {
         let mut verifier = pubkey.verify_stream(&signature).expect("same key");
         verifier.update(b"installer bytes");
         verifier.finalize().expect("signature matches");
+        // The version and system are in the signed comment, where the app reads them.
+        assert_eq!(
+            signature.trusted_comment(),
+            "ck-forge-update version=1.2.3 platform=windows-x86_64"
+        );
 
         std::fs::remove_dir_all(folder).expect("cleaned");
     }
@@ -179,10 +213,27 @@ mod tests {
         let file = Path::new("Cargo.toml");
         let not_a_key = STANDARD.encode("untrusted comment: x\nSECRET");
         for bad in ["", "SECRET!!", "/w==", &not_a_key] {
-            let error = sign(bad, None, file).expect_err("refused");
+            let error = sign(bad, None, file, "c").expect_err("refused");
             assert!(error.starts_with(KEY_VARIABLE), "{error}");
             assert!(!error.contains("SECRET"), "{error}");
         }
         assert!(!Path::new("Cargo.toml.sig").exists());
+    }
+
+    #[test]
+    fn the_signed_comment_takes_plain_words_only() {
+        assert!(binding("0.5.214", "darwin-universal").is_ok());
+        for (version, platform) in [
+            ("", "w"),
+            ("1 2", "w"),
+            ("1", "w\nx"),
+            ("1\t2", "w"),
+            ("1", ""),
+        ] {
+            assert!(
+                binding(version, platform).is_err(),
+                "{version:?} {platform:?}"
+            );
+        }
     }
 }

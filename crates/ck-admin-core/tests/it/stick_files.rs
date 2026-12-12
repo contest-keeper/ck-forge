@@ -2,6 +2,7 @@
 //! build and putting them on the stick.
 
 use std::fs;
+use std::io::{Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use ck_admin_core::{
@@ -9,7 +10,7 @@ use ck_admin_core::{
     files_capacity, remove_file, sanitise_name, show_image,
 };
 use ck_protocol::{
-    FileTarget, MAX_STICK_FILES, MAX_STICK_FILES_TOTAL_BYTES, is_valid_stick_file_name,
+    DocPackage, FileTarget, MAX_STICK_FILES, MAX_STICK_FILES_TOTAL_BYTES, is_valid_stick_file_name,
 };
 use tempfile::TempDir;
 
@@ -469,8 +470,15 @@ fn a_stale_list_in_the_settings_is_cleared_when_the_profile_has_no_files() {
     assert_eq!(files.entries().len(), 1);
 
     profile.files.clear();
+    profile.settings.docs.push(DocPackage {
+        name: "old-notes".into(),
+        file: "old-notes.tar.zst".into(),
+        sha256: ck_crypto::sha256_hex(b"old"),
+        size: 3,
+    });
     let none = StickFiles::prepare(&path, &mut profile, &base, 0).expect("prepare");
     assert!(none.is_empty() && profile.settings.files.is_empty());
+    assert_eq!(profile.settings.docs, Vec::<DocPackage>::new());
 }
 
 #[test]
@@ -563,12 +571,23 @@ fn a_new_set_of_files_fits_where_the_old_one_was() {
         .expect("read")
         .write_to(&image)
         .expect("second set");
-    assert_eq!(
-        ck_image::read_config_file(&image, "file-1")
-            .expect("file-1")
-            .len() as u64,
-        10 * MB
-    );
+    // ck-image's reader stops at 4 MiB, so the size is read through the FAT volume itself.
+    assert_eq!(config_file_len(&image, "file-1"), 10 * MB);
+}
+
+fn config_file_len(image: &Path, name: &str) -> u64 {
+    let mut file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(image)
+        .expect("open image");
+    let partitions = ck_image::read_partitions(&mut file).expect("partitions");
+    let config = ck_image::find_config(&partitions).expect("config partition");
+    let slice =
+        fscommon::StreamSlice::new(file, config.start_byte(), config.end_byte()).expect("slice");
+    let volume = fatfs::FileSystem::new(slice, fatfs::FsOptions::new()).expect("volume");
+    let mut file = volume.root_dir().open_file(name).expect("file");
+    file.seek(SeekFrom::End(0)).expect("end")
 }
 
 // Windows does not allow a backslash in a file name.

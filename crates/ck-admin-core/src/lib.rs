@@ -7,13 +7,16 @@ mod error;
 mod file;
 mod hardware;
 mod host_wifi;
+mod host_wifi_macos;
 mod hub;
+mod hub_docs;
 mod hub_images;
 mod hub_profile;
 mod image;
 mod profile;
 mod registry;
 mod stick;
+mod stick_evidence;
 mod stick_files;
 pub mod vault;
 mod wallpaper;
@@ -25,35 +28,47 @@ pub use ck_base_image::{
     icons_dir, import_image, import_image_cancellable, load_app_catalog, valid_package,
 };
 pub use error::Error;
-pub use file::folder_of;
+pub use file::{default_cache, folder_of};
 pub use hardware::HardwareId;
-pub use host_wifi::{HostWifi, host_wifi};
-pub use hub::{
-    HubContest, HubProfile, HubRound, HubSession, HubStick, HubStickDisk, MintedEnrolmentCode,
-    Pairing, PairingEnd, ProfileSummary, Pushed, delete_profile, fetch_profile, list_contests,
-    list_profiles, list_sticks, mint_enrolment_code, new_profile_id, organization_name,
-    push_registry, push_registry_signed_in, record_config_hash, record_stick_write,
-    retire_stick_credential, sign_out, sign_settings, start_pairing, upload_profile,
-    wait_for_pairing, watch_pairing,
+pub use host_wifi::{
+    HostWifi, cancel_location_wait, host_wifi, host_wifi_name, host_wifi_password_of,
+    is_location_problem, list_host_wifi, open_location_settings, request_location_access,
 };
+pub use hub::{
+    HubContest, HubNotice, HubProfile, HubRound, HubSession, HubStick, HubStickDisk,
+    MintedEnrolmentCode, Pairing, PairingEnd, ProfileSummary, Pushed, delete_profile,
+    fetch_data_recipient, fetch_privacy_notice, fetch_profile, list_contests, list_profiles,
+    list_sticks, mint_enrolment_code, new_profile_id, organization_name, push_registry,
+    push_registry_signed_in, record_config_hash, record_stick_write, retire_stick_credential,
+    sign_out, sign_settings, start_pairing, upload_profile, wait_for_pairing, watch_pairing,
+};
+pub use hub_docs::StickDocs;
 pub use hub_images::{
     HubImage, HubImageDownload, HubImageStep, download_hub_image, list_hub_images,
     prepare_hub_image_download,
 };
 pub use hub_profile::{
-    HUB_URL, LoadedProfile, load_hub_profile, save_hub_profile, sync_wifi_password,
+    HUB_URL, LoadedProfile, load_hub_profile, peek_hub_profile, save_hub_profile,
+    sync_wifi_password,
 };
+#[cfg(feature = "legacy-token-builders")]
+pub use image::{Built, build_image, build_thin_image};
 pub use image::{
-    Built, EnrolmentBuild, ImageConfiguration, SignSettings, build_enrolment_image, build_image,
-    build_thin_image, check_one_stick, configure_image, enrolment_config_sha256,
-    image_configuration, requires_signed_settings, show_image, stick_config_sha256,
-    supports_enrolment,
+    EnrolmentBuild, ImageConfiguration, SignSettings, build_enrolment_image, check_one_stick,
+    configure_image, enrolment_config_sha256, image_configuration, requires_signed_settings,
+    show_image, stick_config_sha256, supports_enrolment,
 };
 pub use profile::{
     ContestBookmark, Profile, StickKeyWindow, added_sites, contest_url, follow_contest, site_of,
 };
 pub use registry::{CredentialScope, Registry, RegistryEntry};
-pub use stick::{local_now, make_stick_config};
+pub use stick::local_now;
+#[cfg(feature = "legacy-token-builders")]
+pub use stick::make_stick_config;
+pub use stick_evidence::{
+    AlignedDisk, EvidenceFile, Recovery, StickEvidence, read_stick_evidence, read_stick_id,
+    recover_stick_evidence, send_stick_evidence,
+};
 pub use stick_files::{
     FILES_FOLDER, ProfileFile, StickFiles, add_file, capacity as files_capacity, copy_files,
     remove_file, sanitise_name,

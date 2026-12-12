@@ -1,7 +1,7 @@
 //! Steps 2 and 3, the sticks and the write: one image for each stick, written to the ticked disks by
 //! `ck-forge stick write` started with administrator rights (the permission prompt of Windows or
 //! macOS). The window stays unelevated, shows the helper's progress and can cancel. On other
-//! systems it shows the command to run in a terminal. The rules are those of `MakePage.svelte` of the earlier window.
+//! systems it explains that writing to a file is available instead. The rules are those of `MakePage.svelte` of the earlier window.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -12,7 +12,7 @@ use std::thread;
 use std::time::Instant;
 
 use ck_admin_core::{
-    HUB_URL, HardwareId, HostWifi, HubStick, host_wifi, list_sticks, requires_signed_settings,
+    HUB_URL, HardwareId, HostWifi, HubStick, host_wifi, host_wifi_password_of, list_sticks,
     supports_enrolment, vault,
 };
 use ck_protocol::WifiPassword;
@@ -21,7 +21,7 @@ use eframe::egui::{Align, Context, TextFormat, Ui, text::LayoutJob, vec2};
 
 use crate::make::format::{self, erase_confirmation, stick_label};
 use crate::make::progress::Bar;
-use crate::make::stick_job::{Event as JobEvent, Request, quote_posix, run};
+use crate::make::stick_job::{Event as JobEvent, Request, run};
 use crate::make::sticks::{Choice, confirm_retire};
 use crate::theme::{Weight, font, tokens};
 use crate::widgets::{self, Btn, Input, Tone};
@@ -35,14 +35,17 @@ enum Event {
     /// The Hub's sticks, asked as this account.
     Earlier(u64, String, Result<Vec<HubStick>, String>),
     /// This PC's Wi-Fi, asked for this profile and network.
-    HostWifi(Option<(Option<PathBuf>, String)>, Result<HostWifi, String>),
+    /// The request number, what it was asked for, and the answer.
+    HostWifi(
+        u64,
+        Option<(Option<PathBuf>, String)>,
+        Result<HostWifi, String>,
+    ),
 }
 
 /// What the base image asks of a write.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Support {
-    /// The image only accepts settings the Hub signed.
-    pub(super) signature: bool,
     /// Whether it can make each stick's key at first boot; unknown until it was asked, which is
     /// only done while signed in.
     pub(super) enrolment: Option<bool>,
@@ -61,7 +64,7 @@ enum Lookup {
 /// Asks the Hub for its sticks.
 fn hub_sticks() -> Result<Vec<HubStick>, String> {
     let session = vault::load().ok_or_else(|| "Please sign in to the Hub first.".to_owned())?;
-    list_sticks(HUB_URL, &session).map_err(|e| e.to_string())
+    vault::forget_ended(&session, list_sticks(HUB_URL, &session)).map_err(|e| e.to_string())
 }
 
 /// Where a write goes.
@@ -99,6 +102,8 @@ pub struct Screen {
     pub(super) email: Option<String>,
     pub(super) support: Support,
     allow_virtual: bool,
+    /// Go on without contest documents when the Hub has no list for the contest.
+    allow_no_docs: bool,
     /// The Wi-Fi password, typed for this write only. It is never saved, logged or shown.
     wifi_password: String,
     /// A file to write to instead of a disk.
@@ -116,13 +121,11 @@ pub struct Screen {
     password_for: Option<(Option<PathBuf>, String)>,
     /// This PC is being asked for its saved password.
     asking_host: bool,
+    /// Number of the latest ask; Cancel moves it on, so an older answer is dropped.
+    host_request: u64,
     /// What came of asking.
     host_note: String,
     asking: Option<Asking>,
-    /// The image to write on a system where the window cannot write.
-    image: Option<PathBuf>,
-    /// The chosen disk number on such a system, as typed.
-    disk: String,
     pub(super) failure: String,
     /// What the last write that worked reported.
     pub(super) success: String,
@@ -166,6 +169,7 @@ impl Default for Screen {
             email: None,
             support: Support::default(),
             allow_virtual: false,
+            allow_no_docs: false,
             wifi_password: String::new(),
             to_file: None,
             chosen: BTreeSet::new(),
@@ -179,10 +183,9 @@ impl Default for Screen {
             },
             password_for: None,
             asking_host: false,
+            host_request: 0,
             host_note: String::new(),
             asking: None,
-            image: None,
-            disk: String::new(),
             failure: String::new(),
             success: String::new(),
             job: None,
@@ -197,14 +200,7 @@ impl Default for Screen {
 /// Whether the window writes the sticks itself, through the permission prompt of the system.
 pub(super) const CAN_WRITE: bool = cfg!(any(windows, target_os = "macos"));
 
-/// The command that writes `image` to disk `number` in a terminal, where the window cannot do it.
-fn command_line(image: &str, number: &str) -> String {
-    format!(
-        "sudo ck-forge stick write {} --disk {}",
-        quote_posix(image.trim()),
-        number.trim()
-    )
-}
+const UNSUPPORTED_WRITE_MESSAGE: &str = "Writing directly to a USB stick is supported only on Windows and macOS. Use \"Write into an image file\" below to save a stick image, then write it to a stick with your system's disk writer.";
 
 /// The disks that held a stick the Hub still knows as working.
 fn matched(disks: &[Disk], sticks: &[HubStick]) -> BTreeMap<u32, HubStick> {
@@ -299,10 +295,9 @@ impl Screen {
         let signed_in = self.email.is_some();
         let sender = self.sender.clone();
         thread::spawn(move || {
-            // An image that cannot be checked here is checked again when the sticks are built, and
-            // one that cannot be asked about enrolment uses the credential flow.
+            // An image that cannot be asked about enrolment counts as one that cannot enrol: nothing is
+            // written to a stick with it.
             let support = Support {
-                signature: requires_signed_settings(&base).unwrap_or(false),
                 enrolment: signed_in.then(|| supports_enrolment(&base).unwrap_or(false)),
             };
             // The window may be gone by now; then nobody needs the answer.
@@ -386,14 +381,17 @@ impl Screen {
                     }
                 }
                 // An answer about disks, an image or an account that is no longer the one shown.
-                Event::HostWifi(asked_for, found) => {
+                Event::HostWifi(request, asked_for, found) if request == self.host_request => {
                     self.asking_host = false;
                     // An answer for a profile or network that is gone is dropped.
                     if asked_for == self.password_for {
                         self.take_host_wifi(found);
                     }
                 }
-                Event::Disks(..) | Event::Support(..) | Event::Earlier(..) => {}
+                Event::Disks(..)
+                | Event::Support(..)
+                | Event::Earlier(..)
+                | Event::HostWifi(..) => {}
             }
         }
         self.receive_job(ctx);
@@ -418,17 +416,16 @@ impl Screen {
         };
         self.typed.clear();
         self.wifi_password.clear();
+        self.allow_no_docs = false;
         let took = format::duration(job.started.elapsed().as_secs());
         match &result {
-            Ok(hash) => {
+            Ok(_) => {
                 let what = match job.disks {
                     0 => "into the test file (no stick was written)".to_owned(),
                     1 => "on the stick".to_owned(),
                     count => format!("on {count} sticks"),
                 };
-                self.success = format!(
-                    "Written and read back {what} in {took}. The check value (SHA-256) is {hash}."
-                );
+                self.success = format!("Written and read back {what} in {took}.");
             }
             Err(why) => self.failure.clone_from(why),
         }
@@ -461,14 +458,27 @@ impl Screen {
         self.base.is_some() && self.profile.is_some()
     }
 
+    /// Every stick is enrolled with the Hub at its first boot, so there is no writing without a
+    /// sign-in. A stick with its secret in the settings file would let anyone who holds it read
+    /// the secret.
     fn must_sign_in(&self) -> bool {
-        self.support.signature && self.email.is_none()
+        self.email.is_none()
+    }
+
+    /// Signed in, but the base image cannot enrol (or is not read yet): nothing is written.
+    fn enrolment_missing(&self) -> bool {
+        self.email.is_some() && self.support.enrolment != Some(true)
     }
 
     fn can_write(&self, locked: bool) -> bool {
         // A write started while this PC is asked for its password would go without it.
         let waiting = self.asking_host;
-        self.ready() && !self.must_sign_in() && self.job.is_none() && !locked && !waiting
+        self.ready()
+            && !self.must_sign_in()
+            && !self.enrolment_missing()
+            && self.job.is_none()
+            && !locked
+            && !waiting
     }
 
     /// Whether the admin typed the confirmation for exactly the disks that are ticked.
@@ -532,8 +542,8 @@ impl Screen {
             confirmed,
             to_file,
             allow_virtual: self.allow_virtual,
+            allow_no_docs: self.allow_no_docs,
             wifi_password: (!password.is_empty()).then(|| WifiPassword::new(password)),
-            first_boot_enrolment: self.support.enrolment == Some(true),
         })
     }
 
@@ -600,6 +610,13 @@ impl Screen {
                     );
                 });
             }
+        });
+        ui.add_enabled_ui(idle, |ui| {
+            widgets::check(
+                ui,
+                &mut self.allow_no_docs,
+                "Make the sticks without contest documents if the Hub has no list for this contest",
+            );
         });
         if !self.ready() {
             widgets::hint(
@@ -678,27 +695,50 @@ impl Screen {
                     });
                 },
             );
-            if cfg!(windows) {
+            if cfg!(any(windows, target_os = "macos")) {
                 let button = Btn::new("Use the password this PC saved").small();
                 let enabled = idle && !self.asking_host;
                 if button.enabled(enabled).show(ui).clicked() {
                     self.ask_host_wifi(ui.ctx().clone());
                 }
             }
+            if self.asking_host && Btn::new("Cancel").small().show(ui).clicked() {
+                ck_admin_core::cancel_location_wait();
+                self.host_request += 1;
+                self.asking_host = false;
+                "Cancelled.".clone_into(&mut self.host_note);
+            }
             if !self.host_note.is_empty() {
                 widgets::hint(ui, &self.host_note);
+            }
+            if ck_admin_core::is_location_problem(&self.host_note)
+                && Btn::new("Open Location settings").small().show(ui).clicked()
+            {
+                ck_admin_core::open_location_settings();
             }
         });
     }
 
     fn ask_host_wifi(&mut self, ctx: Context) {
+        // On the window's thread: macOS shows its Location question only from there.
+        ck_admin_core::request_location_access();
         self.asking_host = true;
+        self.host_request += 1;
+        let request = self.host_request;
         self.host_note.clear();
         let asked_for = self.password_for.clone();
+        let network = asked_for.as_ref().map(|(_, network)| network.clone());
         let sender = self.sender.clone();
         thread::spawn(move || {
             // The window may be gone by now; then nobody needs the answer.
-            let _ = sender.send(Event::HostWifi(asked_for, host_wifi()));
+            let _ = sender.send(Event::HostWifi(
+                request,
+                asked_for,
+                match network {
+                    Some(network) => host_wifi_password_of(&network),
+                    None => host_wifi(),
+                },
+            ));
             ctx.request_repaint();
         });
     }
@@ -731,19 +771,13 @@ impl Screen {
             widgets::note(
                 ui,
                 Tone::Error,
-                "Please sign in to the Hub (bottom left). This image requires signed settings.",
+                "Please sign in to the Hub (bottom left). Sticks are enrolled with the Hub when they first start.",
             );
-        } else if self.email.is_none() {
+        } else if self.enrolment_missing() && self.base.is_some() {
             widgets::note(
                 ui,
-                Tone::Warn,
-                "You are not signed in to the Hub. The sticks will work offline. Once you are online, you can add them on the page \"Add sticks to Hub\".",
-            );
-        } else if self.support.enrolment == Some(false) && self.base.is_some() {
-            widgets::note(
-                ui,
-                Tone::Warn,
-                "This image stores keys on disk. Newer Keeper OS images activate on first boot.",
+                Tone::Error,
+                "This image cannot be enrolled with the Hub. Please choose a newer Keeper OS image.",
             );
         }
     }
@@ -814,7 +848,7 @@ impl Screen {
             "Erases the chosen sticks and writes your saved profile.",
         );
         if !CAN_WRITE {
-            self.command_ui(ui);
+            Self::unsupported_ui(ui);
         } else if self.chosen.is_empty() {
             widgets::hint(ui, "Please select at least one stick above.");
         } else {
@@ -945,44 +979,9 @@ impl Screen {
         }
     }
 
-    /// Where the window cannot write sticks itself, it shows the command to copy.
-    fn command_ui(&mut self, ui: &mut Ui) {
-        widgets::hint(
-            ui,
-            "Writing a stick requires administrator rights. Please run the command below in a terminal. It will ask for your password (sudo).",
-        );
-        let name = self
-            .image
-            .as_deref()
-            .map_or_else(|| "No image chosen".to_owned(), format::file_name);
-        let full = self.image.as_ref().map(|path| path.display().to_string());
-        let below: Vec<&str> = full.iter().map(String::as_str).collect();
-        let choose = widgets::path_row(ui, &name, &below, |ui| {
-            Btn::new("Image to write\u{2026}")
-                .small()
-                .show(ui)
-                .clicked()
-        });
-        if choose
-            && let Some(path) = rfd::FileDialog::new()
-                .add_filter("Disk image", &["img"])
-                .pick_file()
-        {
-            self.image = Some(path);
-        }
-        widgets::field(ui, "Disk number", None, None, |ui, label| {
-            let input = Input::new(&mut self.disk).width(150.0).show(ui);
-            input.labelled_by(label);
-        });
-        if let Some(image) = &full
-            && !self.disk.trim().is_empty()
-        {
-            let command = command_line(image, &self.disk);
-            widgets::mono(ui, &command);
-            if Btn::new("Copy the command").small().show(ui).clicked() {
-                ui.ctx().copy_text(command);
-            }
-        }
+    /// Where the window cannot write sticks directly, explain the file workflow instead.
+    fn unsupported_ui(ui: &mut Ui) {
+        widgets::hint(ui, UNSUPPORTED_WRITE_MESSAGE);
     }
 
     /// The question about old keys, while a write waits for its answer.
@@ -1096,9 +1095,41 @@ pub(super) mod tests {
 
         screen.base = Some(PathBuf::from("base.img"));
         screen.profile = Some(PathBuf::from("profile.json"));
+        screen.email = Some("admin@example.org".to_owned());
+        screen.support.enrolment = Some(true);
         assert!(screen.can_write(false));
         screen.asking_host = true;
         assert!(!screen.can_write(false), "the answer is still on its way");
+    }
+
+    #[test]
+    fn an_answer_to_a_cancelled_or_older_ask_is_dropped() {
+        let ctx = Context::default();
+        let mut screen = Screen::default();
+        let target = Some((None, "venue".to_owned()));
+        screen.password_for.clone_from(&target);
+        let answer = |request| {
+            Event::HostWifi(
+                request,
+                target.clone(),
+                Ok(HostWifi {
+                    ssid: "venue".to_owned(),
+                    hidden: false,
+                    password: Ok(Some(WifiPassword::new("old"))),
+                }),
+            )
+        };
+        // Cancel, then the admin types, then the cancelled answer arrives.
+        screen.asking_host = true;
+        screen.host_request = 2;
+        screen.sender.send(answer(1)).expect("sent");
+        "typed".clone_into(&mut screen.wifi_password);
+        screen.receive(&ctx);
+        assert_eq!(screen.wifi_password, "typed");
+        assert!(screen.asking_host, "an old answer must not end a newer ask");
+        screen.sender.send(answer(2)).expect("sent");
+        screen.receive(&ctx);
+        assert!(!screen.asking_host);
     }
 
     pub(crate) fn disk(number: u32, name: &str, serial: &str, size: u64, bus: &str) -> Disk {
@@ -1136,6 +1167,9 @@ pub(super) mod tests {
             base: Some(PathBuf::from("base.img")),
             profile: Some(PathBuf::from("profile.json")),
             email: Some("admin@example.org".to_owned()),
+            support: Support {
+                enrolment: Some(true),
+            },
             chosen: BTreeSet::from([1, 2]),
             earlier,
             wifi_password: typed_wifi_text(),
@@ -1171,10 +1205,19 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn an_image_that_needs_a_signature_writes_nothing_while_signed_out() {
+    fn nothing_is_written_while_signed_out() {
+        // Every stick is enrolled with the Hub: none is made with its secret in config.json.
         let mut screen = two_chosen();
-        screen.support.signature = true;
         screen.email = None;
+        "erase 1 2".clone_into(&mut screen.typed);
+        screen.press(&Context::default());
+        assert!(screen.job.is_none() && screen.asking.is_none());
+    }
+
+    #[test]
+    fn nothing_is_written_with_an_image_that_cannot_enrol() {
+        let mut screen = two_chosen();
+        screen.support.enrolment = Some(false);
         "erase 1 2".clone_into(&mut screen.typed);
         screen.press(&Context::default());
         assert!(screen.job.is_none() && screen.asking.is_none());
@@ -1352,16 +1395,9 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn the_command_quotes_the_image_for_the_shell() {
-        let command = command_line(" /tmp/it's a.img ", " 4 ");
-        assert_eq!(
-            command,
-            r"sudo ck-forge stick write '/tmp/it'\''s a.img' --disk 4"
-        );
-    }
-
-    #[test]
-    fn a_quote_in_a_name_cannot_end_a_shell_word() {
-        assert_eq!(quote_posix("a'b"), r"'a'\''b'");
+    fn the_unsupported_write_message_does_not_suggest_sudo_stick_write() {
+        assert!(!UNSUPPORTED_WRITE_MESSAGE.contains("sudo"));
+        assert!(!UNSUPPORTED_WRITE_MESSAGE.contains("ck-forge stick write"));
+        assert!(UNSUPPORTED_WRITE_MESSAGE.contains("Write into an image file"));
     }
 }

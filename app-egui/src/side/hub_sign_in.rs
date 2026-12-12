@@ -439,8 +439,9 @@ fn check_saved(sender: Sender<Event>, ctx: Context) {
             ck_admin_core::list_profiles(HUB_URL, &session),
             Err(Error::SignedOut(_))
         )
-        // Only the session that was asked: a sign-in may have replaced it meanwhile.
-            && vault::load().is_some_and(|now| now.token() == session.token())
+        // Only the session that was asked: a sign-in may have replaced it meanwhile. A vault another
+        // request already emptied for this session still tells the window.
+            && vault::load().is_none_or(|now| now.token() == session.token())
         {
             // The window forgets it, in step with its own sign-ins.
             let _ = sender.send(Event::SessionEnded);

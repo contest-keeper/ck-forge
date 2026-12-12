@@ -4,10 +4,88 @@ mod support;
 use std::path::Path;
 use std::process::{Command, Output};
 
-use ck_admin_core::{Profile, add_file, show_image};
+use ck_admin_core::{
+    Profile, Registry, StickFiles, Wallpaper, add_file, build_image, build_thin_image, folder_of,
+    local_now, show_image,
+};
 use tempfile::TempDir;
 
+/// Forge no longer has a command that writes a stick with its secret in `config.json`. A few of
+/// these tests still need such a stick (the older kind that `image configure` and `stick write`
+/// must keep handling), so `forge` answers the old `image build` words by calling the library.
+fn legacy_build(args: &[&str], dir: &Path) -> Output {
+    #[cfg(unix)]
+    use std::os::unix::process::ExitStatusExt;
+    #[cfg(windows)]
+    use std::os::windows::process::ExitStatusExt;
+
+    let value = |name: &str| {
+        let at = args.iter().position(|a| *a == name).expect(name);
+        dir.join(args[at + 1])
+    };
+    let run = || -> Result<(), String> {
+        let profile_file = value("--profile");
+        let mut profile = Profile::load(&profile_file).map_err(|e| e.to_string())?;
+        if args.contains(&"--block-usb-storage") {
+            profile.settings.block_usb_storage = true;
+        }
+        let base = value("--base");
+        let wallpaper = Wallpaper::read(&profile.stick_settings(), folder_of(&profile_file))
+            .map_err(|e| e.to_string())?;
+        let size = wallpaper.as_ref().map_or(0, |w| w.bytes.len() as u64);
+        let files = StickFiles::prepare(&profile_file, &mut profile, &base, size)
+            .map_err(|e| e.to_string())?;
+        let out = value("--out");
+        let registry = dir.join("ck-registry.json");
+        let built = if args.contains(&"--full-copy") {
+            build_image(
+                &base,
+                &out,
+                &profile,
+                wallpaper.as_ref(),
+                &registry,
+                local_now(),
+                |_, _| {},
+            )
+        } else {
+            build_thin_image(
+                &base,
+                &out,
+                &profile,
+                wallpaper.as_ref(),
+                &registry,
+                local_now(),
+                None,
+                |_, _| {},
+            )
+        }
+        .map_err(|e| e.to_string())?;
+        if let Err(error) = files.write_to(&out) {
+            ck_writer::thin::remove(&out);
+            Registry::remove(&registry, &built.config.stick_id).map_err(|e| e.to_string())?;
+            return Err(error.to_string());
+        }
+        Ok(())
+    };
+    let (code, stderr) = match run() {
+        Ok(()) => (0_i32, String::new()),
+        Err(error) => (1, error),
+    };
+    #[cfg(unix)]
+    let status = ExitStatusExt::from_raw(code << 8);
+    #[cfg(windows)]
+    let status = ExitStatusExt::from_raw(code.unsigned_abs());
+    Output {
+        status,
+        stdout: Vec::new(),
+        stderr: stderr.into_bytes(),
+    }
+}
+
 fn forge(args: &[&str], dir: &Path) -> Output {
+    if args.starts_with(&["image", "build"]) {
+        return legacy_build(args, dir);
+    }
     Command::new(env!("CARGO_BIN_EXE_ck-forge"))
         .args(args)
         .current_dir(dir)
@@ -192,10 +270,6 @@ fn builds_shows_configures_and_lists_a_stick() {
         .and_then(|rest| rest.split('"').next())
         .expect("a token in the registry");
     assert!(!shown.contains(token), "show must never print the secret");
-    assert!(
-        !text(&build.stdout).contains(token),
-        "build must never print the secret"
-    );
 
     let configure = forge(
         &["image", "configure", "stick.img", "--profile", "p.json"],
@@ -283,8 +357,12 @@ fn a_stick_shows_its_contest_name_and_each_problem_is_listed_once() {
         dir.path(),
     );
     assert!(built.status.success(), "{}", text(&built.stderr));
-    assert!(text(&built.stdout).contains("Contest:  My contest"));
-    assert!(text(&built.stdout).contains("Computer: default-team-1 (machine 1)"));
+    let shown = text(&forge(&["image", "show", "stick.img"], dir.path()).stdout);
+    assert!(shown.contains("Contest:  My contest"), "{shown}");
+    assert!(
+        shown.contains("Computer: default-team-1 (machine 1)"),
+        "{shown}"
+    );
 
     std::fs::write(
         dir.path().join("bad.json"),
@@ -343,7 +421,8 @@ fn a_wallpaper_next_to_the_profile_goes_onto_the_stick_and_a_missing_one_is_foun
         dir.path(),
     );
     assert!(built.status.success(), "{}", text(&built.stderr));
-    assert!(text(&built.stdout).contains("Wallpaper: wall.png"));
+    let shown = text(&forge(&["image", "show", "stick.img"], dir.path()).stdout);
+    assert!(shown.contains("Wallpaper: wall.png"), "{shown}");
     assert_eq!(
         ck_image::read_file(&dir.path().join("stick.img"), "ck/wall.png").expect("on the stick"),
         b"\x89PNG picture"
@@ -820,10 +899,34 @@ fn a_stick_whose_files_cannot_be_written_leaves_the_registry() {
     ck_image::write_config_file(&base, "junk", &vec![1; 13 * 1024 * 1024]).expect("fill");
     let second = build("b.img");
     assert!(!second.status.success());
-    assert!(text(&second.stdout).is_empty(), "{}", text(&second.stdout));
     assert!(!dir.path().join("b.img").exists());
     assert_eq!(
         std::fs::read_to_string(&registry).expect("registry"),
         before
     );
+}
+
+#[test]
+fn forge_has_no_command_that_writes_a_secret_into_the_settings_file() {
+    // A stick whose config.json holds its secret lets anyone with the stick read it. Sticks are
+    // enrolled with the Hub at first boot instead (the window), so the command is gone.
+    let dir = TempDir::new().expect("temp dir");
+    let base = support::make_image(&dir, "base.img");
+    assert!(
+        forge(&["profile", "new", "p.json"], dir.path())
+            .status
+            .success()
+    );
+    let result = Command::new(env!("CARGO_BIN_EXE_ck-forge"))
+        .args(["image", "build", "--base"])
+        .arg(&base)
+        .args(["--out", "stick.img", "--profile", "p.json"])
+        .current_dir(dir.path())
+        .output()
+        .expect("run ck-forge");
+    assert!(!result.status.success());
+    assert!(!dir.path().join("stick.img").exists());
+    assert!(!dir.path().join("ck-registry.json").exists());
+    let help = text(&forge(&["image", "--help"], dir.path()).stdout);
+    assert!(!help.contains("build"), "{help}");
 }

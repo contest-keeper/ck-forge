@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 use std::io;
 
 use ck_protocol::{Problem, StickId};
@@ -80,6 +81,21 @@ impl Error {
             source,
         }
     }
+
+    /// Plain words for the admin: one bullet per problem with a profile, one line for anything else.
+    #[must_use]
+    pub fn message(&self) -> String {
+        match self {
+            Self::InvalidProfile(problems) => {
+                let mut text = "The profile has the following problems:".to_owned();
+                for problem in problems {
+                    let _ = write!(text, "\n- {problem}");
+                }
+                text
+            }
+            other => other.to_string(),
+        }
+    }
 }
 
 fn join(problems: &[Problem]) -> String {
@@ -88,4 +104,29 @@ fn join(problems: &[Problem]) -> String {
         .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join("; ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn message_lists_each_profile_problem_on_its_own_line() {
+        let error = Error::InvalidProfile(vec![
+            Problem::HeartbeatIntervalZero,
+            Problem::ComputerNameUnusable,
+        ]);
+        assert_eq!(
+            error.message(),
+            format!(
+                "The profile has the following problems:\n- {}\n- {}",
+                Problem::HeartbeatIntervalZero,
+                Problem::ComputerNameUnusable
+            )
+        );
+        assert_eq!(
+            Error::NoWifiNetwork.message(),
+            Error::NoWifiNetwork.to_string()
+        );
+    }
 }

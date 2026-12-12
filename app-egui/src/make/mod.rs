@@ -382,9 +382,7 @@ mod tests {
             forge.state.written = true;
             forge.make.write.written = true;
             forge.make.write.earlier.clear();
-            "Written and read back on 2 sticks in 14:32. The check value (SHA-256) is \
-             a3f1c9d2e8b7406f5a1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a."
-                .clone_into(&mut forge.make.write.success);
+            "Written and read back on 2 sticks in 14:32.".clone_into(&mut forge.make.write.success);
             forge.make.sticks.previous = vec![old_stick()];
         });
         capture("make-failed", 4000.0, |forge| {

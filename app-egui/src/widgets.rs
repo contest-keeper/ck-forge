@@ -1022,6 +1022,48 @@ pub fn progress_bar(ui: &mut Ui, fraction: f32) {
     painter.rect_filled(done, radius, t.c.accent);
 }
 
+/// 0 to 1 and back, once every `PULSE_SECONDS`, for the colour of a skeleton.
+fn pulse(time: f64) -> f32 {
+    const PULSE_SECONDS: f64 = 1.6;
+    #[allow(clippy::cast_possible_truncation)]
+    let phase = (time / PULSE_SECONDS).fract() as f32;
+    0.5 - 0.5 * (phase * std::f32::consts::TAU).cos()
+}
+
+/// A grey stand-in for content that is on its way: one bar per `(width as a part of the row,
+/// height)`. It replaces "Loading" texts and spinners where no progress is known. It pulses gently
+/// and asks for frames only while it is on screen; with `animation_time` 0 (reduced motion) it stays still.
+pub fn skeleton(ui: &mut Ui, bars: &[(f32, f32)]) {
+    const GAP: f32 = 8.0;
+    let t = tokens(ui.ctx());
+    let height = bars.iter().map(|bar| bar.1).sum::<f32>()
+        + GAP * u8::try_from(bars.len().saturating_sub(1)).map_or(0.0, f32::from);
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+    response.widget_info(|| {
+        let mut info = WidgetInfo::new(Role::ProgressIndicator);
+        info.label = Some("Loading".to_owned());
+        info
+    });
+    let animated = ui.style().animation_time > 0.0;
+    let mix = if animated && ui.is_rect_visible(rect) {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(33));
+        pulse(ui.input(|input| input.time))
+    } else {
+        0.5
+    };
+    let colour = t.c.line.lerp_to_gamma(t.c.line_strong, mix);
+    let radius = if t.classic() { 0.0 } else { 4.0 };
+    let mut top = rect.top();
+    for &(share, bar) in bars {
+        let width = rect.width() * share.clamp(0.0, 1.0);
+        let at = Rect::from_min_size(pos2(rect.left(), top), vec2(width, bar));
+        ui.painter().rect_filled(at, radius, colour);
+        top += bar + GAP;
+    }
+}
+
 /// Text at the left and muted text at the right, as above a progress bar.
 pub fn split_line(ui: &mut Ui, left: &str, right: &str) {
     let t = tokens(ui.ctx());
@@ -1603,5 +1645,22 @@ mod tests {
             });
         });
         details(ui, "A closed card", |_| {});
+    }
+}
+
+#[cfg(test)]
+mod skeleton_tests {
+    use super::pulse;
+
+    #[test]
+    fn pulse_stays_between_0_and_1_and_repeats() {
+        for step in 0..200 {
+            let time = f64::from(step) * 0.05;
+            let value = pulse(time);
+            assert!((0.0..=1.0).contains(&value));
+            assert!((value - pulse(time + 1.6)).abs() < 1e-3);
+        }
+        assert!(pulse(0.0) < 1e-3);
+        assert!((pulse(0.8) - 1.0).abs() < 1e-3);
     }
 }

@@ -9,7 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ck_admin_core::{
-    CreateOptions, CreateStep, HUB_URL, HubImage, HubImageStep, create_base_image,
+    CreateOptions, CreateStep, HUB_URL, HubImage, HubImageStep, create_base_image, default_cache,
     download_hub_image, find_catalog_entry, import_image_cancellable, list_hub_images,
     prepare_hub_image_download, vault,
 };
@@ -91,19 +91,6 @@ impl Default for Screen {
             sender,
         }
     }
-}
-
-/// Where downloads are kept, the same place `ck-forge image create` uses.
-fn default_cache() -> PathBuf {
-    if let Some(base) = std::env::var_os("LOCALAPPDATA") {
-        return PathBuf::from(base).join("ck-forge").join("cache");
-    }
-    if cfg!(target_os = "macos")
-        && let Some(home) = std::env::var_os("HOME")
-    {
-        return PathBuf::from(home).join("Library/Caches/ck-forge");
-    }
-    PathBuf::from("ck-forge-cache")
 }
 
 /// Whether `text` can be a SHA-256: 64 hex digits.
@@ -528,7 +515,7 @@ impl Screen {
                             }
                             .to_owned(),
                             memory_mb: 4096,
-                            timeout: Duration::from_secs(90 * 60),
+                            timeout: Duration::from_mins(90),
                             patch,
                             apps,
                         },
@@ -559,7 +546,7 @@ impl Screen {
         let Some(images) = self.hub.as_ref().filter(|images| !images.is_empty()) else {
             let none = self.hub.is_some();
             if self.loading {
-                widgets::hint(ui, "Finding images\u{2026}");
+                widgets::skeleton(ui, &[(0.4, 14.0), (1.0, 30.0)]);
             } else {
                 if Btn::new("Refresh")
                     .small()
@@ -593,16 +580,14 @@ impl Screen {
                     None => size,
                 }
             });
+            widgets::strong(ui, "Image from Keeper Hub");
+            // Only the selector shares the row, so the buttons centre on it, not on the title and hint.
             widgets::row(
                 ui,
                 |ui| {
-                    widgets::strong(ui, "Image from Keeper Hub");
                     ui.add_enabled_ui(ready, |ui| {
                         widgets::select(ui, "hub-image", chosen, &options);
                     });
-                    if let Some(about) = &about {
-                        widgets::hint(ui, about);
-                    }
                 },
                 |ui| {
                     let button = Btn::new("Download and verify\u{2026}").small();
@@ -619,6 +604,9 @@ impl Screen {
                     }
                 },
             );
+            if let Some(about) = &about {
+                widgets::hint(ui, about);
+            }
         });
         if do_refresh {
             self.refresh(ui.ctx().clone());
@@ -638,7 +626,10 @@ impl Screen {
         thread::spawn(move || {
             let result = vault::load()
                 .ok_or_else(|| "Please sign in to the Hub first.".to_owned())
-                .and_then(|session| list_hub_images(HUB_URL, &session).map_err(|e| e.to_string()));
+                .and_then(|session| {
+                    vault::forget_ended(&session, list_hub_images(HUB_URL, &session))
+                        .map_err(|e| e.to_string())
+                });
             // The window may be gone by now; then nobody needs the answer.
             let _ = sender.send(Event::Images(account, result));
             ctx.request_repaint();
@@ -669,8 +660,11 @@ impl Screen {
             let result = vault::load()
                 .ok_or_else(|| "Please sign in to the Hub first.".to_owned())
                 .and_then(|session| {
-                    let download = prepare_hub_image_download(HUB_URL, &session, &id)
-                        .map_err(|e| e.to_string())?;
+                    let download = vault::forget_ended(
+                        &session,
+                        prepare_hub_image_download(HUB_URL, &session, &id),
+                    )
+                    .map_err(|e| e.to_string())?;
                     download_hub_image(download, &out, &cancel, |step, done, total| {
                         let phase = match step {
                             HubImageStep::Download => "downloading",
@@ -741,6 +735,43 @@ mod tests {
             thread::sleep(Duration::from_millis(20));
         }
         assert!(!screen.busy());
+    }
+
+    #[test]
+    fn the_hub_title_is_above_the_row_and_the_hint_below_it() {
+        use egui_kittest::kittest::Queryable;
+        let image: HubImage = serde_json::from_str(
+            r#"{"id":"1","name":"keeper-os","version":"1.0","profile":"p","size":1024,"filename":"layout-check.img.zst","url":"https://example.invalid/i","sha256":""}"#,
+        )
+        .expect("image");
+        let mut screen = Screen {
+            hub: Some(vec![image]),
+            chosen: 0,
+            ..Screen::default()
+        };
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size([900.0, 400.0])
+            .with_accessibility_check(false)
+            .build_ui(|ui| {
+                crate::theme::apply(ui.ctx(), crate::theme::Look::default());
+                let semibold = crate::theme::font(crate::theme::Weight::Semibold, 1.0).family;
+                if ui.fonts(|fonts| fonts.definitions().families.contains_key(&semibold)) {
+                    screen.hub_ui(ui, true, false);
+                }
+            });
+        harness.run_steps(4);
+        let title = harness.get_by_label("Image from Keeper Hub").rect();
+        let button = harness.get_by_label_contains("Download and verify").rect();
+        let hint = harness.get_by_label_contains("layout-check.img.zst").rect();
+        // A title or hint moved back into the row would stretch it and no longer sit above or below the button.
+        assert!(
+            title.max.y <= button.min.y,
+            "title {title:?} button {button:?}"
+        );
+        assert!(
+            hint.min.y >= button.max.y,
+            "hint {hint:?} button {button:?}"
+        );
     }
 
     #[test]

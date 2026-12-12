@@ -100,7 +100,7 @@ pub(super) fn list_sticks_on_hub() -> Result<Vec<HubStick>, String> {
         return Err("no Hub in tests".to_owned());
     }
     let session = vault::load().ok_or_else(|| "Please sign in to the Hub first.".to_owned())?;
-    list_sticks(HUB_URL, &session).map_err(hub_error)
+    vault::forget_ended(&session, list_sticks(HUB_URL, &session)).map_err(hub_error)
 }
 
 pub(super) fn saved_session() -> Result<HubSession, String> {
@@ -113,7 +113,7 @@ pub(super) fn saved_session() -> Result<HubSession, String> {
 
 fn retire_on_hub(session: &Result<HubSession, String>, id: &str) -> Result<(), String> {
     let session = session.as_ref().map_err(Clone::clone)?;
-    retire_stick_credential(HUB_URL, session, id).map_err(hub_error)
+    vault::forget_ended(session, retire_stick_credential(HUB_URL, session, id)).map_err(hub_error)
 }
 
 /// A panic must still become an answer: without one the window stays busy and cannot be closed.
@@ -457,12 +457,11 @@ impl Screen {
                 "Retire old keys after verifying rewritten sticks and finishing uploads. History stays in the Hub.",
             );
             if rows.is_empty() {
-                let text = if self.loading {
-                    "Loading sticks from the Hub\u{2026}"
+                if self.loading {
+                    widgets::skeleton(ui, &[(1.0, 32.0), (1.0, 32.0), (1.0, 32.0)]);
                 } else {
-                    "There are no sticks with an active key."
-                };
-                widgets::hint(ui, text);
+                    widgets::hint(ui, "There are no sticks with an active key.");
+                }
             }
             for (name, id, old) in rows {
                 widgets::path_row(ui, &name, &[id.as_str()], |ui| {
@@ -516,7 +515,7 @@ impl Screen {
         };
         if self.others.is_none() {
             if self.loading {
-                widgets::hint(ui, "Loading sticks from the Hub\u{2026}");
+                widgets::skeleton(ui, &[(1.0, 28.0), (1.0, 28.0)]);
             } else if Btn::new("Refresh").small().enabled(idle).show(ui).clicked() {
                 self.refresh(ui.ctx().clone());
             }

@@ -1,5 +1,5 @@
 //! The account button at the foot of the Modern sidebar and the menu it opens, as in the design:
-//! an avatar, a name and a line under it, and a menu with the update, Appearance and sign in or out.
+//! an avatar, a name and a line under it, and a menu with the update, Settings and sign in or out.
 
 use eframe::egui::accesskit::Role;
 use eframe::egui::{
@@ -86,7 +86,7 @@ pub fn show(
         }
     }
     ui.data_mut(|d| d.insert_temp(open_id, open));
-    // The Appearance panel opens above the button, as the Settings button's did.
+    // The settings panel opens above the button, as the classic Settings button's does.
     settings.show_above(ui, state, rect);
 }
 
@@ -198,7 +198,7 @@ fn menu_contents(
             update.reopen();
             acted = true;
         }
-        if row(ui, t, Icon::Palette, "Appearance").clicked() {
+        if row(ui, t, Icon::Palette, "Settings").clicked() {
             settings.open = true;
             acted = true;
         }

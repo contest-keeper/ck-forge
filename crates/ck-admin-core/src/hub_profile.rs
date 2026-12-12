@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 use crate::error::Error;
 use crate::file::{folder_of, read_json};
 use crate::hub::{
-    HubProfile, HubSession, check_profile_id, fetch_profile, new_profile_id, upload_profile,
+    HubProfile, HubSession, check_profile_id, fetch_profile, new_profile_id, request_profile,
+    upload_profile,
 };
 use crate::profile::{ContestBookmark, Profile};
 use crate::wallpaper::Wallpaper;
@@ -95,26 +96,51 @@ pub fn load_hub_profile(
     Ok(LoadedProfile { profile, path })
 }
 
+/// The profile as the Hub keeps it, for a look: nothing is written on this computer.
+///
+/// # Errors
+/// An id that is not a profile id, or any error of the Hub request.
+pub fn peek_hub_profile(hub: &str, session: &HubSession, id: &str) -> Result<Profile, Error> {
+    check_profile_id(id)?;
+    // A look needs no picture, and a picture that cannot be fetched must not hide the settings.
+    let remote = request_profile(hub, session, id, false)?;
+    Ok(Profile {
+        name: remote.name,
+        settings: remote.settings,
+        hub_id: Some(id.to_owned()),
+        stick_key_window: remote.stick_key_window,
+        contest_bookmark: ContestBookmark::default(),
+        files: Vec::default(),
+    })
+}
+
 /// Saves the profile to the Hub, with its wallpaper, and remembers the Hub's id in the local file.
 ///
 /// # Errors
 /// Any error of the profile's checks, of reading its wallpaper, of the Hub request or of saving
 /// the file.
+///
+/// `wifi_password` goes to the Hub with the profile, which keeps it encrypted, and never into the
+/// saved file. Without one the Hub keeps the password it already holds for the same network.
 pub fn save_hub_profile(
     hub: &str,
     session: &HubSession,
     path: &Path,
     mut profile: Profile,
+    wifi_password: Option<&WifiPassword>,
 ) -> Result<Profile, Error> {
     profile.credential_scope()?;
     let id = profile.hub_id.clone().unwrap_or_else(new_profile_id);
     let wallpaper = Wallpaper::read(&profile.settings, folder_of(path))?;
-    let upload = HubProfile {
+    let mut upload = HubProfile {
         name: profile.name.clone(),
         settings: profile.settings.clone(),
         stick_key_window: profile.stick_key_window.clone(),
         wallpaper,
     };
+    if let (Some(password), Some(wifi)) = (wifi_password, upload.settings.wifi.as_mut()) {
+        wifi.password = Some(password.clone());
+    }
     upload_profile(hub, session, &id, &upload)?;
     profile.hub_id = Some(id);
     profile.save(path)?;

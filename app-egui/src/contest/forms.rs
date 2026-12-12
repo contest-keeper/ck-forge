@@ -4,7 +4,10 @@
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use ck_admin_core::{HostWifi, HubContest, Profile};
-use ck_protocol::{Bookmark, Contest, Platform, RecordingMode, Settings, UploadMode, Wifi};
+use ck_protocol::{
+    Bookmark, Contest, FallbackPolicy, IdentityRequired, Platform, RecordingMode, Settings,
+    UploadMode, Wifi, WifiPassword,
+};
 use eframe::egui::{self, Align, Layout, Ui, vec2};
 
 use crate::theme::tokens;
@@ -17,14 +20,41 @@ pub struct Typed {
     domains: String,
     /// An address typed to be added to the sites, before it is normalized.
     new_site: String,
-    /// The password is not here: it is typed at the write and kept encrypted in the Hub.
     ssid: String,
+    /// Typed for the network above. It is held here only until the profile is sent to the Hub, which keeps
+    /// it encrypted; it never goes into the saved file.
+    wifi_password: String,
     /// The answer about this PC's Wi-Fi, while it is awaited.
     host: Option<Receiver<Result<HostWifi, String>>>,
     host_note: String,
+    /// The answer with this Mac's saved and nearby networks, while it is awaited.
+    listing: Option<Receiver<Result<Vec<ck_macos_wifi::Network>, String>>>,
+    /// The networks the picker shows.
+    choices: Vec<ck_macos_wifi::Network>,
 }
 
 impl Typed {
+    /// The password typed for the Wi-Fi network. It stays until the Hub has taken it (`forget_wifi_password`), so
+    /// a save that fails can be tried again.
+    pub fn wifi_password(&self) -> Option<WifiPassword> {
+        (!self.wifi_password.is_empty()).then(|| WifiPassword::new(self.wifi_password.clone()))
+    }
+
+    /// Whether a typed password would be lost with the profile on screen.
+    pub fn has_wifi_password(&self) -> bool {
+        !self.wifi_password.is_empty()
+    }
+
+    /// Whether this PC's Wi-Fi name or password is still being read. Save waits for it, so the answer is not
+    /// lost when the typed values are replaced by the saved profile.
+    pub fn is_reading_wifi(&self) -> bool {
+        self.host.is_some()
+    }
+
+    pub fn forget_wifi_password(&mut self) {
+        self.wifi_password.clear();
+    }
+
     /// Takes the texts from a profile that was just taken in.
     pub fn read(profile: &Profile) -> Self {
         let settings = &profile.settings;
@@ -37,10 +67,12 @@ impl Typed {
             ssid: settings
                 .wifi
                 .as_ref()
-                .map(|wifi| wifi.ssid.clone())
-                .unwrap_or_default(),
+                .map_or_default(|wifi| wifi.ssid.clone()),
+            wifi_password: String::new(),
             host: None,
             host_note: String::new(),
+            listing: None,
+            choices: Vec::new(),
         }
     }
 }
@@ -100,26 +132,63 @@ fn wifi_for(ssid: &str) -> Option<Wifi> {
     optional_text(ssid).map(|ssid| Wifi {
         ssid,
         password: None,
+        security: None,
+        hidden: false,
     })
+}
+
+/// Whether the profile already holds this network. Not the typed text: that may carry spaces the profile drops.
+fn same_network(settings: &Settings, ssid: &str) -> bool {
+    settings.wifi.as_ref().is_some_and(|wifi| wifi.ssid == ssid)
 }
 
 /// Puts this PC's network in the profile, never its password.
 fn take_host_wifi(settings: &mut Settings, typed: &mut Typed, found: Result<HostWifi, String>) {
     typed.host_note = match found {
         Ok(wifi) => {
+            // The password was typed for the earlier network; the same network keeps it.
+            if !same_network(settings, &wifi.ssid) {
+                typed.wifi_password.clear();
+            }
             typed.ssid.clone_from(&wifi.ssid);
+            let password = match wifi.password {
+                Ok(Some(password)) => {
+                    password.expose().clone_into(&mut typed.wifi_password);
+                    "Name and password taken.".to_owned()
+                }
+                Ok(None) => "Name taken. This network is open: it has no password.".to_owned(),
+                Err(why) => format!("Name taken. {why}"),
+            };
             settings.wifi = Some(Wifi {
                 ssid: wifi.ssid,
                 password: None,
+                security: None,
+                hidden: wifi.hidden,
             });
             if wifi.hidden {
-                "This network is hidden. Sticks cannot yet find hidden networks.".to_owned()
+                format!("{password} This network is hidden: the sticks will look for it by name.")
             } else {
-                "Name taken. The password can be taken at the Write step.".to_owned()
+                password
             }
         }
         Err(why) => why,
     };
+}
+
+/// Asks this PC on another thread; the answer comes back through `typed.host`.
+fn ask_host(
+    ui: &Ui,
+    typed: &mut Typed,
+    ask: impl FnOnce() -> Result<HostWifi, String> + Send + 'static,
+) {
+    let (sender, receiver) = channel();
+    let ctx = ui.ctx().clone();
+    std::thread::spawn(move || {
+        // The page may be gone by now; then nobody needs the answer.
+        let _ = sender.send(ask());
+        ctx.request_repaint();
+    });
+    typed.host = Some(receiver);
 }
 
 /// The button that takes the network this PC is on, and what came of it.
@@ -136,18 +205,176 @@ fn host_wifi_ui(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
     }
     let button = Btn::new("Use the Wi-Fi this PC is on").small();
     if button.enabled(typed.host.is_none()).show(ui).clicked() {
-        let (sender, receiver) = channel();
-        let ctx = ui.ctx().clone();
-        std::thread::spawn(move || {
-            // The page may be gone by now; then nobody needs the answer.
-            let _ = sender.send(ck_admin_core::host_wifi());
-            ctx.request_repaint();
-        });
-        typed.host = Some(receiver);
+        // On the window's thread: macOS shows its Location question only from there.
+        ck_admin_core::request_location_access();
+        ask_host(ui, typed, ck_admin_core::host_wifi);
         typed.host_note.clear();
+    }
+    if typed.host.is_some() && Btn::new("Cancel").small().show(ui).clicked() {
+        cancel_wait(typed);
+    }
+    if cfg!(target_os = "macos") {
+        wifi_picker_ui(ui, settings, typed);
     }
     if !typed.host_note.is_empty() {
         widgets::hint(ui, &typed.host_note);
+    }
+    if ck_admin_core::is_location_problem(&typed.host_note)
+        && Btn::new("Open Location settings")
+            .small()
+            .show(ui)
+            .clicked()
+    {
+        ck_admin_core::open_location_settings();
+    }
+}
+
+/// Stops a pending macOS Location wait; the answer, if it still comes, is dropped.
+fn cancel_wait(typed: &mut Typed) {
+    ck_admin_core::cancel_location_wait();
+    typed.host = None;
+    typed.listing = None;
+    "Cancelled.".clone_into(&mut typed.host_note);
+}
+
+/// What the picker says about one network's security.
+fn security_label(security: ck_macos_wifi::Security) -> &'static str {
+    match security {
+        ck_macos_wifi::Security::Open => "open",
+        ck_macos_wifi::Security::Personal => "WPA password",
+        ck_macos_wifi::Security::Other => "not supported (enterprise, WEP or WPA3 only)",
+        ck_macos_wifi::Security::Unknown => "security unknown",
+    }
+}
+
+/// The password of the network above, unless that network is open. It is kept in `typed` only until the profile is
+/// sent to the Hub.
+fn wifi_password_ui(ui: &mut Ui, settings: &Settings, typed: &mut Typed) {
+    if settings
+        .wifi
+        .as_ref()
+        .is_some_and(|wifi| wifi.security != Some(ck_protocol::WifiSecurity::Open))
+    {
+        field(
+            ui,
+            "Wi-Fi password",
+            Some(
+                "Kept encrypted in the Hub when the profile is saved to it, never in the file. Leave empty to keep the one the Hub holds.",
+            ),
+            None,
+            |ui, id| {
+                // Locked while the lookup runs: its answer would overwrite a correction typed meanwhile.
+                let waiting = typed.host.is_some();
+                ui.add_enabled_ui(!waiting, |ui| {
+                    Input::new(&mut typed.wifi_password)
+                        .password()
+                        .show(ui)
+                        .labelled_by(id)
+                })
+                .inner
+            },
+        );
+    }
+}
+
+/// The Wi-Fi settings for a picked network. The password is never set here, and a password network
+/// keeps `security` unset (the stick's default is WPA-PSK): the password goes to the Hub only, and a
+/// profile with a secured type and no password fails validation (`WifiPasswordMissing`).
+fn wifi_from_choice(network: &ck_macos_wifi::Network) -> Wifi {
+    Wifi {
+        ssid: network.ssid.clone(),
+        password: None,
+        security: (network.security == ck_macos_wifi::Security::Open)
+            .then_some(ck_protocol::WifiSecurity::Open),
+        // macOS does not say whether a saved network is hidden.
+        hidden: false,
+    }
+}
+
+fn apply_choice(settings: &mut Settings, typed: &mut Typed, network: &ck_macos_wifi::Network) {
+    // The password was typed for the earlier network; the same network keeps it.
+    if !same_network(settings, &network.ssid) {
+        typed.wifi_password.clear();
+    }
+    typed.ssid.clone_from(&network.ssid);
+    settings.wifi = Some(wifi_from_choice(network));
+    // A pending "current network" answer would replace the chosen network when it arrives.
+    typed.host = None;
+    "Network chosen.".clone_into(&mut typed.host_note);
+}
+
+/// Lists this Mac's saved and nearby networks and lets the admin pick the one for the sticks
+/// (a profile holds one network), then reads the picked network's password from the keychain.
+fn wifi_picker_ui(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
+    if let Some(answer) = &typed.listing {
+        match answer.try_recv() {
+            Ok(found) => {
+                typed.listing = None;
+                match found {
+                    Ok(list) => {
+                        typed.host_note = if list.is_empty() {
+                            "No Wi-Fi networks were found.".to_owned()
+                        } else {
+                            String::new()
+                        };
+                        typed.choices = list;
+                    }
+                    Err(why) => typed.host_note = why,
+                }
+            }
+            Err(TryRecvError::Empty) => {}
+            Err(TryRecvError::Disconnected) => typed.listing = None,
+        }
+    }
+    let button = Btn::new("Choose from this Mac's networks").small();
+    if button.enabled(typed.listing.is_none()).show(ui).clicked() {
+        ck_admin_core::request_location_access();
+        let (sender, receiver) = channel();
+        let ctx = ui.ctx().clone();
+        std::thread::spawn(move || {
+            let _ = sender.send(ck_admin_core::list_host_wifi());
+            ctx.request_repaint();
+        });
+        typed.listing = Some(receiver);
+        typed.host_note.clear();
+    }
+    if typed.listing.is_some() {
+        widgets::hint(
+            ui,
+            "Looking for networks. macOS may ask for Location first.",
+        );
+        widgets::skeleton(ui, &[(1.0, 24.0), (1.0, 24.0), (0.8, 24.0)]);
+        if Btn::new("Cancel").small().show(ui).clicked() {
+            cancel_wait(typed);
+        }
+    }
+    let mut picked = None;
+    for network in &typed.choices {
+        let usable = network.security != ck_macos_wifi::Security::Other;
+        let place = match (network.known, network.nearby) {
+            (true, true) => "saved, in range",
+            (true, false) => "saved, not seen (out of range or hidden)",
+            _ => "nearby",
+        };
+        let label = format!(
+            "{} ({}, {place})",
+            network.ssid,
+            security_label(network.security)
+        );
+        if Btn::new(&label).small().enabled(usable).show(ui).clicked() {
+            picked = Some(network.clone());
+        }
+    }
+    if let Some(network) = picked {
+        apply_choice(settings, typed, &network);
+        if network.security != ck_macos_wifi::Security::Open {
+            let ssid = network.ssid;
+            ask_host(ui, typed, move || {
+                ck_admin_core::host_wifi_password_of(&ssid)
+            });
+            "Network chosen. Reading its password; macOS may ask to allow it."
+                .clone_into(&mut typed.host_note);
+        }
     }
 }
 
@@ -264,7 +491,13 @@ fn number_field(ui: &mut Ui, label: &str, hint: &str, held: String, apply: impl 
 }
 
 /// The card "Contest".
-pub fn contest(ui: &mut Ui, profile: &mut Profile, revision: u64, hub: Option<&[HubContest]>) {
+pub fn contest(
+    ui: &mut Ui,
+    profile: &mut Profile,
+    revision: u64,
+    hub: Option<&[HubContest]>,
+    loading: bool,
+) {
     let was = (
         profile.settings.contest.platform,
         profile.settings.contest.contest_id.clone(),
@@ -291,6 +524,8 @@ pub fn contest(ui: &mut Ui, profile: &mut Profile, revision: u64, hub: Option<&[
         _ => {
             if let Some(contests) = listed {
                 hub_contest_field(ui, &mut profile.settings, contests);
+            } else if loading {
+                widgets::skeleton(ui, &[(0.3, 12.0), (1.0, 30.0)]);
             } else {
                 let hint = if hub.is_some() {
                     "There are no contests on the Hub yet. Please add one on the Contests page of the Hub."
@@ -306,7 +541,7 @@ pub fn contest(ui: &mut Ui, profile: &mut Profile, revision: u64, hub: Option<&[
             }
         }
     });
-    if listed.is_none() {
+    if listed.is_none() && !loading {
         // Without the Hub the judge and the number are typed, as before.
         grid(ui, &[0, 1], |ui, at| match at {
             0 => platform_field(ui, &mut profile.settings.contest),
@@ -347,6 +582,17 @@ fn hub_contest_field(ui: &mut Ui, settings: &mut Settings, contests: &[HubContes
     field(ui, "Contest", hint.as_deref(), None, |ui, id| {
         widgets::select(ui, "hub-contest", &mut chosen, &options).labelled_by(id);
     });
+    if let Some(window) = current.and_then(|at| contests[at].window()) {
+        // The Hub's UTC window follows the Hub, so an extension reaches the next build. A Hub
+        // without times leaves the saved window alone.
+        if settings.contest_window != Some(window) {
+            settings.contest_window = Some(window);
+        }
+    }
+    if let Some(at) = current {
+        // Follows the Hub, also back to none: the stick then shows English first again.
+        settings.notice_language = contests[at].notice_language();
+    }
     if let Some(at) = current
         && settings.admin_password_hash.is_none()
     {
@@ -370,6 +616,8 @@ fn hub_contest_field(ui: &mut Ui, settings: &mut Settings, contests: &[HubContes
                 return;
             }
         }
+        settings.contest_window = picked.window();
+        settings.notice_language = picked.notice_language();
         let contest = &mut settings.contest;
         contest.name.clone_from(&picked.name);
         match picked.rounds.first() {
@@ -471,37 +719,6 @@ fn contest_id(ui: &mut Ui, contest: &mut Contest) {
                 .labelled_by(label);
         },
     );
-}
-
-/// The closed card at the end of the page: what makes the name of each computer.
-pub fn team_and_site(ui: &mut Ui, settings: &mut Settings) {
-    widgets::details(ui, "Team and site (optional)", |ui| {
-        grid(ui, &[0, 1, 2], |ui, at| match at {
-            0 => {
-                text_field(
-                    ui,
-                    "Team",
-                    Some(
-                        "Optional. When empty, newer images ask at first start; older ones use default team.",
-                    ),
-                    &mut settings.team,
-                );
-            }
-            1 => {
-                text_field(
-                    ui,
-                    "Site",
-                    Some("{site} in the computer name. Empty: default site."),
-                    &mut settings.site,
-                );
-            }
-            _ => {
-                let hint = "Pattern: {team} {site} {n}";
-                let name = &mut settings.branding.computer_name_pattern;
-                text_field(ui, "Computer name", Some(hint), name);
-            }
-        });
-    });
 }
 
 /// The welcome text and the bookmarks. The house beside a bookmark makes it the home page.
@@ -768,16 +985,18 @@ pub fn connectivity(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
     });
     widgets::card(ui, |ui| {
         widgets::title(ui, "Wi-Fi and Bluetooth");
-        let hint = "WPA2 or open only. Password asked when writing. Use a name no other network \
-                    at the venue has.";
+        let hint = "WPA2 or open only. Use a name no other network at the venue has.";
         if text_field(ui, "Network name (SSID)", Some(hint), &mut typed.ssid).changed() {
             limit(&mut typed.ssid, 32);
             settings.wifi = wifi_for(&typed.ssid);
+            // The password was typed for the earlier name.
+            typed.wifi_password.clear();
             typed.host_note.clear();
             // An answer still on its way would replace what was just typed.
             typed.host = None;
         }
-        if cfg!(windows) {
+        wifi_password_ui(ui, settings, typed);
+        if cfg!(any(windows, target_os = "macos")) {
             host_wifi_ui(ui, settings, typed);
         }
         widgets::check(ui, &mut settings.block_bluetooth, "Block Bluetooth");
@@ -799,6 +1018,93 @@ pub fn connectivity(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
             ui,
             &mut settings.block_usb_storage,
             "Block contestant USB storage",
+        );
+    });
+    widgets::card(ui, |ui| network_fallback(ui, settings));
+}
+
+/// The card "Network fallback": whether a stick may open the venue network's rules to reach the
+/// judges when the Hub and every judge stay unreachable. A profile without the setting shows off.
+fn network_fallback(ui: &mut Ui, settings: &mut Settings) {
+    widgets::title(ui, "Network fallback");
+    let mut on = settings.fallback.as_ref().is_some_and(|f| f.enabled);
+    ui.horizontal(|ui| {
+        widgets::check(ui, &mut on, "Open a fallback when the judges cannot be reached");
+        widgets::info(
+            ui,
+            "Only when the venue network is up, or gone without the contestant switching it off, and the Hub and every judge are unreachable. DNS is pinned and plain http is refused while it is open.",
+        );
+    });
+    set_fallback_enabled(settings, on);
+    if on {
+        let held = settings
+            .fallback
+            .as_ref()
+            .map_or(DEFAULT_FALLBACK_AFTER_S, |f| f.after_s);
+        let hint = "Seconds both must stay unreachable first: 60 to 600.";
+        number_field(
+            ui,
+            "Wait before opening (seconds)",
+            hint,
+            held.to_string(),
+            |text| {
+                set_fallback_delay(settings, text);
+            },
+        );
+    }
+}
+
+// The range a stick accepts (ck-protocol validation); it exports no constants for it.
+const MIN_FALLBACK_AFTER_S: u16 = 60;
+const MAX_FALLBACK_AFTER_S: u16 = 600;
+const DEFAULT_FALLBACK_AFTER_S: u16 = 120;
+
+/// Switches the fallback on or off and keeps what else the policy holds (delay, resolvers).
+fn set_fallback_enabled(settings: &mut Settings, on: bool) {
+    match &mut settings.fallback {
+        Some(policy) => policy.enabled = on,
+        None if on => {
+            settings.fallback = Some(FallbackPolicy {
+                enabled: true,
+                after_s: DEFAULT_FALLBACK_AFTER_S,
+                resolvers: Vec::new(),
+            });
+        }
+        None => {}
+    }
+}
+
+/// Sets the typed delay, held inside the range a stick accepts. A blank field keeps the old value.
+fn set_fallback_delay(settings: &mut Settings, text: &str) {
+    if let (Some(policy), Ok(seconds)) = (&mut settings.fallback, text.parse::<u16>()) {
+        policy.after_s = seconds.clamp(MIN_FALLBACK_AFTER_S, MAX_FALLBACK_AFTER_S);
+    }
+}
+
+/// What a stick asks for before the desktop appears.
+pub fn identity_card(ui: &mut Ui, settings: &mut Settings) {
+    widgets::card(ui, |ui| {
+        widgets::title(ui, "Contestant sign-in");
+        let options = [
+            (IdentityRequired::None, "Nothing"),
+            (IdentityRequired::Name, "Contestant name"),
+            (IdentityRequired::Team, "Team name"),
+        ];
+        // One select, so a stick can never ask for both.
+        field(
+            ui,
+            "Ask before the desktop appears",
+            Some("Typed on the stick at startup."),
+            None,
+            |ui, id| {
+                widgets::select(
+                    ui,
+                    "identity-required",
+                    &mut settings.identity_required,
+                    &options,
+                )
+                .labelled_by(id);
+            },
         );
     });
 }
@@ -889,11 +1195,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_fallback_switch_keeps_the_delay_and_the_delay_stays_in_range() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.fallback, None);
+        set_fallback_enabled(&mut settings, false);
+        assert_eq!(settings.fallback, None, "off must not write a policy");
+        set_fallback_enabled(&mut settings, true);
+        set_fallback_delay(&mut settings, "300");
+        set_fallback_enabled(&mut settings, false);
+        let policy = settings.fallback.clone().unwrap();
+        assert!(!policy.enabled);
+        assert_eq!(policy.after_s, 300);
+        set_fallback_delay(&mut settings, "5");
+        assert_eq!(settings.fallback.as_ref().unwrap().after_s, 60);
+        set_fallback_delay(&mut settings, "9999");
+        assert_eq!(settings.fallback.as_ref().unwrap().after_s, 600);
+        set_fallback_delay(&mut settings, "");
+        assert_eq!(settings.fallback.as_ref().unwrap().after_s, 600);
+    }
+
+    #[test]
     fn a_contest_missing_from_the_hub_list_is_edited_by_hand() {
         let hub = HubContest {
             name: "Cup".to_owned(),
             rounds: Vec::new(),
             admin_password: None,
+            starts_at: None,
+            ends_at: None,
+            notice_language: None,
         };
         let mut contest = Contest::default();
         assert!(!is_local_only(std::slice::from_ref(&hub), &contest));
@@ -940,6 +1269,115 @@ mod tests {
     }
 
     #[test]
+    fn a_picked_network_keeps_the_profile_valid_until_the_password_is_typed() {
+        let pick = |security| ck_macos_wifi::Network {
+            ssid: "venue".to_owned(),
+            security,
+            known: true,
+            nearby: true,
+        };
+        let secured = wifi_from_choice(&pick(ck_macos_wifi::Security::Personal));
+        assert_eq!(secured.security, None);
+        let open = wifi_from_choice(&pick(ck_macos_wifi::Security::Open));
+        assert_eq!(open.security, Some(ck_protocol::WifiSecurity::Open));
+        for wifi in [secured, open] {
+            let mut settings = Profile::template().settings;
+            settings.wifi = Some(wifi);
+            assert!(
+                !settings
+                    .validate()
+                    .contains(&ck_protocol::Problem::WifiPasswordMissing)
+            );
+        }
+    }
+
+    #[test]
+    fn choosing_a_network_drops_a_pending_current_network_answer() {
+        let mut settings = Profile::template().settings;
+        let mut typed = Typed::read(&Profile::template());
+        let (sender, receiver) = channel();
+        typed.host = Some(receiver);
+        let _ = sender.send(Err("late".to_owned()));
+        let network = ck_macos_wifi::Network {
+            ssid: "B".to_owned(),
+            security: ck_macos_wifi::Security::Personal,
+            known: true,
+            nearby: true,
+        };
+        "password of the earlier network".clone_into(&mut typed.wifi_password);
+        apply_choice(&mut settings, &mut typed, &network);
+        assert!(typed.host.is_none());
+        assert!(
+            !typed.has_wifi_password(),
+            "A's password must not be sent for B"
+        );
+        "typed for B".clone_into(&mut typed.wifi_password);
+        // Typed with spaces, the profile holds the trimmed name: it is still the same network.
+        " B ".clone_into(&mut typed.ssid);
+        apply_choice(&mut settings, &mut typed, &network);
+        assert!(
+            typed.has_wifi_password(),
+            "choosing the same network again keeps its password"
+        );
+        assert_eq!(settings.wifi.expect("chosen").ssid, "B");
+    }
+
+    #[test]
+    fn a_pending_lookup_holds_back_saving_until_it_is_answered_or_cancelled() {
+        let mut typed = Typed::read(&Profile::template());
+        assert!(!typed.is_reading_wifi());
+        let (_sender, receiver) = channel();
+        typed.host = Some(receiver);
+        assert!(typed.is_reading_wifi());
+        cancel_wait(&mut typed);
+        assert!(!typed.is_reading_wifi());
+    }
+
+    #[test]
+    fn this_pcs_password_fills_the_field_and_never_the_profile() {
+        let mut settings = Profile::template().settings;
+        let mut typed = Typed::read(&Profile::template());
+        let found = |ssid: &str, password| {
+            Ok(HostWifi {
+                ssid: ssid.to_owned(),
+                hidden: false,
+                password,
+            })
+        };
+        take_host_wifi(
+            &mut settings,
+            &mut typed,
+            found("A", Ok(Some(WifiPassword::new("correct horse")))),
+        );
+        assert_eq!(typed.wifi_password, "correct horse");
+        assert_eq!(settings.wifi.as_ref().expect("taken").password, None);
+        take_host_wifi(&mut settings, &mut typed, found("B", Err("refused")));
+        assert!(
+            !typed.has_wifi_password(),
+            "A's password must not be sent for B"
+        );
+        assert_eq!(settings.wifi.expect("taken").ssid, "B");
+    }
+
+    #[test]
+    fn the_typed_wifi_password_stays_until_it_is_forgotten() {
+        let mut typed = Typed::read(&Profile::template());
+        assert!(
+            typed.wifi_password().is_none(),
+            "nothing typed, nothing sent"
+        );
+        "correct horse".clone_into(&mut typed.wifi_password);
+        assert!(typed.has_wifi_password());
+        assert!(typed.wifi_password().is_some());
+        assert!(
+            typed.wifi_password().is_some(),
+            "kept, so a failed save can be tried again"
+        );
+        typed.forget_wifi_password();
+        assert!(typed.wifi_password().is_none());
+    }
+
+    #[test]
     fn an_empty_wifi_name_means_no_wifi_and_the_password_is_never_set() {
         assert_eq!(wifi_for("  "), None);
         let wifi = wifi_for(" venue ").expect("a network");
@@ -976,6 +1414,9 @@ mod tests {
                 round_id: 200,
             }],
             admin_password: None,
+            starts_at: None,
+            ends_at: None,
+            notice_language: None,
         };
         let mut contest = Contest {
             name: "Finals".to_owned(),

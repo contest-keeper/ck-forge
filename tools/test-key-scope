@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Tests tools/check-key-scope on small workflows. Run: tools/test-key-scope
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+
+cat > "$dir/builds.yml" <<'YAML'
+jobs:
+  build:
+    permissions:
+      contents: read
+    steps:
+      - run: cargo build --release
+YAML
+cat > "$dir/signs.yml" <<'YAML'
+jobs:
+  build:
+    permissions:
+      contents: read
+    steps:
+      - run: cargo build --release
+  sign:
+    permissions:
+      id-token: write
+    steps:
+      - run: signer/update-signer sign file
+YAML
+cat > "$dir/login-and-cargo.yml" <<'YAML'
+jobs:
+  build:
+    permissions:
+      id-token: write
+    steps:
+      - run: |
+          cargo build --release
+YAML
+cat > "$dir/key-in-env.yml" <<'YAML'
+runs:
+  steps:
+    - run: echo "CK_UPDATE_SIGNING_KEY=$private" >> "$GITHUB_ENV"
+YAML
+cat > "$dir/public-in-env.yml" <<'YAML'
+runs:
+  steps:
+    - run: echo "CK_UPDATE_PUBKEY=$pubkey" >> "$GITHUB_ENV"
+YAML
+
+cat > "$dir/braced.yml" <<'YAML'
+runs:
+  steps:
+    - run: echo "CK_UPDATE_SIGNING_KEY=$private" >> "${GITHUB_ENV}"
+YAML
+cat > "$dir/comment.yml" <<'YAML'
+jobs:
+  build: # compile
+    permissions:
+      id-token: write
+    steps:
+      - run: cargo build
+YAML
+cat > "$dir/inherited.yml" <<'YAML'
+permissions:
+  id-token: write
+jobs:
+  build:
+    steps:
+      - run: cargo build
+YAML
+cat > "$dir/inherited-overridden.yml" <<'YAML'
+permissions:
+  id-token: write
+jobs:
+  build:
+    permissions:
+      contents: read
+    steps:
+      - run: cargo build
+YAML
+
+cat > "$dir/comment-mentions-login.yml" <<'YAML'
+permissions: {}
+# Reserve id-token: write for signing jobs.
+jobs:
+  build:
+    steps:
+      - run: cargo build
+YAML
+
+for ok in builds signs public-in-env inherited-overridden comment-mentions-login; do
+  tools/check-key-scope "$dir/$ok.yml" > /dev/null || { echo "test-key-scope: $ok must pass"; exit 1; }
+done
+for bad in login-and-cargo key-in-env braced comment inherited; do
+  ! tools/check-key-scope "$dir/$bad.yml" > /dev/null || { echo "test-key-scope: $bad must fail"; exit 1; }
+done
+! tools/check-key-scope "$dir/missing.yml" > /dev/null || { echo "test-key-scope: a missing file must fail"; exit 1; }
+echo "test-key-scope: ok"

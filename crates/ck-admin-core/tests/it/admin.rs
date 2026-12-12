@@ -460,6 +460,8 @@ fn the_wifi_password_goes_on_the_stick_but_never_into_the_saved_profile() {
     profile.settings.wifi = Some(Wifi {
         ssid: "venue".to_owned(),
         password: None,
+        security: None,
+        hidden: false,
     });
     profile.set_wifi_password(Some(WifiPassword::new("hunter2-hunter2")));
     assert_eq!(
@@ -547,4 +549,12 @@ fn the_stick_allows_the_sites_of_its_bookmarks_once_each() {
         profile.settings.network.allowed_domains,
         [".cppreference.com"]
     );
+}
+
+#[test]
+fn a_new_profile_has_the_network_fallback_on_after_two_minutes() {
+    let profile = Profile::template();
+    let policy = profile.settings.fallback.as_ref().expect("on by default");
+    assert!(policy.enabled);
+    assert_eq!(policy.after_s, 120);
 }

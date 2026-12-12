@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Keeps the update signing key and the Azure login away from compiled code. Fails when
+#  - a workflow or action puts a signing key into $GITHUB_ENV (every later step, build scripts of
+#    dependencies included, could read it), or
+#  - a job that may log in to Azure (`id-token: write`) also runs cargo, whose build scripts and
+#    proc-macros could use the login.
+# Run it from anywhere: tools/check-key-scope [files...]
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+shopt -s nullglob
+if [ "$#" -gt 0 ]; then
+  files=("$@")
+else
+  files=(.github/workflows/*.yml .github/workflows/*.yaml .github/actions/*/action.yml .github/actions/*/action.yaml)
+fi
+
+bad=0
+for file in "${files[@]}"; do
+  if [ ! -r "$file" ]; then
+    echo "check-key-scope: cannot read $file"
+    bad=1
+    continue
+  fi
+  # shellcheck disable=SC2016  # the pattern names the text $GITHUB_ENV, it is not expanded
+  if grep -nEi '(SIGNING_KEY|PRIVATE)[A-Z_]*=.*>>[[:space:]]*"?\$\{?GITHUB_ENV' "$file"; then
+    echo "check-key-scope: $file writes a key to GITHUB_ENV; pass it as an output of the one step that needs it"
+    bad=1
+  fi
+  # A job starts at a two-space key under `jobs:`; its lines are indented deeper.
+  report=$(awk '
+    # A job inherits the login of the top-level permissions unless it sets its own.
+    function flush() { if (job != "" && (login || (inherit && !own)) && compiles) print job }
+    /^[[:space:]]*#/ { next }
+    /^jobs:/ { injobs = 1; next }
+    /^  [A-Za-z0-9_-]+:[[:space:]]*(#.*)?$/ && injobs { flush(); job = $1; sub(/:$/, "", job); login = 0; own = 0; compiles = 0; next }
+    /^[^ #]/ { flush(); job = ""; next }
+    /^    permissions:/ { own = 1 }
+    /id-token:[[:space:]]*write/ { if (job == "") inherit = 1; else login = 1 }
+    /^[[:space:]]*(-[[:space:]]*)?(run:.*|[^#]*)[[:space:]]cargo[[:space:]](build|run|test|clippy|check|install)|run:[[:space:]]*cargo[[:space:]]/ { compiles = 1 }
+    END { flush() }
+  ' "$file")
+  if [ -n "$report" ]; then
+    while IFS= read -r job; do
+      echo "check-key-scope: $file job $job has id-token: write and runs cargo; sign in a job that compiles nothing"
+    done <<<"$report"
+    bad=1
+  fi
+done
+[ "$bad" -eq 0 ] && echo "check-key-scope: ok"
+exit "$bad"

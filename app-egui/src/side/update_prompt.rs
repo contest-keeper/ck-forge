@@ -18,9 +18,9 @@ use crate::update::{self, Available};
 use crate::widgets::{self, Btn, Tone};
 
 /// A window left open still hears about a new build, soon after it is published.
-const CHECK_EVERY: Duration = Duration::from_secs(5 * 60);
+const CHECK_EVERY: Duration = Duration::from_mins(5);
 /// How long a build that was put off stays quiet, so the frequent checks do not nag.
-const ASK_AGAIN_AFTER: Duration = Duration::from_secs(6 * 60 * 60);
+const ASK_AGAIN_AFTER: Duration = Duration::from_hours(6);
 
 /// What a worker thread reports.
 enum Event {
@@ -357,7 +357,7 @@ impl Banner {
             const MB: u64 = 1024 * 1024;
             if total == 0 {
                 words(ui, &format!("Downloading the update: {} MB", done / MB));
-                ui.spinner();
+                widgets::skeleton(ui, &[(1.0, 8.0)]);
             } else {
                 widgets::split_line(
                     ui,
@@ -448,7 +448,7 @@ impl Banner {
         self.failure.clear();
         let sender = self.sender.clone();
         thread::spawn(move || {
-            let folder = std::env::temp_dir().join(format!("ck-update-{}", std::process::id()));
+            let folder = std::env::temp_dir();
             // The feed is read again: the installer's address can serve a newer build than the one
             // offered a while ago, which the signature of that offer does not match.
             let result = update::check()
@@ -720,6 +720,10 @@ mod tests {
         });
         capture("update-mandatory", 0.0, |forge| {
             forge.update = Banner::offering(true);
+        });
+        capture("update-downloading-unknown", 0.0, |forge| {
+            forge.update = Banner::offering(false);
+            forge.update.state = State::Downloading(21 << 20, 0);
         });
         capture("update-downloading", 0.0, |forge| {
             forge.update = Banner::offering(false);

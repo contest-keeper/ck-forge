@@ -2,9 +2,7 @@ use ck_crypto::CONFIG_SIGNATURE_FILE;
 use std::fs;
 use std::path::Path;
 
-use ck_image::{
-    copy_image, has_config_partition, read_config_file, read_file, write_config_file, write_file,
-};
+use ck_image::{has_config_partition, read_config_file, read_file, write_config_file, write_file};
 use ck_protocol::{
     CONFIG_FILE, ENROLMENT_SCHEMA, ESP_CONFIG_DIR, ESP_CONFIG_FILE, EnrolmentCode, EnrolmentConfig,
     LocalDateTime, Problem, Settings, StickConfig, StickId, render_computer_name,
@@ -12,12 +10,19 @@ use ck_protocol::{
 use uuid::Uuid;
 
 use crate::error::Error;
+#[cfg(feature = "legacy-token-builders")]
 use crate::file::Lock;
 use crate::profile::Profile;
-use crate::registry::{CredentialScope, Registry, RegistryEntry};
+#[cfg(feature = "legacy-token-builders")]
+use crate::registry::RegistryEntry;
+use crate::registry::{CredentialScope, Registry};
+#[cfg(feature = "legacy-token-builders")]
 use crate::stick::make_stick_config;
 use crate::wallpaper::Wallpaper;
+#[cfg(feature = "legacy-token-builders")]
+use ck_image::copy_image;
 
+#[cfg(feature = "legacy-token-builders")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Built {
     pub config: StickConfig,
@@ -100,6 +105,7 @@ pub enum ImageConfiguration {
 }
 
 /// How much of the base image a new stick image holds.
+#[cfg(feature = "legacy-token-builders")]
 #[derive(Clone, Copy)]
 enum Copy {
     /// All of it: a file of the size of the base that runs on its own.
@@ -179,6 +185,7 @@ pub fn enrolment_config_sha256(config: &EnrolmentConfig) -> String {
 /// The profile is checked before the (large) copy starts. When anything fails after the copy, the
 /// new image is removed, so a half-made stick is never left around. `base` is only read, and an
 /// existing `out` is never replaced.
+#[cfg(feature = "legacy-token-builders")]
 pub fn build_image(
     base: &Path,
     out: &Path,
@@ -208,6 +215,7 @@ pub fn build_image(
 /// and refuses it when `base` is not the image it was made from. Needs the EFI partition to be
 /// the last part of the image that the settings touch, which is the case for every stick image.
 /// The settings are signed with `sign` when the base image only accepts signed ones.
+#[cfg(feature = "legacy-token-builders")]
 #[allow(clippy::too_many_arguments)]
 pub fn build_thin_image(
     base: &Path,
@@ -293,6 +301,7 @@ pub fn build_enrolment_image(
     Ok(config)
 }
 
+#[cfg(feature = "legacy-token-builders")]
 #[allow(clippy::too_many_arguments)]
 fn build(
     base: &Path,
@@ -405,16 +414,24 @@ pub fn configure_image(
 /// Refuses an image made for one stick when it is about to be written to `sticks` sticks: they
 /// would all get its stick id and secret. A plain image with no settings may go to any number.
 pub fn check_one_stick(image: &Path, sticks: usize) -> Result<(), Error> {
-    if sticks > 1
-        && let Ok(bytes) = image_settings_bytes(image)
-    {
-        let id = match parse_image_configuration(&bytes)? {
-            ImageConfiguration::Registered(config) => config.stick_id,
-            ImageConfiguration::Enrolment(config) => config.stick_id,
-        };
-        return Err(Error::ImageForOneStick(id.to_string()));
+    if sticks <= 1 {
+        return Ok(());
     }
-    Ok(())
+    // No settings, or a raw file that is not a disk image at all, is a plain image. Settings that
+    // cannot be read (too long, damaged) must not pass as plain: the image could carry a stick id
+    // and secret that would be copied to every stick.
+    let bytes = match image_settings_bytes(image) {
+        Ok(bytes) => bytes,
+        Err(Error::ImageNotConfigured | Error::Image(ck_image::Error::NoPartitionTable)) => {
+            return Ok(());
+        }
+        Err(other) => return Err(other),
+    };
+    let id = match parse_image_configuration(&bytes)? {
+        ImageConfiguration::Registered(config) => config.stick_id,
+        ImageConfiguration::Enrolment(config) => config.stick_id,
+    };
+    Err(Error::ImageForOneStick(id.to_string()))
 }
 
 /// The settings on an image, secret included: callers decide what to show.
@@ -442,7 +459,7 @@ fn image_settings_bytes(image: &Path) -> Result<Vec<u8>, Error> {
     }
 }
 
-fn parse_image_configuration(bytes: &[u8]) -> Result<ImageConfiguration, Error> {
+pub(crate) fn parse_image_configuration(bytes: &[u8]) -> Result<ImageConfiguration, Error> {
     let json: serde_json::Value =
         serde_json::from_slice(bytes).map_err(Error::ImageSettingsUnreadable)?;
     if json.get("schema").and_then(serde_json::Value::as_u64) == Some(u64::from(ENROLMENT_SCHEMA)) {

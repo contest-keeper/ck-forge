@@ -12,7 +12,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-    uses: contest-keeper/.github/.github/workflows/release-please.yml@main
+    uses: contest-keeper/.github/.github/workflows/release-please.yml@91a3c18f38f2253a76bd9d892b30edefa5cbb4df # main
     with:
       target-branch: develop
     secrets:
@@ -33,12 +33,14 @@ jobs:
       cancel-in-progress: false
     outputs:
       version: ${{ steps.version.outputs.version }}
+      # The builds take the public key from here and never log in to Azure.
+      pubkey: ${{ steps.key.outputs.pubkey }}
     steps:
       - id: version
         run: echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
         env:
           TAG: ${{ needs.release-please.outputs.tag_name }}
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.release-please.outputs.tag_name }}
       - id: key
@@ -59,12 +61,11 @@ jobs:
     environment: production
     permissions:
       contents: read
-      id-token: write
     # Releases are the only builds that use the production Hub; everything else keeps the develop one.
     env:
       CK_HUB_URL: https://hub.contestkeeper.com
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.release-please.outputs.tag_name }}
       - name: Install the pinned GNU toolchain
@@ -77,21 +78,12 @@ jobs:
           workspaces: |
             .
             app-egui
-            tools/update-signer
-      # Signs the update with the production key kept in Azure Key Vault (made on the first run).
-      - id: key
-        uses: ./.github/actions/signing-key
-        with:
-          environment: production
-          client-id: ${{ vars.AZURE_CLIENT_ID_PRODUCTION }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       # A build without the public key looks for no updates and could never be updated.
       - name: Check the update key
-        run: test -n "$PUBKEY" || { echo "::error::The signing key step returned no public key"; exit 1; }
+        run: test -n "$PUBKEY" || { echo "::error::The prepare job returned no public key"; exit 1; }
         shell: bash
         env:
-          PUBKEY: ${{ steps.key.outputs.pubkey }}
+          PUBKEY: ${{ needs.prepare.outputs.pubkey }}
       - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-about
@@ -111,25 +103,21 @@ jobs:
         run: |
           export CK_FORGE_VERSION="${TAG#v}"
           cargo build --release --locked -p ck-forge --target-dir target
-          cargo build --release --locked --manifest-path app-egui/Cargo.toml --target-dir app-egui/target
-          mkdir -p out
+          # Share target/ so crates used by both ck-forge and app-egui are compiled once.
+          cargo build --release --locked --manifest-path app-egui/Cargo.toml --target-dir target
+          mkdir -p app-egui/target/release out
+          cp target/release/ck-forge-egui.exe app-egui/target/release/ck-forge-egui.exe
           tools/make-egui-licences.sh out/THIRD-PARTY-LICENSES.txt
           tools/make-egui-installer.sh "$CK_FORGE_VERSION" out/THIRD-PARTY-LICENSES.txt out/keeper-forge-setup-x64.exe
           cp target/release/ck-forge.exe out/ck-forge-windows-x64.exe
           # Lets a person check a download against the release page.
           (cd out && sha256sum keeper-forge-setup-x64.exe ck-forge-windows-x64.exe > SHA256SUMS)
-          cargo run --release --locked --manifest-path tools/update-signer/Cargo.toml -- sign out/keeper-forge-setup-x64.exe
-          tools/make-update-manifest.sh "$CK_FORGE_VERSION" \
-            "https://github.com/contest-keeper/ck-forge/releases/download/${TAG}/keeper-forge-setup-x64.exe" \
-            out/keeper-forge-setup-x64.exe.sig min-version.txt out/update.json
-          # The signature is inside update.json; it is not a download of its own.
-          rm out/keeper-forge-setup-x64.exe.sig
         shell: bash
         env:
           TAG: ${{ needs.release-please.outputs.tag_name }}
-          CK_UPDATE_PUBKEY: ${{ steps.key.outputs.pubkey }}
+          CK_UPDATE_PUBKEY: ${{ needs.prepare.outputs.pubkey }}
           CK_UPDATE_FEED: https://github.com/contest-keeper/ck-forge/releases/latest/download/update.json
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: forge-windows
           path: out/*
@@ -138,31 +126,165 @@ jobs:
   # The macOS download the website's button looks for (keeper-forge-macos-universal.dmg). Off until the
   # repository variable CK_MACOS_CI is `true`: on 2026-11-24 GitHub refused to start macOS runners for
   # this organization.
-  macos:
+  # Each architecture is built on its own runner, side by side, and macos puts the two together.
+  macos-build:
     needs: [release-please, prepare]
     if: needs.release-please.outputs.release_created == 'true' && vars.CK_MACOS_CI == 'true'
     runs-on: macos-latest
     environment: production
     permissions:
       contents: read
-      id-token: write
+    strategy:
+      fail-fast: true
+      matrix:
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.release-please.outputs.tag_name }}
       - name: Install the pinned toolchain
         run: rustup toolchain install --profile minimal
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: forge-macos-release
+          shared-key: forge-macos-release-${{ matrix.target }}
           workspaces: |
             .
             app-egui
-            tools/update-signer
+      # A build without the public key looks for no updates and could never be updated.
+      - name: Check the update key
+        run: test -n "$PUBKEY" || { echo "::error::The prepare job returned no public key"; exit 1; }
+        shell: bash
+        env:
+          PUBKEY: ${{ needs.prepare.outputs.pubkey }}
+      - name: Build one architecture
+        run: tools/make-macos-dmg.sh "${TAG#v}"
+        env:
+          CK_MAC_STEP: build:${{ matrix.target }}
+          TAG: ${{ needs.release-please.outputs.tag_name }}
+          CK_UPDATE_PUBKEY: ${{ needs.prepare.outputs.pubkey }}
+          CK_UPDATE_FEED: https://github.com/contest-keeper/ck-forge/releases/latest/download/update.json
+          CK_HUB_URL: https://hub.contestkeeper.com
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: macos-build-${{ matrix.target }}
+          path: |
+            target/${{ matrix.target }}/release/ck-forge
+            target/${{ matrix.target }}/release/ck-forge-egui
+          if-no-files-found: error
+
+  macos:
+    needs: [release-please, prepare, macos-build]
+    if: needs.release-please.outputs.release_created == 'true' && vars.CK_MACOS_CI == 'true'
+    runs-on: macos-latest
+    environment: production
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.release-please.outputs.tag_name }}
+      - name: Install the pinned toolchain
+        run: rustup toolchain install --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: forge-macos-release-assemble
+          workspaces: |
+            .
+            app-egui
       - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-about
-      # The same key as the Windows installer: the prepare job has made it if it was missing.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: macos-build-*
+          path: built
+      # The artifacts do not keep the executable bit.
+      - name: Put the two builds where the script expects them
+        run: |
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            mkdir -p "target/$target/release"
+            cp "built/macos-build-$target/"* "target/$target/release/"
+            chmod +x "target/$target/release/"*
+          done
+      - name: Put the two builds together
+        run: |
+          mkdir -p mac
+          tools/make-macos-dmg.sh "${TAG#v}" mac/keeper-forge-macos-universal.dmg
+        env:
+          CK_MAC_STEP: assemble
+          CK_APPLE_CERT_P12_BASE64: ${{ secrets.CK_APPLE_CERT_P12_BASE64 }}
+          CK_APPLE_CERT_PASSWORD: ${{ secrets.CK_APPLE_CERT_PASSWORD }}
+          CK_APPLE_ID: ${{ secrets.CK_APPLE_ID }}
+          CK_APPLE_TEAM_ID: ${{ secrets.CK_APPLE_TEAM_ID }}
+          CK_APPLE_APP_PASSWORD: ${{ secrets.CK_APPLE_APP_PASSWORD }}
+          TAG: ${{ needs.release-please.outputs.tag_name }}
+      - name: Checksum the disk image
+        run: (cd mac && shasum -a 256 keeper-forge-macos-universal.dmg > SHA256SUMS-macos)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: forge-macos
+          path: mac/*
+          if-no-files-found: error
+          overwrite: true
+
+  # The tool that signs the update, built in a job with no secrets and no Azure access, so the job that
+  # reads the key compiles nothing and no build script of a dependency can reach the key.
+  signer:
+    needs: release-please
+    if: needs.release-please.outputs.release_created == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.release-please.outputs.tag_name }}
+          persist-credentials: false
+      - run: rustup toolchain install --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: tools/update-signer
+      - run: cargo build --release --locked --manifest-path tools/update-signer/Cargo.toml
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: update-signer
+          path: tools/update-signer/target/release/update-signer
+          if-no-files-found: error
+
+  # Everything that is published, in one artifact, so the feed is complete before it is checksummed,
+  # attested and uploaded: nothing is edited afterwards. The only job that reads the update key.
+  bundle:
+    needs: [release-please, prepare, signer, windows, macos]
+    # With macOS switched on, a release is published with both systems or not at all.
+    if: >-
+      !cancelled() && needs.signer.result == 'success' && needs.windows.result == 'success' &&
+      (needs.macos.result == 'success' || needs.macos.result == 'skipped')
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.release-please.outputs.tag_name }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: forge-windows
+          path: out
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: update-signer
+          path: signer
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: needs.macos.result == 'success'
+        with:
+          name: forge-macos
+          path: mac
+      - run: chmod +x signer/update-signer
+      # Only now is the update key read, for the one step that signs. It stays out of the job
+      # environment: no other step can see it.
       - id: key
         uses: ./.github/actions/signing-key
         with:
@@ -170,66 +292,27 @@ jobs:
           client-id: ${{ vars.AZURE_CLIENT_ID_PRODUCTION }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-      # A build without the public key looks for no updates and could never be updated.
-      - name: Check the update key
-        run: test -n "$PUBKEY" || { echo "::error::The signing key step returned no public key"; exit 1; }
-        shell: bash
-        env:
-          PUBKEY: ${{ steps.key.outputs.pubkey }}
-      - name: Build the universal app
+          private-key: 'true'
+      # The update signature covers the final bytes of the installer and of the disk image.
+      - name: Sign the update and write the feed
         run: |
-          mkdir -p mac
-          tools/make-macos-dmg.sh "${TAG#v}" mac/keeper-forge-macos-universal.dmg
-        env:
-          TAG: ${{ needs.release-please.outputs.tag_name }}
-          CK_UPDATE_PUBKEY: ${{ steps.key.outputs.pubkey }}
-          CK_UPDATE_FEED: https://github.com/contest-keeper/ck-forge/releases/latest/download/update.json
-          CK_HUB_URL: https://hub.contestkeeper.com
-      - name: Sign the disk image for the updater
-        run: |
-          cargo run --release --locked --manifest-path tools/update-signer/Cargo.toml -- sign mac/keeper-forge-macos-universal.dmg
-          (cd mac && shasum -a 256 keeper-forge-macos-universal.dmg > SHA256SUMS-macos)
-      - uses: actions/upload-artifact@v7
-        with:
-          name: forge-macos
-          path: mac/*
-          if-no-files-found: error
-          overwrite: true
-
-  # Everything that is published, in one artifact, so the feed is complete before it is checksummed,
-  # attested and uploaded: nothing is edited afterwards.
-  bundle:
-    needs: [release-please, windows, macos]
-    # With macOS switched on, a release is published with both systems or not at all.
-    if: >-
-      !cancelled() && needs.windows.result == 'success' &&
-      (needs.macos.result == 'success' || needs.macos.result == 'skipped')
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.release-please.outputs.tag_name }}
-      - uses: actions/download-artifact@v8
-        with:
-          name: forge-windows
-          path: out
-      - uses: actions/download-artifact@v8
-        if: needs.macos.result == 'success'
-        with:
-          name: forge-macos
-          path: mac
-      - name: Add the macOS disk image to the update feed
-        if: needs.macos.result == 'success'
-        run: |
-          tools/add-macos-update.sh "${TAG#v}" \
-            "https://github.com/contest-keeper/ck-forge/releases/download/${TAG}/keeper-forge-macos-universal.dmg" \
-            mac/keeper-forge-macos-universal.dmg.sig out/update.json
-          cp mac/keeper-forge-macos-universal.dmg mac/SHA256SUMS-macos out/
+          signer/update-signer sign out/keeper-forge-setup-x64.exe "${TAG#v}" windows-x86_64
+          tools/make-update-manifest.sh "${TAG#v}" \
+            "https://github.com/contest-keeper/ck-forge/releases/download/${TAG}/keeper-forge-setup-x64.exe" \
+            out/keeper-forge-setup-x64.exe.sig min-version.txt out/update.json
+          # The signature is inside update.json; it is not a download of its own.
+          rm out/keeper-forge-setup-x64.exe.sig
+          if [[ -f mac/keeper-forge-macos-universal.dmg ]]; then
+            signer/update-signer sign mac/keeper-forge-macos-universal.dmg "${TAG#v}" darwin-universal
+            tools/add-macos-update.sh "${TAG#v}" \
+              "https://github.com/contest-keeper/ck-forge/releases/download/${TAG}/keeper-forge-macos-universal.dmg" \
+              mac/keeper-forge-macos-universal.dmg.sig out/update.json
+            cp mac/keeper-forge-macos-universal.dmg mac/SHA256SUMS-macos out/
+          fi
         env:
           TAG: ${{ needs.release-please.outputs.tag_name }}
-      - uses: actions/upload-artifact@v7
+          CK_UPDATE_SIGNING_KEY: ${{ steps.key.outputs.private-key }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: forge-release
           path: out/*
@@ -243,7 +326,7 @@ jobs:
       contents: write
       id-token: write
       attestations: write
-    uses: contest-keeper/.github/.github/workflows/release-assets.yml@main
+    uses: contest-keeper/.github/.github/workflows/release-assets.yml@91a3c18f38f2253a76bd9d892b30edefa5cbb4df # main
     with:
       tag_name: ${{ needs.release-please.outputs.tag_name }}
       artifact_name: forge-release
@@ -255,7 +338,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: contest-keeper/ck-infra/.github/workflows/publish-download.yml@main
+    uses: contest-keeper/ck-infra/.github/workflows/publish-download.yml@c35ca93e6ab5f57293b09328f901dc2b6b910458 # main
     with:
       environment: production
       artifact: forge-release

@@ -115,7 +115,9 @@ impl Wallpaper {
         };
         // The settings check makes `name` a plain file name, so it stays inside `folder`.
         let path = folder.join(name);
-        let meta = fs::metadata(&path)
+        // Not through a link: a profile folder that came from someone else could point the picture
+        // at any file of this PC, and it would be copied onto the stick.
+        let meta = fs::symlink_metadata(&path)
             .map_err(|e| Error::Wallpaper(format!("{}: {e}", path.display())))?;
         if !meta.is_file() {
             return Err(Error::Wallpaper(format!(

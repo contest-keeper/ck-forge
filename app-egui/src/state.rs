@@ -86,20 +86,6 @@ fn normalised(mut profile: Profile) -> Profile {
     profile
 }
 
-/// What went wrong with a profile, in the words of the earlier window.
-pub fn message(error: &Error) -> String {
-    match error {
-        Error::InvalidProfile(problems) => {
-            let lines: Vec<String> = problems.iter().map(|p| format!("- {p}")).collect();
-            format!(
-                "The profile has the following problems:\n{}",
-                lines.join("\n")
-            )
-        }
-        other => other.to_string(),
-    }
-}
-
 fn text_of(profile: &Profile) -> Option<String> {
     serde_json::to_string(profile).ok()
 }
@@ -250,7 +236,7 @@ impl AppState {
     pub fn save_profile_to(&mut self, path: PathBuf) -> Result<(), String> {
         self.keep_recordings();
         let profile = self.saveable()?;
-        profile.save(&path).map_err(|e| message(&e))?;
+        profile.save(&path).map_err(|e| e.message())?;
         self.saved = text_of(profile);
         self.profile_path = Some(path);
         Ok(())
@@ -277,7 +263,7 @@ impl AppState {
         if problems.is_empty() {
             Ok(profile)
         } else {
-            Err(message(&Error::InvalidProfile(problems)))
+            Err(Error::InvalidProfile(problems).message())
         }
     }
 }

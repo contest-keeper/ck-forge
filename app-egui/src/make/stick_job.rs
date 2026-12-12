@@ -13,10 +13,10 @@ use std::time::{Duration, Instant};
 
 use ck_admin_core::{
     EnrolmentBuild, Error as AdminError, HUB_URL, HardwareId, HubSession, Profile, Registry,
-    SignSettings, StickFiles, Wallpaper, build_enrolment_image, build_thin_image,
-    enrolment_config_sha256, folder_of, local_now, mint_enrolment_code, push_registry_signed_in,
+    SignSettings, StickDocs, StickFiles, Wallpaper, build_enrolment_image, default_cache,
+    enrolment_config_sha256, fetch_data_recipient, folder_of, local_now, mint_enrolment_code,
     record_config_hash, record_stick_write, retire_stick_credential, sign_settings,
-    stick_config_sha256, sync_wifi_password, vault,
+    sync_wifi_password, vault,
 };
 use ck_protocol::{StickId, WifiPassword};
 use serde::Deserialize;
@@ -31,9 +31,14 @@ pub enum Event {
     Done(Result<String, String>),
 }
 
+/// The phase that tells the size of the contest documents each stick carries.
+pub const DOCUMENTS: &str = "documents";
+/// The phase while the contest documents are downloaded from the Hub.
+pub const DOCUMENTS_DOWNLOAD: &str = "documents-download";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Progress {
-    /// `building`, `writing` or `checking`.
+    /// `building`, `writing` or `checking`, or one of the documents phases.
     pub phase: &'static str,
     pub done: u64,
     pub total: u64,
@@ -53,9 +58,10 @@ pub struct Request {
     /// A file to write the first image to: a test without a stick, which needs no rights.
     pub to_file: Option<PathBuf>,
     pub allow_virtual: bool,
+    /// The admin accepted a stick without contest documents when the Hub has no list for the contest.
+    pub allow_no_docs: bool,
     /// Typed for this write: it is not in the profile file.
     pub wifi_password: Option<WifiPassword>,
-    pub first_boot_enrolment: bool,
 }
 
 /// A stick the job made: what the Hub is told about it once its write is finished.
@@ -96,10 +102,9 @@ fn hardware_of(disks: &[u32]) -> Vec<Option<HardwareId>> {
 /// by the window when the admin cancels.
 pub fn run(request: &Request, cancel: &AtomicBool, events: &Sender<Event>, repaint: &dyn Fn()) {
     step(&format!(
-        "write: start; disks {:?}, to file {}, first-boot enrolment {}, wifi password typed {}",
+        "write: start; disks {:?}, to file {}, wifi password typed {}",
         request.disks,
         request.to_file.is_some(),
-        request.first_boot_enrolment,
         request.wifi_password.is_some()
     ));
     let result = write_all(request, cancel, &|progress| {
@@ -130,13 +135,17 @@ fn write_all(
     ));
     // Every stick gets an image of its own, so every stick has its own identity. The images are
     // small (only the start of the base is copied) and are removed when the write ends.
-    let work = std::env::temp_dir().join(format!("ck-sticks-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&work);
-    std::fs::create_dir_all(&work)
-        .map_err(|e| format!("The folder {} could not be created: {e}", work.display()))?;
+    let work = work_folder()?;
     let mut made = Vec::new();
-    let result = make_and_write(request, session.as_ref(), cancel, &work, report, &mut made);
-    let _ = std::fs::remove_dir_all(&work);
+    let result = make_and_write(
+        request,
+        session.as_ref(),
+        cancel,
+        work.path(),
+        report,
+        &mut made,
+    );
+    drop(work);
     // What is left in `made` was not confirmed as written. The registry file is written when an
     // image is built, and every push sends the whole file. A stick whose write was cancelled or
     // failed does not exist, so it leaves the file first: it must never reach the Hub later as a
@@ -171,6 +180,25 @@ fn write_all(
     } else {
         Err(format!("{error}\n{}", problems.join("\n")))
     }
+}
+
+/// A new folder for the images and for the files the elevated helper and this window exchange
+/// (progress, cancel). Its name is random, so no program can pre-plant files or links at a name it
+/// computed beforehand, and on macOS only its owner may enter it (on Windows the temp folder is
+/// already the user's own). A program that runs as the same user can still find and read it:
+/// this keeps out other users and predictable paths, not a hostile process of the same user.
+fn work_folder() -> Result<tempfile::TempDir, String> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("ck-sticks-");
+    // `tempfile` leaves the mode to the umask (0755), so it is given when the folder is made.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    builder
+        .tempdir()
+        .map_err(|e| format!("The work folder could not be created: {e}"))
 }
 
 /// Takes each stick out of the registry file. A failure does not stop the others; each one that could
@@ -219,6 +247,13 @@ fn make_and_write(
     report: &dyn Fn(Progress),
     made: &mut Vec<MadeStick>,
 ) -> Result<String, String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(CANCELLED_BEFORE_WRITING.to_owned());
+    }
+    // Without a session the stick would get no organisation key (or a stale one): never build it.
+    if session.is_none() {
+        return Err(NOT_SIGNED_IN.to_owned());
+    }
     let images = build_images(request, session, cancel, work, report, made)?;
     step(&format!("write: {} image(s) built", images.len()));
     // A cancel during the last image must not start the write either.
@@ -229,7 +264,7 @@ fn make_and_write(
     if let Some(file) = &request.to_file {
         return write_to_file(&images[0], file, cancel, report);
     }
-    let (finished, permission_given) = write_elevated(&images, request, cancel, report)?;
+    let (finished, permission_given) = write_elevated(&images, work, request, cancel, report)?;
     settle(finished, permission_given, made, |written| {
         if let Some(session) = session {
             record_written(session, written);
@@ -288,12 +323,28 @@ fn build_images(
     } else {
         hardware_of(&request.disks)
     };
-    each_image(request, session, cancel, work, |index, settings, image| {
-        let disk = hardware.get(index).and_then(Option::as_ref);
-        let stick = build_stick(request, session, settings, image, disk, report)?;
-        made.push(stick);
-        Ok(())
-    })
+    each_image(
+        request,
+        session,
+        cancel,
+        work,
+        report,
+        |index, settings, image| {
+            let docs = settings.docs.total_bytes();
+            if index == 0 && docs > 0 {
+                report(Progress {
+                    phase: DOCUMENTS,
+                    done: docs,
+                    total: docs,
+                    checked: 0,
+                });
+            }
+            let disk = hardware.get(index).and_then(Option::as_ref);
+            let stick = build_stick(request, session, settings, image, disk, cancel, report)?;
+            made.push(stick);
+            Ok(())
+        },
+    )
 }
 
 /// Stores a typed Wi-Fi password in the Hub, or takes the one it kept, so the admin types it once.
@@ -325,6 +376,7 @@ struct Snapshot {
     wallpaper: Option<Wallpaper>,
     /// The profile's files for the Desktop and Documents, read and hashed once for every stick.
     files: StickFiles,
+    docs: StickDocs,
 }
 
 /// Calls `build` for each stick image of the write. The profile is read once, so a profile saved
@@ -334,6 +386,7 @@ fn each_image(
     session: Option<&HubSession>,
     cancel: &AtomicBool,
     work: &Path,
+    report: &dyn Fn(Progress),
     mut build: impl FnMut(usize, &Snapshot, &Path) -> Result<(), String>,
 ) -> Result<Vec<PathBuf>, String> {
     let mut snapshot = None;
@@ -361,11 +414,58 @@ fn each_image(
             )
             .map_err(|e| e.to_string())?;
             log_files(&files);
+            let docs = if let Some(session) = session {
+                let mut last_step = 0;
+                step(
+                    "image: fetching the data recipient and the contest documents (a first download can take minutes)",
+                );
+                // The cheap lookup first: a refused recipient must not come after a long download.
+                profile.settings.data_recipient =
+                    vault::forget_ended(session, fetch_data_recipient(HUB_URL, session))
+                        .map_err(|e| e.to_string())?;
+                vault::forget_ended(
+                    session,
+                    StickDocs::prepare(
+                        HUB_URL,
+                        session,
+                        &mut profile,
+                        &request.base,
+                        wallpaper_bytes,
+                        &default_cache().join("docs"),
+                        cancel,
+                        request.allow_no_docs,
+                        &mut |done, total| {
+                            // The progress line moves in steps, not once per read.
+                            let step = done / DOWNLOAD_STEP;
+                            if done == total || step > last_step {
+                                last_step = step;
+                                report(Progress {
+                                    phase: DOCUMENTS_DOWNLOAD,
+                                    done,
+                                    total,
+                                    checked: 0,
+                                });
+                            }
+                        },
+                    ),
+                )
+                .map_err(|e| e.to_string())?
+            } else {
+                // Without a Hub session nothing is signed, so a recipient the profile may hold is
+                // not the organisation's current one: never write it.
+                if profile.settings.data_recipient.take().is_some() {
+                    step(
+                        "image: not signed in to the Hub, the profile's data recipient is dropped",
+                    );
+                }
+                StickDocs::default()
+            };
             keep_wifi_password_in_hub(session, &mut profile, request.wifi_password.as_ref());
             snapshot = Some(Snapshot {
                 profile,
                 wallpaper,
                 files,
+                docs,
             });
         }
         let image = work.join(format!("stick-{}.img", index + 1));
@@ -382,6 +482,11 @@ fn each_image(
     Ok(images)
 }
 
+/// Download progress is reported once per this many bytes.
+const DOWNLOAD_STEP: u64 = 1024 * 1024;
+
+const NOT_SIGNED_IN: &str =
+    "Please sign in to the Hub so the stick gets the organisation's encryption key.";
 const CANCELLED_BEFORE_WRITING: &str = "The write was cancelled. Nothing was written.";
 
 /// Has the Hub sign the settings of an image, when signed in, and logs how that went.
@@ -403,7 +508,7 @@ fn log_files(files: &StickFiles) {
         step(&format!(
             "image: file {} to {}, {} bytes, sha256 {}",
             file.name,
-            file.target.folder(),
+            file.target.folder().unwrap_or("Docs"),
             file.size,
             file.sha256
         ));
@@ -520,61 +625,29 @@ fn build_stick(
     snapshot: &Snapshot,
     out: &Path,
     hardware: Option<&HardwareId>,
+    cancel: &AtomicBool,
     report: &dyn Fn(Progress),
 ) -> Result<MadeStick, String> {
     let made = build_stick_image(request, session, snapshot, out, hardware, report)?;
-    if let Err(error) = snapshot.files.write_to(out) {
+    if let Err(error) = snapshot
+        .files
+        .write_to(out)
+        .and_then(|()| snapshot.docs.write_to(out, cancel))
+    {
         // The settings list files that are not on the stick: it must not be written.
         step(&format!(
             "image: the files could not be put on the image: {error}"
         ));
         ck_writer::thin::remove(out);
-        return Err(match (&session, request.first_boot_enrolment) {
-            (Some(session), true) => retire_minted_stick(Some(&made.id), &error, |id| {
+        return Err(match session {
+            Some(session) => retire_minted_stick(Some(&made.id), &error, |id| {
                 retire_stick_credential(HUB_URL, session, id)
             }),
-            // The thin image is already in the registry file and was sent to the Hub: with no
-            // write it must leave both, or the next push would send a stick that does not exist.
-            _ => discard_unwritten(request, session, &made, error.to_string()),
+            // Enrolment needs the sign-in, so the stick cannot have been made without one.
+            None => error.to_string(),
         });
     }
     Ok(made)
-}
-
-/// Takes a stick whose image was built but cannot be written out of the registry file and, when the
-/// Hub knows it, retires it there. What could not be undone is added to the message.
-fn discard_unwritten(
-    request: &Request,
-    session: Option<&HubSession>,
-    made: &MadeStick,
-    message: String,
-) -> String {
-    let registry = registry_of(&request.profile);
-    let sticks = std::slice::from_ref(made);
-    let mut problems = unregister(sticks, |id| {
-        Registry::remove(&registry, id)
-            .map(|_| ())
-            .map_err(|e| e.to_string())
-    });
-    if let Some(session) = session {
-        let failed = retire_unwritten(sticks, |id| {
-            match retire_stick_credential(HUB_URL, session, id) {
-                Ok(()) | Err(AdminError::NoSuchStick) => Ok(()),
-                Err(e) => Err(e.to_string()),
-            }
-        });
-        if !failed.is_empty() {
-            problems.push(format!(
-                "The stick could not be retired on the Hub. Please retire it there: {}",
-                failed.join(", ")
-            ));
-        }
-    }
-    if problems.is_empty() {
-        message
-    } else {
-        format!("{message}\n{}", problems.join("\n"))
-    }
 }
 
 fn build_stick_image(
@@ -607,59 +680,24 @@ fn build_stick_image(
     // An image that only accepts settings the Hub signed gets them signed, by the signed-in admin.
     let signer = |bytes: &[u8]| sign_logged(session, bytes);
     let sign: Option<SignSettings<'_>> = session.map(|_| &signer as SignSettings<'_>);
-    step(&format!(
-        "image: mode {}",
-        if request.first_boot_enrolment {
-            "first-boot enrolment"
-        } else {
-            "thin image"
-        }
-    ));
-    if request.first_boot_enrolment {
-        let Some(session) = session else {
-            return Err("Please sign in to the Hub to use first-boot enrolment.".to_owned());
-        };
-        let options = EnrolmentBuild {
-            base: &request.base,
-            out,
-            profile: &profile,
-            wallpaper,
-            registry: &registry,
-            now,
-            sign,
-        };
-        return build_enrolment_stick(&options, session, hardware, progress);
-    }
-    let built = build_thin_image(
-        &request.base,
+    // A stick whose settings file holds its secret would let anyone with the stick read it, so
+    // Forge only writes sticks that get their credential from the Hub at first boot.
+    let Some(session) = session else {
+        return Err(
+            "Please sign in to the Hub: sticks are enrolled with it at first boot.".to_owned(),
+        );
+    };
+    step("image: first-boot enrolment");
+    let options = EnrolmentBuild {
+        base: &request.base,
         out,
-        &profile,
+        profile: &profile,
         wallpaper,
-        &registry,
+        registry: &registry,
         now,
         sign,
-        progress,
-    )
-    .map_err(|e| e.to_string())?;
-    // The next successful push includes this stick if the Hub is unavailable now.
-    step(&format!(
-        "image: thin image built for stick {}",
-        built.config.stick_id
-    ));
-    if let Some(session) = session {
-        match push_registry_signed_in(HUB_URL, session, &registry) {
-            Ok(_) => step("image: stick sent to the Hub"),
-            Err(e) => step(&format!(
-                "image: could not send the stick to the Hub yet: {e}"
-            )),
-        }
-    }
-    Ok(MadeStick {
-        config_sha256: stick_config_sha256(&built.config),
-        id: built.config.stick_id,
-        disk: hardware.cloned(),
-        registered: session.is_some(),
-    })
+    };
+    build_enrolment_stick(&options, session, hardware, progress)
 }
 
 /// Tells the Hub the settings hash of each stick written, and which disk the sticks that already
@@ -895,6 +933,78 @@ fn forge_exe() -> Result<PathBuf, String> {
         .ok_or_else(|| format!("The program {HELPER} was not found next to this program."))
 }
 
+/// The team that signed a program, from the report `codesign -d --verbose=2` prints. None for a
+/// program that is signed ad hoc or not at all.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn team_of(report: &str) -> Option<&str> {
+    report
+        .lines()
+        .find_map(|line| line.strip_prefix("TeamIdentifier="))
+        .map(str::trim)
+        .filter(|team| !team.is_empty() && *team != "not set")
+}
+
+/// The code signing requirement of a helper made by `team`: a certificate chain that ends at Apple
+/// and a leaf certificate of that team. Nothing but the letters and digits of a team id gets in.
+// Used on macOS, where the helper is checked; the text is built, and tested, everywhere.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn requirement(team: &str) -> Option<String> {
+    (!team.is_empty() && team.chars().all(|c| c.is_ascii_alphanumeric()))
+        .then(|| format!("anchor apple generic and certificate leaf[subject.OU] = \"{team}\""))
+}
+
+/// On macOS the helper is a file inside an app that the person who installed it can write to, and
+/// it runs as root after the password prompt. So before the prompt: it must carry a valid
+/// signature that chains to Apple, and when this program was signed by a team (every released build),
+/// the same team in the signing certificate.
+/// A development build is unsigned and skips this. A program that cannot tell its own team (ad hoc
+/// signature) cannot compare, and the signature check alone remains.
+#[cfg(target_os = "macos")]
+fn check_helper(exe: &Path) -> Result<(), String> {
+    if cfg!(debug_assertions) {
+        return Ok(());
+    }
+    let refused = || {
+        format!(
+            "The program {HELPER} next to this program is not signed correctly, so it was not started with administrator rights. Please install Keeper Forge again."
+        )
+    };
+    // `codesign` prints its report on the error output.
+    let here = std::env::current_exe().map_err(|e| e.to_string())?;
+    let own_team = Command::new("/usr/bin/codesign")
+        .args(["-d", "--verbose=2"])
+        .arg(&here)
+        .output()
+        .ok()
+        .and_then(|report| {
+            let text = String::from_utf8_lossy(&report.stderr).into_owned()
+                + &String::from_utf8_lossy(&report.stdout);
+            team_of(&text).map(str::to_owned)
+        });
+    let mut verify = Command::new("/usr/bin/codesign");
+    verify.args(["--verify", "--strict"]);
+    if let Some(team) = &own_team {
+        // The signer must chain to Apple and carry this program's team: a string read from the
+        // helper's own report would prove nothing.
+        verify.arg(format!("-R={}", requirement(team).ok_or_else(refused)?));
+    }
+    let valid = verify
+        .arg(exe)
+        .output()
+        .map_err(|e| format!("The signature of {HELPER} could not be checked: {e}"))?;
+    if valid.status.success() {
+        Ok(())
+    } else {
+        Err(refused())
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+#[allow(clippy::unnecessary_wraps)]
+fn check_helper(_exe: &Path) -> Result<(), String> {
+    Ok(())
+}
+
 /// `text` as one single-quoted word of a POSIX shell: only the quote itself is special inside.
 pub(super) fn quote_posix(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
@@ -932,11 +1042,12 @@ fn start_elevated(exe: &Path, arguments: &[String]) -> Result<std::process::Chil
         .map_err(|e| format!("The writer could not be started: {e}"))
 }
 
-/// On macOS: the system's own password dialog, through `osascript`. The command line is the
-/// script's argument, not part of the script, and every word of it is quoted for the shell.
+/// On macOS: the system's own password dialog, through `/usr/bin/osascript`. The command line is
+/// the script's argument, not part of the script, and every word of it is quoted for the shell.
 #[cfg(target_os = "macos")]
 fn start_elevated(exe: &Path, arguments: &[String]) -> Result<std::process::Child, String> {
-    Command::new("osascript")
+    // Full path so a trojan `osascript` earlier on PATH cannot capture the admin prompt.
+    Command::new("/usr/bin/osascript")
         .args([
             "-e",
             "on run argv",
@@ -952,10 +1063,7 @@ fn start_elevated(exe: &Path, arguments: &[String]) -> Result<std::process::Chil
 
 #[cfg(not(any(windows, target_os = "macos")))]
 fn start_elevated(_exe: &Path, _arguments: &[String]) -> Result<std::process::Child, String> {
-    Err(
-        "On this system, sticks are written from a terminal using the command shown in the window."
-            .to_owned(),
-    )
+    Err("Writing sticks directly is not supported on this system.".to_owned())
 }
 
 /// Writes `images` to the disks with `ck-forge stick write`, started through the permission prompt
@@ -963,16 +1071,15 @@ fn start_elevated(_exe: &Path, _arguments: &[String]) -> Result<std::process::Ch
 /// created, which the helper sees between blocks.
 fn write_elevated(
     images: &[PathBuf],
+    work: &Path,
     request: &Request,
     cancel: &AtomicBool,
     report: &dyn Fn(Progress),
 ) -> Result<(Option<HelperState>, bool), String> {
     let exe = forge_exe()?;
-    let pid = std::process::id();
-    let progress_file = std::env::temp_dir().join(format!("ck-write-{pid}.json"));
-    let cancel_file = std::env::temp_dir().join(format!("ck-write-{pid}.cancel"));
-    let _ = std::fs::remove_file(&progress_file);
-    let _ = std::fs::remove_file(&cancel_file);
+    check_helper(&exe)?;
+    let progress_file = work.join("progress.json");
+    let cancel_file = work.join("cancel");
     // A shell quotes every word itself, so there the paths are given as they are.
     let arguments = if cfg!(windows) {
         elevated_arguments(
@@ -1027,8 +1134,6 @@ fn write_elevated(
         finished.as_ref().and_then(|f| f.message.as_ref()),
         finished.as_ref().map(|f| &f.failed)
     ));
-    let _ = std::fs::remove_file(&progress_file);
-    let _ = std::fs::remove_file(&cancel_file);
     Ok((finished, status.success()))
 }
 
@@ -1043,6 +1148,50 @@ mod tests {
             disk: None,
             registered,
         }
+    }
+
+    #[test]
+    fn the_work_folder_has_a_random_name_and_is_private() {
+        let (a, b) = (work_folder().expect("a"), work_folder().expect("b"));
+        assert_ne!(a.path(), b.path());
+        let name = |folder: &tempfile::TempDir| {
+            folder
+                .path()
+                .file_name()
+                .expect("name")
+                .to_string_lossy()
+                .into_owned()
+        };
+        // Not a name that can be computed beforehand, as `ck-sticks-<pid>` was.
+        assert!(name(&a).starts_with("ck-sticks-") && name(&a) != name(&b));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(a.path())
+                .expect("folder")
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o077, 0, "{mode:o}");
+        }
+    }
+
+    #[test]
+    fn the_helper_requirement_names_the_team_and_refuses_odd_team_text() {
+        assert_eq!(
+            requirement("ABCDE12345").as_deref(),
+            Some("anchor apple generic and certificate leaf[subject.OU] = \"ABCDE12345\"")
+        );
+        assert_eq!(requirement(""), None);
+        assert_eq!(requirement("A\" or anchor apple"), None);
+    }
+
+    #[test]
+    fn the_team_comes_from_the_codesign_report_and_not_from_an_ad_hoc_signature() {
+        let signed = "Executable=/Applications/Keeper Forge.app/Contents/MacOS/ck-forge\nIdentifier=ck-forge\nAuthority=Developer ID Application: Example (ABCDE12345)\nTeamIdentifier=ABCDE12345\n";
+        assert_eq!(team_of(signed), Some("ABCDE12345"));
+        assert_eq!(team_of("Signature=adhoc\nTeamIdentifier=not set\n"), None);
+        assert_eq!(team_of("Identifier=ck-forge\n"), None);
+        assert_eq!(team_of("TeamIdentifier=\n"), None);
     }
 
     #[test]
@@ -1154,6 +1303,11 @@ mod tests {
     }
 
     #[test]
+    fn a_quote_in_a_name_cannot_end_a_shell_word() {
+        assert_eq!(quote_posix("a'b"), r"'a'\''b'");
+    }
+
+    #[test]
     fn the_macos_command_line_quotes_every_word_and_holds_no_password() {
         let arguments = write_arguments(
             |path| Ok(path.display().to_string()),
@@ -1185,8 +1339,8 @@ mod tests {
             confirmed: vec![(3, "ab12".to_owned()), (4, "cd34".to_owned())],
             to_file: None,
             allow_virtual: true,
+            allow_no_docs: false,
             wifi_password: Some(WifiPassword::new(secret)),
-            first_boot_enrolment: false,
         };
         let arguments = elevated_arguments(
             &[PathBuf::from("a.img"), PathBuf::from("b.img")],
@@ -1287,8 +1441,8 @@ mod tests {
             confirmed: Vec::new(),
             to_file: None,
             allow_virtual: false,
+            allow_no_docs: false,
             wifi_password: None,
-            first_boot_enrolment: false,
         };
         let mut seen = Vec::new();
         let images = each_image(
@@ -1296,6 +1450,7 @@ mod tests {
             None,
             &AtomicBool::new(false),
             folder.path(),
+            &|_| {},
             |_, snapshot, _| {
                 seen.push(snapshot.profile.name.clone());
                 "after".clone_into(&mut profile.name);
@@ -1308,6 +1463,40 @@ mod tests {
     }
 
     #[test]
+    fn without_a_hub_session_the_profiles_data_recipient_is_not_written() {
+        let folder = tempfile::tempdir().expect("folder");
+        let path = folder.path().join("profile.json");
+        let mut profile = Profile::template();
+        profile.settings.data_recipient =
+            Some("age15feryxhrdz9m6y09mr8wrerwzgj6f8ntxvhxyrdlm5aahn0t09nl4ujy86".to_owned());
+        profile.save(&path).expect("saved");
+        let request = Request {
+            base: PathBuf::from("no-such-base.img"),
+            profile: path,
+            disks: vec![98],
+            confirmed: Vec::new(),
+            to_file: None,
+            allow_virtual: false,
+            allow_no_docs: false,
+            wifi_password: None,
+        };
+        let mut recipients = Vec::new();
+        each_image(
+            &request,
+            None,
+            &AtomicBool::new(false),
+            folder.path(),
+            &|_| {},
+            |_, snapshot, _| {
+                recipients.push(snapshot.profile.settings.data_recipient.clone());
+                Ok(())
+            },
+        )
+        .expect("images");
+        assert_eq!(recipients, [None]);
+    }
+
+    #[test]
     fn a_cancel_before_the_first_image_stops_everything_and_writes_nothing() {
         let request = Request {
             base: PathBuf::from("no-such-base.img"),
@@ -1317,8 +1506,8 @@ mod tests {
             confirmed: Vec::new(),
             to_file: None,
             allow_virtual: false,
+            allow_no_docs: false,
             wifi_password: None,
-            first_boot_enrolment: false,
         };
         let cancel = AtomicBool::new(true);
         let work = tempfile::tempdir().expect("folder");
@@ -1331,6 +1520,30 @@ mod tests {
             &mut Vec::new(),
         );
         assert_eq!(result, Err(CANCELLED_BEFORE_WRITING.to_owned()));
+    }
+
+    #[test]
+    fn a_write_without_a_hub_session_is_refused_before_anything_is_built() {
+        let request = Request {
+            base: PathBuf::from("no-such-base.img"),
+            profile: PathBuf::from("no-such-profile.json"),
+            disks: vec![99],
+            confirmed: Vec::new(),
+            to_file: None,
+            allow_virtual: false,
+            allow_no_docs: false,
+            wifi_password: None,
+        };
+        let work = tempfile::tempdir().expect("folder");
+        let result = make_and_write(
+            &request,
+            None,
+            &AtomicBool::new(false),
+            work.path(),
+            &|_| {},
+            &mut Vec::new(),
+        );
+        assert_eq!(result, Err(NOT_SIGNED_IN.to_owned()));
     }
 
     #[test]

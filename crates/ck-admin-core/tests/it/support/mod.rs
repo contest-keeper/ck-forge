@@ -87,6 +87,10 @@ pub const CONFIG_END: u64 = (CONFIG_LAST + 1) * SECTOR_SIZE;
 /// Like the image of [`make_image`], with a 16 MiB FAT16 partition named `CKCONFIG` after the EFI
 /// partition.
 pub fn make_image_with_config(dir: &TempDir, name: &str) -> PathBuf {
+    make_image_with_config_size(dir, name, 16)
+}
+
+pub fn make_image_with_config_size(dir: &TempDir, name: &str, mib: u64) -> PathBuf {
     let path = dir.path().join(name);
     let mut file = OpenOptions::new()
         .read(true)
@@ -94,14 +98,16 @@ pub fn make_image_with_config(dir: &TempDir, name: &str) -> PathBuf {
         .create_new(true)
         .open(&path)
         .expect("create image");
-    file.set_len(WITH_CONFIG_IMAGE_SIZE).expect("size image");
-    let root_first = CONFIG_LAST + 1;
-    let root_last = WITH_CONFIG_IMAGE_SIZE / SECTOR_SIZE - 34;
+    let image_size = WITH_CONFIG_IMAGE_SIZE + (mib.saturating_sub(16) * 1024 * 1024);
+    file.set_len(image_size).expect("size image");
+    let config_last = CONFIG_FIRST + mib * 1024 * 1024 / SECTOR_SIZE - 1;
+    let root_first = config_last + 1;
+    let root_last = image_size / SECTOR_SIZE - 34;
     write_gpt_with(
         &mut file,
         &[
             (Guid::EFI_SYSTEM, 1, EFI_FIRST, EFI_LAST, "EFI"),
-            (Guid::BASIC_DATA, 2, CONFIG_FIRST, CONFIG_LAST, "CKCONFIG"),
+            (Guid::BASIC_DATA, 2, CONFIG_FIRST, config_last, "CKCONFIG"),
             (Guid::LINUX_FILESYSTEM, 3, root_first, root_last, "root"),
         ],
     );
@@ -110,7 +116,7 @@ pub fn make_image_with_config(dir: &TempDir, name: &str) -> PathBuf {
     file.write_all(&[0xAB; 4096]).expect("fill root");
     for (first, last, label, fat) in [
         (EFI_FIRST, EFI_LAST, *b"EFI        ", FatType::Fat32),
-        (CONFIG_FIRST, CONFIG_LAST, *b"CKCONFIG   ", FatType::Fat16),
+        (CONFIG_FIRST, config_last, *b"CKCONFIG   ", FatType::Fat16),
     ] {
         let slice = StreamSlice::new(
             file.try_clone().expect("clone"),
@@ -137,4 +143,38 @@ fn write_gpt_with(file: &mut File, partitions: &[(Guid, u8, u64, u64, &str)]) {
         }
     }
     write_gpt_table(file, &entries);
+}
+
+// This file is also included by other test binaries that never use the device.
+#[allow(unused_imports)]
+pub use strict::StrictDevice;
+
+mod strict {
+    use std::io::{self, Read, Seek, SeekFrom};
+
+    /// A disk that behaves like a raw device: it takes reads only at sector boundaries and in whole
+    /// sectors, and it cannot be asked for its end.
+    pub struct StrictDevice<R>(pub R);
+
+    impl<R: Read + Seek> Read for StrictDevice<R> {
+        fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+            let at = self.0.stream_position()?;
+            if !at.is_multiple_of(512) || !out.len().is_multiple_of(512) {
+                return Err(io::Error::other(format!(
+                    "unaligned read of {} bytes at {at}",
+                    out.len()
+                )));
+            }
+            self.0.read(out)
+        }
+    }
+
+    impl<R: Read + Seek> Seek for StrictDevice<R> {
+        fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+            if matches!(to, SeekFrom::End(_)) {
+                return Err(io::Error::other("a raw disk has no known end"));
+            }
+            self.0.seek(to)
+        }
+    }
 }

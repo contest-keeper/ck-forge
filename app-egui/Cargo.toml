@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/contest-keeper/ck-forge"
-rust-version = "1.89"
+rust-version = "1.99"
 description = "The Keeper Forge window, in egui"
 
 # Its own workspace, like `app/`, so `cargo test` at the root does not build a window.
@@ -27,8 +27,9 @@ missing_errors_doc = "allow"
 
 [dependencies]
 ck-admin-core = { path = "../crates/ck-admin-core" }
+ck-macos-wifi = { path = "../crates/ck-macos-wifi" }
 ck-writer = { path = "../crates/ck-writer" }
-ck-protocol = { git = "https://github.com/contest-keeper/ck-protocol", rev = "22e70a599c9e0d428d0099010ff8b3762b6b3bf3", version = "0.1.0" }
+ck-protocol = { git = "https://github.com/contest-keeper/ck-protocol", rev = "116cddac95ad05ff45d553666905422bbab13d96", version = "0.1.0" }
 eframe = { version = "0.37", default-features = false, features = ["clipboard", "default_fonts", "glow", "wayland", "x11"] }
 base64 = "0.23.1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "ico"] }
@@ -40,11 +41,23 @@ serde_json = "1.0.154"
 ureq = "3.1.2"
 rfd = "0.18"
 time = { version = "0.3.47", default-features = false, features = ["std", "local-offset", "parsing", "formatting"] }
+tempfile = "3.27.0"
 
 [dev-dependencies]
 egui_kittest = { version = "0.37.0", features = ["wgpu"] }
 minisign = "0.10"
-tempfile = "3.27.0"
 
 [profile.dev.package.sha2]
 opt-level = 3
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

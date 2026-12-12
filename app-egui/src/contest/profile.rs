@@ -3,7 +3,9 @@
 
 use std::path::{Path, PathBuf};
 
-use ck_admin_core::{HUB_URL, Profile, ProfileSummary, add_wallpaper, copy_files, folder_of};
+use ck_admin_core::{
+    HUB_URL, HubNotice, Profile, ProfileSummary, add_wallpaper, copy_files, folder_of,
+};
 use eframe::egui::{self, Ui};
 
 use crate::contest::forms::{self, Typed};
@@ -37,6 +39,8 @@ pub struct Screen {
     pub(super) hub_profiles: Option<Vec<ProfileSummary>>,
     /// The contests of the organization on the Hub, to choose from; none while signed out.
     pub(super) hub_contests: Option<Vec<ck_admin_core::HubContest>>,
+    /// The notice the organization saved on the Hub; none while signed out or when none is saved.
+    hub_privacy_notice: Option<HubNotice>,
     /// The profiles in the Forge folder, read again when the open profile or its file changes.
     local: Vec<Local>,
     local_key: Option<(u64, Option<PathBuf>, bool)>,
@@ -62,9 +66,6 @@ pub struct Screen {
 
 /// Rows of saved profiles shown at first, and added by each "Show more".
 const PAGE: usize = 8;
-
-/// Rows shown in the card before "View all".
-const COMPACT: usize = 3;
 
 /// Which saved profiles the pop-up lists, by where they are kept.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -193,6 +194,18 @@ fn merged(local: &[Local], hub: Option<&[ProfileSummary]>) -> Vec<Entry> {
     entries
 }
 
+/// Whether `entry` is the profile in the editor.
+fn is_open(state: &AppState, entry: &Entry) -> bool {
+    match &entry.file {
+        Some(file) => state.profile_path.as_ref() == Some(file),
+        // Without an id both sides would be `None` and match.
+        None => {
+            entry.hub_id.is_some()
+                && state.profile.as_ref().and_then(|p| p.hub_id.as_ref()) == entry.hub_id.as_ref()
+        }
+    }
+}
+
 /// The settings of a profile that matter when choosing one, in words.
 fn summary(profile: &Profile) -> Vec<(&'static str, String)> {
     let s = &profile.settings;
@@ -242,6 +255,15 @@ fn summary(profile: &Profile) -> Vec<(&'static str, String)> {
         ("Screen recording", format!("{:?}", s.recording.mode)),
         ("Allowed sites", s.network.allowed_domains.len().to_string()),
         ("Bookmarks", or_dash(&bookmarks.join(", "))),
+        (
+            "Contestant sign-in",
+            match s.identity_required {
+                ck_protocol::IdentityRequired::Name => "Name",
+                ck_protocol::IdentityRequired::Team => "Team name",
+                _ => "Not asked",
+            }
+            .to_owned(),
+        ),
         ("Bluetooth", yes(s.block_bluetooth)),
         ("Other USB storage", yes(s.block_usb_storage)),
         (
@@ -321,6 +343,29 @@ fn profile_files() -> rfd::FileDialog {
     rfd::FileDialog::new().add_filter("Contest profile", &["json"])
 }
 
+/// Puts the Hub's notice into the profile's. Only a notice the Hub saved is ever written, never a
+/// default. Nothing applies unless the Hub's answer belongs to the account signed in now, so another
+/// organization's notice is never copied; an older Hub (`Unknown`) never wipes a notice, and a Hub
+/// with none saved clears it.
+fn apply_notice(
+    listed_for: Option<&str>,
+    signed_in: Option<&str>,
+    notice: &HubNotice,
+    current: &mut Option<String>,
+) {
+    if listed_for != signed_in {
+        return;
+    }
+    let wanted = match notice {
+        HubNotice::Unknown => return,
+        HubNotice::NoneSaved => None,
+        HubNotice::Saved(text) => Some(text.clone()),
+    };
+    if *current != wanted {
+        *current = wanted;
+    }
+}
+
 impl Screen {
     /// Called every frame, whatever page is shown: takes what the Hub answered, follows the shared
     /// state and says whether the profile may be saved now.
@@ -329,10 +374,19 @@ impl Screen {
             self.take(ctx, outcome, state);
         }
         self.follow(ctx, state);
+        if let (Some(notice), Some(profile)) = (&self.hub_privacy_notice, &mut state.profile) {
+            apply_notice(
+                self.listed_for.as_deref(),
+                state.hub_email.as_deref(),
+                notice,
+                &mut profile.settings.privacy_notice,
+            );
+        }
         if self.listed_for != state.hub_email && !self.hub.busy() {
             self.listed_for.clone_from(&state.hub_email);
             self.hub_profiles = None;
             self.hub_contests = None;
+            self.hub_privacy_notice = None;
             if state.hub_email.is_some() {
                 self.hub.list(ctx);
             }
@@ -353,13 +407,29 @@ impl Screen {
                 // The contests come next, for the contest field.
                 self.hub.contests(ctx);
             }
-            Outcome::Contests(contests) => self.hub_contests = Some(contests),
+            Outcome::Contests(contests) => {
+                self.hub_contests = Some(contests);
+                self.hub.privacy_notice(ctx);
+            }
+            Outcome::PrivacyNotice(Ok(notice)) => self.hub_privacy_notice = Some(notice),
+            // Plain and not written: the profile keeps what it had.
+            Outcome::PrivacyNotice(Err(why)) => self.failure = why,
+            Outcome::Previewed(id, profile) => {
+                // The pop-up may be closed, or show another profile by now.
+                if let Some(preview) = &mut self.preview
+                    && preview.entry.hub_id.as_ref() == Some(&id)
+                {
+                    preview.lines = summary(&profile);
+                }
+            }
             Outcome::Loaded(loaded) => {
                 self.status = format!("Loaded {} from the Hub", loaded.profile.name);
                 state.use_profile(loaded.profile, Some(loaded.path));
             }
             Outcome::Saved(profile, path) => {
                 self.status = format!("Saved {} here and on the Hub", profile.name);
+                // The Hub has the password now; until then a failed save keeps it for the next try.
+                self.typed.forget_wifi_password();
                 state.use_profile(*profile, Some(path));
                 // The Hub's list now has this profile.
                 self.hub.list(ctx);
@@ -377,6 +447,11 @@ impl Screen {
             }
             Outcome::Failed(why) => {
                 self.deleting_active = false;
+                if let Some(preview) = &mut self.preview
+                    && preview.entry.file.is_none()
+                {
+                    preview.lines = vec![("Problem", why.clone())];
+                }
                 self.failure = why;
             }
         }
@@ -387,7 +462,7 @@ impl Screen {
     fn follow(&mut self, ctx: &egui::Context, state: &AppState) {
         if self.revision != Some(state.profile_revision) {
             self.revision = Some(state.profile_revision);
-            self.typed = state.profile.as_ref().map(Typed::read).unwrap_or_default();
+            self.typed = state.profile.as_ref().map_or_default(Typed::read);
             self.wallpaper_failure.clear();
         }
         // A save changes `is_unsaved` even when the file and the profile stay the same ones.
@@ -404,10 +479,7 @@ impl Screen {
     }
 
     fn refresh_local(&mut self, state: &AppState) {
-        self.local = state
-            .data()
-            .map(crate::folder::list_local)
-            .unwrap_or_default();
+        self.local = state.data().map_or_default(crate::folder::list_local);
     }
 
     /// The page "Contest profile".
@@ -435,12 +507,14 @@ impl Screen {
                     profile,
                     state.profile_revision,
                     self.hub_contests.as_deref(),
+                    // Signed in and the Hub is answering: the list is on its way.
+                    state.hub_email.is_some() && self.hub_contests.is_none() && self.hub.busy(),
                 );
             }
             self.contest_buttons(ui, state, ready);
         });
         if let Some(profile) = &mut state.profile {
-            forms::team_and_site(ui, &mut profile.settings);
+            forms::identity_card(ui, &mut profile.settings);
         }
         self.other_places(ui, state);
     }
@@ -485,7 +559,7 @@ impl Screen {
 
     /// Start over with an empty profile, asking first when there are edits to lose.
     fn new_profile(&mut self, state: &mut AppState) {
-        if state.is_unsaved() {
+        if state.is_unsaved() || self.typed.has_wifi_password() {
             self.pending_discard = Some(PendingDiscard::New);
         } else {
             self.create(state);
@@ -499,14 +573,18 @@ impl Screen {
             if Btn::new("Open\u{2026}").show(ui).clicked()
                 && let Some(path) = profile_files().pick_file()
             {
-                if state.is_unsaved() {
+                if state.is_unsaved() || self.typed.has_wifi_password() {
                     self.pending_discard = Some(PendingDiscard::Open(path));
                 } else {
                     self.open(state, path);
                 }
             }
             let has = state.profile.is_some();
-            if Btn::new("Save").enabled(has).show(ui).clicked() {
+            if Btn::new("Save")
+                .enabled(has && !self.typed.is_reading_wifi())
+                .show(ui)
+                .clicked()
+            {
                 self.pending_discard = None;
                 self.save(ui.ctx(), state);
             }
@@ -539,33 +617,45 @@ impl Screen {
     }
 
     /// The saved profiles, from this computer and, when signed in, from the Hub, one row each.
-    /// Reads the saved profile for the pop-up. One that is only on the Hub is not downloaded for a
-    /// look: it says so, and Open downloads it.
-    fn open_preview(&mut self, entry: Entry) {
+    /// Reads the saved profile for the pop-up. One that is only on the Hub is asked for, and not
+    /// downloaded for a look: Open downloads it.
+    fn open_preview(&mut self, ctx: &egui::Context, entry: Entry) {
         let lines = match entry.file.as_deref().map(Profile::load) {
             Some(Ok(profile)) => summary(&profile),
             Some(Err(error)) => vec![("Problem", error.to_string())],
-            None => vec![(
-                "Where",
-                "Only on the Hub. Open it to download and see its settings.".to_owned(),
-            )],
+            // No lines yet: the pop-up shows a skeleton until the Hub answers or fails.
+            None => match &entry.hub_id {
+                Some(id) => {
+                    self.hub.peek(ctx, id.clone());
+                    Vec::new()
+                }
+                None => vec![("Problem", "This profile has no file.".to_owned())],
+            },
         };
         self.preview = Some(Preview { entry, lines });
     }
 
     fn preview_dialog(&mut self, ctx: &egui::Context, state: &mut AppState) {
+        let busy = self.hub.busy();
         let Some(preview) = &self.preview else {
             return;
         };
         let (open, dismissed) = widgets::dialog(ctx, "profile-preview", 520.0, |ui| {
             let close = widgets::dialog_title(ui, &preview.entry.name);
+            if preview.lines.is_empty() {
+                widgets::skeleton(ui, &[(0.7, 14.0), (0.9, 14.0), (0.5, 14.0), (0.8, 14.0)]);
+            }
             for (label, value) in &preview.lines {
                 ui.horizontal_top(|ui| {
                     ui.add_sized([150.0, 0.0], egui::Label::new(*label));
                     widgets::text(ui, value);
                 });
             }
-            (Btn::new("Open").primary().show(ui).clicked(), close)
+            // Not while the Hub is still answering: a second request would overlap the first.
+            let open = ui
+                .add_enabled_ui(!busy, |ui| Btn::new("Open").primary().show(ui).clicked())
+                .inner;
+            (open, close)
         });
         let (open, close) = open;
         if !(open || close || dismissed) {
@@ -602,10 +692,7 @@ impl Screen {
         at: usize,
     ) -> Option<(usize, bool, RowAction)> {
         let entry = &entries[at];
-        let here = match &entry.file {
-            Some(file) => state.profile_path.as_ref() == Some(file),
-            None => state.profile.as_ref().and_then(|p| p.hub_id.as_ref()) == entry.hub_id.as_ref(),
-        };
+        let here = is_open(state, entry);
         let key = (entry.file.clone(), entry.hub_id.clone());
         let confirming = self.confirm_delete.as_ref() == Some(&key);
         let action = ui
@@ -688,7 +775,7 @@ impl Screen {
         picked
     }
 
-    /// The card of saved profiles: always on the page, with the first few rows and "See more".
+    /// The card of saved profiles: always on the page, with the open profile and "See all".
     fn profiles_list(
         &mut self,
         ui: &mut Ui,
@@ -696,7 +783,6 @@ impl Screen {
         entries: &[Entry],
     ) -> Option<(usize, bool, RowAction)> {
         let mut picked = None;
-        // Always on the page, with the first few rows; the rest are behind "See more".
         widgets::card(ui, |ui| {
             let title = if entries.is_empty() {
                 "Profiles".to_owned()
@@ -715,7 +801,13 @@ impl Screen {
                     }
                 });
             });
-            if entries.is_empty() {
+            if entries.is_empty()
+                && state.hub_email.is_some()
+                && self.hub_profiles.is_none()
+                && self.hub.busy()
+            {
+                widgets::skeleton(ui, &[(1.0, 36.0)]);
+            } else if entries.is_empty() {
                 let text = if state.hub_email.is_some() {
                     "There are no saved profiles yet. Save this one and it will be listed here."
                 } else {
@@ -723,13 +815,13 @@ impl Screen {
                 };
                 widgets::hint(ui, text);
             }
-            for at in 0..entries.len().min(COMPACT) {
-                if let Some(row) = self.row(ui, state, entries, at) {
-                    picked = Some(row);
-                }
+            if let Some(at) = entries.iter().position(|entry| is_open(state, entry))
+                && let Some(row) = self.row(ui, state, entries, at)
+            {
+                picked = Some(row);
             }
-            if entries.len() > COMPACT
-                && Btn::new(&format!("See more ({})\u{2026}", entries.len() - COMPACT))
+            if !entries.is_empty()
+                && Btn::new(&format!("See all ({})\u{2026}", entries.len()))
                     .small()
                     .show(ui)
                     .clicked()
@@ -761,7 +853,7 @@ impl Screen {
         };
         let key = (entry.file.clone(), entry.hub_id.clone());
         match action {
-            RowAction::Preview => self.open_preview(entry),
+            RowAction::Preview => self.open_preview(ui.ctx(), entry),
             RowAction::AskDelete => self.confirm_delete = Some(key),
             RowAction::CancelDelete => self.confirm_delete = None,
             RowAction::ConfirmDelete => {
@@ -906,7 +998,7 @@ impl Screen {
                 }
                 state.use_profile(profile, Some(path));
             }
-            Err(error) => self.failure = crate::state::message(&error),
+            Err(error) => self.failure = error.message(),
         }
     }
 
@@ -928,7 +1020,10 @@ impl Screen {
         let (Some(_), Some(profile)) = (&state.hub_email, state.profile.clone()) else {
             return;
         };
-        match self.hub.save(ctx, profile, path) {
+        match self
+            .hub
+            .save(ctx, profile, path, self.typed.wifi_password())
+        {
             Ok(assigned) => {
                 if let Some(profile) = &mut state.profile
                     && profile.hub_id.is_none()
@@ -1060,6 +1155,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_hub_notice_is_applied_only_for_the_signed_in_account() {
+        let (me, other) = (Some("a@example.test"), Some("b@example.test"));
+        let run = |listed, notice: &HubNotice| {
+            let mut current = Some("old".to_owned());
+            apply_notice(listed, me, notice, &mut current);
+            current
+        };
+        assert_eq!(
+            run(me, &HubNotice::Saved("new".to_owned())).as_deref(),
+            Some("new")
+        );
+        assert_eq!(run(me, &HubNotice::NoneSaved), None);
+        // An older Hub must not wipe what the profile has.
+        assert_eq!(run(me, &HubNotice::Unknown).as_deref(), Some("old"));
+        // The answer belongs to another account: nothing is copied.
+        assert_eq!(
+            run(other, &HubNotice::Saved("new".to_owned())).as_deref(),
+            Some("old")
+        );
+    }
+
+    #[test]
     fn the_preview_says_what_a_new_profile_leaves_empty() {
         let lines = summary(&Profile::template());
         let get = |label: &str| {
@@ -1074,6 +1191,7 @@ mod tests {
         assert_eq!(get("Platform"), Some("Other"));
         assert_eq!(get("Wi-Fi"), Some("none"));
         assert_eq!(get("Other Wi-Fi networks"), Some("Blocked"));
+        assert_eq!(get("Contestant sign-in"), Some("Not asked"));
     }
 
     fn picture(path: &Path, shade: u8) {
@@ -1087,6 +1205,35 @@ mod tests {
         let data = tempfile::tempdir().expect("folder");
         let state = AppState::load(Some(data.path().to_owned()));
         (data, state, Screen::default())
+    }
+
+    #[test]
+    fn a_preview_answer_fills_only_the_pop_up_that_asked_for_it() {
+        let (_data, mut state, mut screen) = sample();
+        let ctx = egui::Context::default();
+        let open = |screen: &mut Screen| {
+            screen.preview = Some(Preview {
+                entry: Entry {
+                    name: "Beta".to_owned(),
+                    file: None,
+                    hub_id: Some("b1".to_owned()),
+                    default_for: Vec::new(),
+                },
+                lines: Vec::new(),
+            });
+        };
+        let answer = |id: &str| Outcome::Previewed(id.to_owned(), Box::new(Profile::template()));
+        let before = state.profile_revision;
+
+        open(&mut screen);
+        screen.take(&ctx, answer("other"), &mut state);
+        assert_eq!(screen.preview.as_ref().expect("open").lines.len(), 0);
+        screen.take(&ctx, answer("b1"), &mut state);
+        assert_ne!(screen.preview.as_ref().expect("open").lines.len(), 0);
+        screen.preview = None;
+        screen.take(&ctx, answer("b1"), &mut state);
+        assert!(screen.preview.is_none());
+        assert_eq!(state.profile_revision, before);
     }
 
     #[test]

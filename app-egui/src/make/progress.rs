@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::Ui;
 
 use crate::make::format;
-use crate::make::stick_job::Progress;
+use crate::make::stick_job::{DOCUMENTS, DOCUMENTS_DOWNLOAD, Progress};
 use crate::widgets;
 
 /// When a step began and, once its last byte is done, when it ended. Writing and checking go on
@@ -22,11 +22,13 @@ pub struct Bar {
     progress: Option<Progress>,
     main: Option<Clock>,
     check: Option<Clock>,
+    documents: u64,
 }
 
 fn label(phase: &str) -> &'static str {
     match phase {
         "downloading" => "Downloading Keeper OS",
+        DOCUMENTS_DOWNLOAD => "Downloading contest documents",
         "importing" => "Verifying and expanding the download",
         "building" => "Copying the image",
         "checking" => "Checking",
@@ -67,6 +69,10 @@ impl Bar {
 
     /// Takes the latest report in, `now` being when it came.
     pub fn update(&mut self, progress: Progress, now: Instant) {
+        if progress.phase == DOCUMENTS {
+            self.documents = progress.total;
+            return;
+        }
         let seen = self.progress.map(|last| last.phase);
         let fresh = Clock {
             start: now,
@@ -101,6 +107,15 @@ impl Bar {
     }
 
     pub fn show(&self, ui: &mut Ui) {
+        if self.documents > 0 {
+            widgets::hint(
+                ui,
+                &format!(
+                    "Contest documents: {} per stick, checked to fit the image.",
+                    format::bytes(self.documents)
+                ),
+            );
+        }
         let Some(progress) = self.progress else {
             return;
         };

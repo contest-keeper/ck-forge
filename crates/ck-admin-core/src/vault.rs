@@ -2,6 +2,7 @@
 //! Other systems keep nothing: the admin signs in again each time. The window and the command line
 //! share the entry.
 
+use crate::error::Error;
 use crate::hub::HubSession;
 
 #[cfg(any(windows, target_os = "macos"))]
@@ -85,9 +86,11 @@ fn load_with(
 /// Saves the session in the vault and keeps it in memory: a vault that refuses it still leaves the
 /// admin signed in until the program ends.
 pub fn save(session: &HubSession) {
-    store::save(session);
     if let Ok(mut known) = KNOWN.lock() {
+        store::save(session);
         *known = Some(Some((session.email.clone(), session.token().to_owned())));
+    } else {
+        store::save(session);
     }
 }
 
@@ -97,6 +100,44 @@ pub fn forget() {
     if let Ok(mut known) = KNOWN.lock() {
         *known = Some(None);
     }
+}
+
+/// Drops the saved session when the Hub says that `session` ended, so the next request asks to
+/// sign in. A newer sign-in that was saved while the request ran stays: only the session that
+/// produced the error is forgotten.
+pub fn forget_ended<T>(session: &HubSession, result: Result<T, Error>) -> Result<T, Error> {
+    forget_ended_with(result, || forget_if_current(session.token()))
+}
+
+fn forget_if_current(token: &str) {
+    forget_if_current_with(&KNOWN, token, store::load, store::forget);
+}
+
+fn forget_if_current_with(
+    known: &Mutex<Known>,
+    token: &str,
+    read: impl FnOnce() -> Option<HubSession>,
+    erase: impl FnOnce(),
+) {
+    // The lock is held through the vault write, so a sign-in cannot be saved between the check and the delete.
+    let Ok(mut known) = known.lock() else {
+        return;
+    };
+    let current = known
+        .get_or_insert_with(|| read().map(|s| (s.email.clone(), s.token().to_owned())))
+        .as_ref()
+        .is_some_and(|(_, held)| held == token);
+    if current {
+        erase();
+        *known = Some(None);
+    }
+}
+
+fn forget_ended_with<T>(result: Result<T, Error>, drop_session: impl FnOnce()) -> Result<T, Error> {
+    if matches!(result, Err(Error::SignedOut(_))) {
+        drop_session();
+    }
+    result
 }
 
 #[cfg(test)]
@@ -115,6 +156,23 @@ mod tests {
             assert_eq!(session.expect("session").email, "a@b.c");
         }
         assert_eq!(asked, 1);
+    }
+
+    #[test]
+    fn a_newer_sign_in_survives_the_end_of_an_older_session() {
+        let known = Mutex::new(Some(Some(("b@b.c".to_owned(), "new".to_owned()))));
+        let mut erased = false;
+        forget_if_current_with(&known, "old", || None, || erased = true);
+        assert!(!erased, "the newer session was deleted");
+        assert!(
+            known
+                .lock()
+                .expect("lock")
+                .as_ref()
+                .is_some_and(Option::is_some)
+        );
+        forget_if_current_with(&known, "new", || None, || erased = true);
+        assert!(erased);
     }
 
     #[test]
@@ -139,5 +197,24 @@ mod tests {
             );
         }
         assert_eq!(asked, 1);
+    }
+
+    #[test]
+    fn forget_ended_drops_session_only_on_signed_out() {
+        let mut dropped = 0;
+        assert_eq!(forget_ended_with(Ok(42), || dropped += 1).unwrap(), 42);
+        assert_eq!(dropped, 0);
+
+        let other = forget_ended_with::<()>(Err(Error::Hub("offline".to_owned())), || {
+            dropped += 1;
+        });
+        assert!(matches!(other, Err(Error::Hub(_))));
+        assert_eq!(dropped, 0);
+
+        let ended = forget_ended_with::<()>(Err(Error::SignedOut("expired".to_owned())), || {
+            dropped += 1;
+        });
+        assert!(matches!(ended, Err(Error::SignedOut(_))));
+        assert_eq!(dropped, 1);
     }
 }

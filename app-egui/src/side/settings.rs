@@ -143,7 +143,7 @@ fn contents(ui: &mut Ui, t: &Tokens, state: &mut AppState) -> (bool, [Response; 
         .allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
             let done = widgets::close_x(ui, "Close settings");
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                widgets::paragraph(ui, "Appearance", Weight::Bold, t.rem(1.0), t.c.text, 1.35);
+                widgets::paragraph(ui, "Settings", Weight::Bold, t.rem(1.0), t.c.text, 1.35);
             });
             done
         })

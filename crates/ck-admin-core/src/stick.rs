@@ -1,8 +1,11 @@
-use ck_crypto::generate_stick_token;
-use ck_protocol::{LocalDateTime, SCHEMA, Settings, StickConfig, StickId};
-use uuid::Uuid;
-
-use crate::error::Error;
+use ck_protocol::LocalDateTime;
+#[cfg(feature = "legacy-token-builders")]
+use {
+    crate::error::Error,
+    ck_crypto::generate_stick_token,
+    ck_protocol::{SCHEMA, Settings, StickConfig, StickId},
+    uuid::Uuid,
+};
 
 /// The wall clock of this computer, for `created_at`. Falls back to UTC when the time zone cannot
 /// be read, which only happens where the operating system hides it.
@@ -12,11 +15,14 @@ pub fn local_now() -> LocalDateTime {
     LocalDateTime::from(time::PrimitiveDateTime::new(now.date(), now.time()))
 }
 
-/// The file for a new stick: the contest settings with a new id and secret, and its number among
-/// the machines of the contest.
+/// The file for a new stick of the older kind: the contest settings with a new id and a secret in the
+/// file, and its number among the machines of the contest. Only built with the
+/// `legacy-token-builders` feature, which exists so tests can make sticks like the ones made before
+/// enrolment: Forge itself never writes a secret into a stick's settings.
 ///
 /// Fails when the settings or the number have problems, so a stick the agent would refuse is never
 /// made.
+#[cfg(feature = "legacy-token-builders")]
 pub fn make_stick_config(
     settings: &Settings,
     machine_number: u32,

@@ -68,6 +68,12 @@ pub(crate) enum HubCommand {
         /// The stick id shown by `hub sticks`
         id: String,
     },
+    /// Read the evidence a stick wrote and never sent (from its CKSTATE partition) and upload it to the Hub.
+    /// The files stay encrypted: Forge holds no key. A raw disk needs an administrator terminal
+    Evidence {
+        /// A disk of the stick (`\\.\PhysicalDrive2`, `/dev/rdisk4`) or a stick image file
+        disk: PathBuf,
+    },
     /// List the base images the Hub offers
     Images,
     /// Download a base image from the Hub, verify it and expand it to a raw .img
@@ -161,27 +167,6 @@ pub(crate) enum ImageCommand {
         /// Raw disk image to inspect
         image: PathBuf,
     },
-    /// Make the image of a stick: the base image with its own identity and the profile's settings.
-    /// By default the new image holds only the start of the base (through its settings partition) and
-    /// `stick write` takes the rest from the base, which takes a second instead of minutes
-    Build {
-        /// The raw base image (expand an .img.zst download with `image import` first)
-        #[arg(long)]
-        base: PathBuf,
-        /// The new image to create (must not exist)
-        #[arg(long)]
-        out: PathBuf,
-        /// The contest profile
-        #[arg(long)]
-        profile: PathBuf,
-        /// Copy the whole base image (30 GB), so the new image runs without the base
-        #[arg(long)]
-        full_copy: bool,
-        #[command(flatten)]
-        registry: RegistryFile,
-        #[command(flatten)]
-        extras: ExtraSettings,
-    },
     /// Replace the settings on a stick image, keeping its identity
     Configure {
         /// The stick image to change
@@ -273,8 +258,10 @@ pub(crate) struct ExtraSettings {
     /// The Wi-Fi network the stick joins (replaces the profile's)
     #[arg(long)]
     wifi_ssid: Option<String>,
-    /// Ask for the Wi-Fi password at a prompt. The password is only written on the stick: it is not
-    /// saved in the profile, not printed and not sent to the Hub
+    /// Ask for the Wi-Fi password at a prompt. Writes it only to the stick (never saved in the
+    /// local profile file or printed); the CLI never syncs it to the Hub. The desktop app tries to sync the password it writes
+    /// (typed, or the one this PC saved) when signed into the Hub with a Hub-linked profile whose Hub SSID
+    /// matches; the stick is written either way, even if the Hub request fails
     #[arg(long)]
     ask_wifi_password: bool,
 }
@@ -293,6 +280,8 @@ impl ExtraSettings {
             profile.settings.wifi = Some(Wifi {
                 ssid: ssid.clone(),
                 password: None,
+                security: None,
+                hidden: false,
             });
         }
         if self.ask_wifi_password {

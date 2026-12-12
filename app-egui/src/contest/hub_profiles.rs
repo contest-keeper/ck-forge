@@ -5,9 +5,12 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 
+use ck_protocol::WifiPassword;
+
 use ck_admin_core::{
-    HUB_URL, HubContest, LoadedProfile, Profile, ProfileSummary, delete_profile, list_contests,
-    list_profiles, load_hub_profile, new_profile_id, save_hub_profile, vault,
+    HUB_URL, HubContest, HubNotice, LoadedProfile, Profile, ProfileSummary, delete_profile,
+    fetch_privacy_notice, list_contests, list_profiles, load_hub_profile, new_profile_id,
+    peek_hub_profile, save_hub_profile, vault,
 };
 
 /// What the profile editor has to do after a request ended.
@@ -15,8 +18,12 @@ pub enum Outcome {
     Listed(Vec<ProfileSummary>),
     /// The contests the organization keeps on the Hub.
     Contests(Vec<HubContest>),
+    /// What the Hub says about the privacy notice. A refusal is the plain error.
+    PrivacyNotice(Result<HubNotice, String>),
     /// A profile was downloaded into the Forge folder: edit it, from its file.
     Loaded(Box<LoadedProfile>),
+    /// The settings of a profile that was only looked at, with its id.
+    Previewed(String, Box<Profile>),
     /// The profile as it was saved on the Hub and in its file.
     Saved(Box<Profile>, PathBuf),
     /// A profile was deleted from the Hub (and its local file removed if requested).
@@ -48,7 +55,7 @@ fn as_admin<T>(
     request: impl FnOnce(&ck_admin_core::HubSession) -> Result<T, ck_admin_core::Error>,
 ) -> Result<T, String> {
     let session = vault::load().ok_or_else(|| "Please sign in to the Hub first.".to_owned())?;
-    request(&session).map_err(|e| e.to_string())
+    vault::forget_ended(&session, request(&session)).map_err(|e| e.to_string())
 }
 
 impl Panel {
@@ -88,6 +95,15 @@ impl Panel {
         });
     }
 
+    /// Asks for the organization's saved privacy notice, for `Settings.privacy_notice`.
+    pub fn privacy_notice(&mut self, ctx: &eframe::egui::Context) {
+        self.start(ctx, || {
+            Ok(Outcome::PrivacyNotice(as_admin(|session| {
+                fetch_privacy_notice(HUB_URL, session)
+            })))
+        });
+    }
+
     pub fn list(&mut self, ctx: &eframe::egui::Context) {
         self.start(ctx, || {
             as_admin(|session| list_profiles(HUB_URL, session)).map(Outcome::Listed)
@@ -102,6 +118,14 @@ impl Panel {
         });
     }
 
+    /// Reads a profile for the preview, without downloading it into the Forge folder.
+    pub fn peek(&mut self, ctx: &eframe::egui::Context, id: String) {
+        self.start(ctx, move || {
+            as_admin(|session| peek_hub_profile(HUB_URL, session, &id))
+                .map(|profile| Outcome::Previewed(id, Box::new(profile)))
+        });
+    }
+
     /// Starts a save of the profile saved at `path` and returns the id it runs under when the
     /// profile had none yet. The caller keeps that id even if the save fails, so that a retry
     /// updates the same Hub profile and does not make another one.
@@ -110,6 +134,7 @@ impl Panel {
         ctx: &eframe::egui::Context,
         mut profile: Profile,
         path: PathBuf,
+        wifi_password: Option<WifiPassword>,
     ) -> Result<Option<String>, String> {
         // The Hub copy is replaced before the local file is checked, so a profile with problems must
         // never be sent: the same check as a local save.
@@ -121,8 +146,10 @@ impl Panel {
             profile.hub_id.clone_from(&assigned);
         }
         self.start(ctx, move || {
-            as_admin(|session| save_hub_profile(HUB_URL, session, &path, profile))
-                .map(|saved| Outcome::Saved(Box::new(saved), path))
+            as_admin(|session| {
+                save_hub_profile(HUB_URL, session, &path, profile, wifi_password.as_ref())
+            })
+            .map(|saved| Outcome::Saved(Box::new(saved), path))
         });
         Ok(assigned)
     }
@@ -161,7 +188,12 @@ mod tests {
                 url: String::new(),
             });
         let why = panel
-            .save(&eframe::egui::Context::default(), profile, "p.json".into())
+            .save(
+                &eframe::egui::Context::default(),
+                profile,
+                "p.json".into(),
+                None,
+            )
             .expect_err("refused");
         assert!(why.contains("Please correct the problems"));
         assert!(!panel.busy);

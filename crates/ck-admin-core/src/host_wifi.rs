@@ -1,4 +1,5 @@
-//! The Wi-Fi network this PC is on, so the admin can give the sticks the same one. It asks the
+//! The Wi-Fi network this PC is on, so the admin can give the sticks the same one. On macOS see
+//! `host_wifi_macos`. On Windows it asks the
 //! Windows WLAN service through PowerShell: the unsafe calls stay out of our crates, no answer
 //! depends on the system language, and the password never goes to a file.
 
@@ -22,9 +23,84 @@ pub struct HostWifi {
 /// # Errors
 /// A sentence for the admin: no Wi-Fi, not connected, or a network a stick cannot join.
 pub fn host_wifi() -> Result<HostWifi, String> {
+    if cfg!(target_os = "macos") {
+        return crate::host_wifi_macos::host_wifi(true);
+    }
+    host_wifi_any()
+}
+
+/// Like [`host_wifi`], but on macOS it does not read the password, so the admin gets no keychain
+/// prompt just to take the network's name.
+///
+/// # Errors
+/// As [`host_wifi`].
+pub fn host_wifi_name() -> Result<HostWifi, String> {
+    if cfg!(target_os = "macos") {
+        return crate::host_wifi_macos::host_wifi(false);
+    }
+    host_wifi_any()
+}
+
+/// Makes macOS ask whether Forge may use Location, which it requires before it shows Wi-Fi names.
+/// Call it on the main thread, from the click that asks for the network, before [`host_wifi`] or
+/// [`host_wifi_name`] run on another thread. Does nothing on other systems.
+pub fn request_location_access() {
+    if cfg!(target_os = "macos") {
+        crate::host_wifi_macos::request_location();
+    }
+}
+
+/// Stops a pending [`host_wifi`], [`host_wifi_name`] or [`list_host_wifi`] that waits for the macOS
+/// Location answer; it then returns "Cancelled.". Does nothing on other systems.
+pub fn cancel_location_wait() {
+    if cfg!(target_os = "macos") {
+        crate::host_wifi_macos::cancel_location_wait();
+    }
+}
+
+/// The saved and nearby networks of this Mac for the picker. Scans, so call it off the window's
+/// thread. Only macOS offers it: Windows has no language-independent list without extra code.
+///
+/// # Errors
+/// A sentence for the admin: Location refused or unanswered, no Wi-Fi interface, or not macOS.
+pub fn list_host_wifi() -> Result<Vec<ck_macos_wifi::Network>, String> {
+    if cfg!(target_os = "macos") {
+        return crate::host_wifi_macos::list();
+    }
+    Err("Listing Wi-Fi networks is available on macOS only.".to_owned())
+}
+
+/// The saved password of the named network. On macOS it need not be the connected one; elsewhere
+/// the PC must be connected to it, as with [`host_wifi`].
+///
+/// # Errors
+/// As [`host_wifi`].
+pub fn host_wifi_password_of(ssid: &str) -> Result<HostWifi, String> {
+    if cfg!(target_os = "macos") {
+        return crate::host_wifi_macos::password_of(ssid);
+    }
+    host_wifi()
+}
+
+/// Whether an error from [`host_wifi`] is fixed in the macOS Location settings; the window then
+/// offers [`open_location_settings`].
+#[must_use]
+pub fn is_location_problem(note: &str) -> bool {
+    cfg!(target_os = "macos") && crate::host_wifi_macos::is_location_problem(note)
+}
+
+/// Opens System Settings at Privacy > Location Services. Does nothing on other systems.
+pub fn open_location_settings() {
+    if cfg!(target_os = "macos") {
+        crate::host_wifi_macos::open_location_settings();
+    }
+}
+
+fn host_wifi_any() -> Result<HostWifi, String> {
     if !cfg!(windows) {
         return Err(
-            "Forge can read the Wi-Fi settings of this computer only on Windows.".to_owned(),
+            "Forge can read the Wi-Fi settings of this computer only on Windows and macOS."
+                .to_owned(),
         );
     }
     parse(&powershell(&format!("{DESCRIBE}\n{CONNECTED}"))?)

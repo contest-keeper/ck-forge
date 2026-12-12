@@ -51,6 +51,18 @@ fn a_missing_oversized_or_non_file_wallpaper_is_refused() {
     assert!(error.to_string().contains("not a file"), "{error}");
 }
 
+#[cfg(unix)]
+#[test]
+fn a_wallpaper_that_is_a_link_to_another_file_is_refused() {
+    let dir = TempDir::new().expect("temp dir");
+    let secret = dir.path().join("secret.txt");
+    std::fs::write(&secret, b"not a picture").expect("secret");
+    std::os::unix::fs::symlink(&secret, dir.path().join("wall.png")).expect("link");
+    let settings = profile_with_wallpaper("wall.png").stick_settings();
+    let error = Wallpaper::read(&settings, dir.path()).expect_err("a link");
+    assert!(error.to_string().contains("not a file"), "{error}");
+}
+
 #[test]
 fn the_picture_is_put_on_the_stick_next_to_the_settings() {
     let dir = TempDir::new().expect("temp dir");
