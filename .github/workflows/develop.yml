@@ -64,6 +64,7 @@ jobs:
         uses: ./.github/actions/signing-key
         with:
           environment: develop
+          resource-group: ${{ vars.RESOURCE_GROUP || 'rg-ckhub' }}
           client-id: ${{ vars.AZURE_CLIENT_ID_DEVELOP }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
@@ -317,6 +318,7 @@ jobs:
         uses: ./.github/actions/signing-key
         with:
           environment: develop
+          resource-group: ${{ vars.RESOURCE_GROUP || 'rg-ckhub' }}
           client-id: ${{ vars.AZURE_CLIENT_ID_DEVELOP }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}

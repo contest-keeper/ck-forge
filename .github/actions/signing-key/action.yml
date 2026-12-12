@@ -10,6 +10,10 @@ inputs:
   environment:
     description: develop or production
     required: true
+  resource-group:
+    description: The Hub's resource group in that environment (the caller passes vars.RESOURCE_GROUP)
+    required: false
+    default: rg-ckhub
   client-id:
     required: true
   tenant-id:
@@ -41,14 +45,17 @@ runs:
       shell: bash
       env:
         ENVIRONMENT: ${{ inputs.environment }}
+        GROUP: ${{ inputs.resource-group }}
         WANT_PRIVATE: ${{ inputs.private-key }}
       run: |
         set -euo pipefail
-        # Each environment has its own subscription, so the group has the same name in both.
         case "$ENVIRONMENT" in
-          develop|production) group=rg-ckhub ;;
+          develop|production) ;;
           *) echo "environment must be develop or production" >&2; exit 1 ;;
         esac
+        # rg-ckhub, or the environment's RESOURCE_GROUP once it moved (production: rg-ckhub-prod-plc-001).
+        [[ "$GROUP" =~ ^[A-Za-z0-9._()-]{1,90}$ ]] || { echo "resource-group is not a resource group name" >&2; exit 1; }
+        group=$GROUP
         vault=$(az keyvault list --resource-group "$group" --query "[0].name" -o tsv)
         test -n "$vault" || { echo "No Key Vault in $group: deploy the Hub first" >&2; exit 1; }
 
