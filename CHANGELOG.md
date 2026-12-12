@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.7.0](https://github.com/contest-keeper/ck-forge/compare/v0.6.0...v0.7.0) (2026-12-11)
+
+
+### Features
+
+* add a network fallback switch and delay to the contest form ([#246](https://github.com/contest-keeper/ck-forge/issues/246)) ([55d5a8a](https://github.com/contest-keeper/ck-forge/commit/55d5a8a53ffc0e70eba54a6bdf206996ac3246e3))
+* include the hub data recipient in signed settings ([#249](https://github.com/contest-keeper/ck-forge/issues/249)) ([e8f5fe3](https://github.com/contest-keeper/ck-forge/commit/e8f5fe33022ded3435be5ce5265ad10b5d310b98))
+* read a stick's evidence from its CKSTATE partition and upload it to the Hub ([#253](https://github.com/contest-keeper/ck-forge/issues/253)) ([7a4e2f6](https://github.com/contest-keeper/ck-forge/commit/7a4e2f6b7bfc98131c64d4e926dff8070119328d))
+* show skeletons while Forge loads ([#255](https://github.com/contest-keeper/ck-forge/issues/255)) ([3df7a98](https://github.com/contest-keeper/ck-forge/commit/3df7a984e199ae48cf3ad3e5b162f62050e7cd12))
+* take the wi-fi password from this mac with the network name ([#238](https://github.com/contest-keeper/ck-forge/issues/238)) ([508dc70](https://github.com/contest-keeper/ck-forge/commit/508dc7021ad9f57b96f0a531351ccf85ed9a96a7))
+* write contest documents to sticks ([#250](https://github.com/contest-keeper/ck-forge/issues/250)) ([4350de2](https://github.com/contest-keeper/ck-forge/commit/4350de27933bcbbca6f7bc5d29642644e17c3b12))
+* write the contest window from the Hub contest ([#245](https://github.com/contest-keeper/ck-forge/issues/245)) ([8945c91](https://github.com/contest-keeper/ck-forge/commit/8945c9188bf5f6136640504ef1d639293240e048))
+* write the contest's notice language into the stick settings ([#251](https://github.com/contest-keeper/ck-forge/issues/251)) ([3408f5a](https://github.com/contest-keeper/ck-forge/commit/3408f5a9ff4fe97750317d798343797965e53d31))
+* write the hub's saved privacy notice into the stick settings ([#248](https://github.com/contest-keeper/ck-forge/issues/248)) ([c9f7996](https://github.com/contest-keeper/ck-forge/commit/c9f7996891893e204c8101d0652439d1e8a56145))
+
+
+### Bug Fixes
+
+* document download progress, shared hub helpers, cache pruning ([#254](https://github.com/contest-keeper/ck-forge/issues/254)) ([6d02454](https://github.com/contest-keeper/ck-forge/commit/6d02454b4d1649ef231a55ccca95173ac0a6c6f1))
+* line the hub image buttons up with the version selector ([#239](https://github.com/contest-keeper/ck-forge/issues/239)) ([d5ed0a0](https://github.com/contest-keeper/ck-forge/commit/d5ed0a093d955f0a39a5b9e7b0dfa78aa2e6b140))
+* stick job recipient and documents (audit [#20](https://github.com/contest-keeper/ck-forge/issues/20), [#21](https://github.com/contest-keeper/ck-forge/issues/21)) ([#252](https://github.com/contest-keeper/ck-forge/issues/252)) ([0150c83](https://github.com/contest-keeper/ck-forge/commit/0150c833b79b92ba51eb97a62a3e51c52dfa6284))
+* stop writing the stick secret into config.json ([#243](https://github.com/contest-keeper/ck-forge/issues/243)) ([a1f032e](https://github.com/contest-keeper/ck-forge/commit/a1f032ee92a64c7f525868e8182f5739e82ea483))
+* use a random signing keychain password and test the image holds no key ([#247](https://github.com/contest-keeper/ck-forge/issues/247)) ([8cb257a](https://github.com/contest-keeper/ck-forge/commit/8cb257a5e7ced8d97ce86186a1c55be4e68df8d1))
+
 ## [0.6.0](https://github.com/contest-keeper/ck-forge/compare/v0.5.0...v0.6.0) (2026-12-06)
 
 
