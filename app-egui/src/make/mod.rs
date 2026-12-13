@@ -94,13 +94,8 @@ impl Page {
         Self::profile_note(ui, state);
         let locked = self.locked();
         self.follow(ui.ctx(), state);
-        let network = state
-            .profile
-            .as_ref()
-            .and_then(|profile| profile.settings.wifi.as_ref())
-            .map(|wifi| wifi.ssid.as_str());
         let dev = state.dev_tools();
-        widgets::card(ui, |ui| self.write.sticks_ui(ui, network, locked, dev));
+        widgets::card(ui, |ui| self.write.sticks_ui(ui, locked, dev));
         self.write.dialog_ui(ui.ctx());
     }
 
@@ -114,12 +109,7 @@ impl Page {
             .as_ref()
             .map_or("", |profile| profile.name.as_str());
         let dev = state.dev_tools();
-        let network = state
-            .profile
-            .as_ref()
-            .and_then(|profile| profile.settings.wifi.as_ref())
-            .map(|wifi| wifi.ssid.as_str());
-        self.write.rebind(network, dev);
+        self.write.rebind(dev);
         // Opened directly, this page must still say why writing is off without a sign-in.
         self.write.key_ui(ui);
         self.review_card(ui, state);

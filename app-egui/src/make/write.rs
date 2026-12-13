@@ -11,11 +11,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::Instant;
 
-use ck_admin_core::{
-    HUB_URL, HardwareId, HostWifi, HubStick, host_wifi, host_wifi_password_of, list_sticks,
-    supports_enrolment, vault,
-};
-use ck_protocol::WifiPassword;
+use ck_admin_core::{HUB_URL, HardwareId, HubStick, list_sticks, supports_enrolment, vault};
 use ck_writer::{Disk, list_disks};
 use eframe::egui::{Align, Context, TextFormat, Ui, text::LayoutJob, vec2};
 
@@ -34,13 +30,6 @@ enum Event {
     Support(PathBuf, bool, Support),
     /// The Hub's sticks, asked as this account.
     Earlier(u64, String, Result<Vec<HubStick>, String>),
-    /// This PC's Wi-Fi, asked for this profile and network.
-    /// The request number, what it was asked for, and the answer.
-    HostWifi(
-        u64,
-        Option<(Option<PathBuf>, String)>,
-        Result<HostWifi, String>,
-    ),
 }
 
 /// What the base image asks of a write.
@@ -104,8 +93,6 @@ pub struct Screen {
     allow_virtual: bool,
     /// Go on without contest documents when the Hub has no list for the contest.
     allow_no_docs: bool,
-    /// The Wi-Fi password, typed for this write only. It is never saved, logged or shown.
-    wifi_password: String,
     /// A file to write to instead of a disk.
     to_file: Option<PathBuf>,
     /// The disks the admin ticked.
@@ -117,14 +104,6 @@ pub struct Screen {
     lookup: Lookup,
     /// How the lookup asks; tests never reach the credential vault or the Hub.
     hub_sticks: fn() -> Result<Vec<HubStick>, String>,
-    /// The profile and network the Wi-Fi password was typed for.
-    password_for: Option<(Option<PathBuf>, String)>,
-    /// This PC is being asked for its saved password.
-    asking_host: bool,
-    /// Number of the latest ask; Cancel moves it on, so an older answer is dropped.
-    host_request: u64,
-    /// What came of asking.
-    host_note: String,
     asking: Option<Asking>,
     pub(super) failure: String,
     /// What the last write that worked reported.
@@ -170,7 +149,6 @@ impl Default for Screen {
             support: Support::default(),
             allow_virtual: false,
             allow_no_docs: false,
-            wifi_password: String::new(),
             to_file: None,
             chosen: BTreeSet::new(),
             typed: String::new(),
@@ -181,10 +159,6 @@ impl Default for Screen {
             } else {
                 hub_sticks
             },
-            password_for: None,
-            asking_host: false,
-            host_request: 0,
-            host_note: String::new(),
             asking: None,
             failure: String::new(),
             success: String::new(),
@@ -381,17 +355,7 @@ impl Screen {
                     }
                 }
                 // An answer about disks, an image or an account that is no longer the one shown.
-                Event::HostWifi(request, asked_for, found) if request == self.host_request => {
-                    self.asking_host = false;
-                    // An answer for a profile or network that is gone is dropped.
-                    if asked_for == self.password_for {
-                        self.take_host_wifi(found);
-                    }
-                }
-                Event::Disks(..)
-                | Event::Support(..)
-                | Event::Earlier(..)
-                | Event::HostWifi(..) => {}
+                Event::Disks(..) | Event::Support(..) | Event::Earlier(..) => {}
             }
         }
         self.receive_job(ctx);
@@ -415,7 +379,6 @@ impl Screen {
             return;
         };
         self.typed.clear();
-        self.wifi_password.clear();
         self.allow_no_docs = false;
         let took = format::duration(job.started.elapsed().as_secs());
         match &result {
@@ -471,14 +434,11 @@ impl Screen {
     }
 
     fn can_write(&self, locked: bool) -> bool {
-        // A write started while this PC is asked for its password would go without it.
-        let waiting = self.asking_host;
         self.ready()
             && !self.must_sign_in()
             && !self.enrolment_missing()
             && self.job.is_none()
             && !locked
-            && !waiting
     }
 
     /// Whether the admin typed the confirmation for exactly the disks that are ticked.
@@ -527,14 +487,13 @@ impl Screen {
         }
     }
 
-    /// What the job is asked to do. The Wi-Fi password is moved into it and the field is emptied.
+    /// What the job is asked to do. The Wi-Fi password is not part of it: the job takes the one the Network tab saved in the Hub.
     fn request(&mut self, target: Target) -> Option<Request> {
         let (base, profile) = (self.base.clone()?, self.profile.clone()?);
         let (confirmed, to_file) = match target {
             Target::Disks(disks) => (disks, None),
             Target::File(file) => (Vec::new(), Some(file)),
         };
-        let password = std::mem::take(&mut self.wifi_password);
         Some(Request {
             base,
             profile,
@@ -543,7 +502,6 @@ impl Screen {
             to_file,
             allow_virtual: self.allow_virtual,
             allow_no_docs: self.allow_no_docs,
-            wifi_password: (!password.is_empty()).then(|| WifiPassword::new(password)),
         })
     }
 
@@ -573,8 +531,8 @@ impl Screen {
         });
     }
 
-    /// Step 2. `network` is the Wi-Fi the profile joins, if it names one.
-    pub fn sticks_ui(&mut self, ui: &mut Ui, network: Option<&str>, locked: bool, dev: bool) {
+    /// Step 2.
+    pub fn sticks_ui(&mut self, ui: &mut Ui, locked: bool, dev: bool) {
         self.prune();
         widgets::step_head(
             ui,
@@ -584,10 +542,6 @@ impl Screen {
             "Only removable USB sticks are listed.",
         );
         let idle = !locked && self.job.is_none();
-        self.bind_password(network);
-        if let Some(network) = network {
-            self.wifi_ui(ui, network, idle);
-        }
         self.key_ui(ui);
         // Where the window cannot write, the list is only for reading the numbers.
         let may_list = self.ready() || !CAN_WRITE;
@@ -630,21 +584,9 @@ impl Screen {
         self.disks_ui(ui, idle && CAN_WRITE);
     }
 
-    /// Empties the password when the profile or its network is not the one it was typed for, so one
-    /// network's password is never written for another.
-    fn bind_password(&mut self, network: Option<&str>) {
-        let now = network.map(|network| (self.profile.clone(), network.to_owned()));
-        if self.password_for != now {
-            self.wifi_password.clear();
-            self.host_note.clear();
-            self.password_for = now;
-        }
-    }
-
-    /// What every page that offers a write must do first: drop a password typed for another
-    /// network, and withdraw the virtual-disk allowance when the developer tools are off.
-    pub fn rebind(&mut self, network: Option<&str>, dev: bool) {
-        self.bind_password(network);
+    /// What every page that offers a write must do first: withdraw the virtual-disk allowance when the
+    /// developer tools are off.
+    pub fn rebind(&mut self, dev: bool) {
         self.allow_virtual &= dev;
     }
 
@@ -674,95 +616,6 @@ impl Screen {
                 });
             }
         }
-    }
-
-    fn wifi_ui(&mut self, ui: &mut Ui, network: &str, idle: bool) {
-        ui.scope(|ui| {
-            ui.set_max_width(520.0);
-            widgets::field(
-                ui,
-                &format!("Wi-Fi password for \u{201c}{network}\u{201d}"),
-                Some("The password is written to the sticks and kept encrypted in the Hub for this profile. It is never shown again. Leave empty to use the saved password."),
-                None,
-                |ui, label| {
-                    // Not while this PC is asked: its answer would replace what is typed.
-                    ui.add_enabled_ui(idle && !self.asking_host, |ui| {
-                        let input = Input::new(&mut self.wifi_password)
-                            .password()
-                            .placeholder("Leave empty to use the saved password")
-                            .show(ui);
-                        input.labelled_by(label);
-                    });
-                },
-            );
-            if cfg!(any(windows, target_os = "macos")) {
-                let button = Btn::new("Use the password this PC saved").small();
-                let enabled = idle && !self.asking_host;
-                if button.enabled(enabled).show(ui).clicked() {
-                    self.ask_host_wifi(ui.ctx().clone());
-                }
-            }
-            if self.asking_host && Btn::new("Cancel").small().show(ui).clicked() {
-                ck_admin_core::cancel_location_wait();
-                self.host_request += 1;
-                self.asking_host = false;
-                "Cancelled.".clone_into(&mut self.host_note);
-            }
-            if !self.host_note.is_empty() {
-                widgets::hint(ui, &self.host_note);
-            }
-            if ck_admin_core::is_location_problem(&self.host_note)
-                && Btn::new("Open Location settings").small().show(ui).clicked()
-            {
-                ck_admin_core::open_location_settings();
-            }
-        });
-    }
-
-    fn ask_host_wifi(&mut self, ctx: Context) {
-        // On the window's thread: macOS shows its Location question only from there.
-        ck_admin_core::request_location_access();
-        self.asking_host = true;
-        self.host_request += 1;
-        let request = self.host_request;
-        self.host_note.clear();
-        let asked_for = self.password_for.clone();
-        let network = asked_for.as_ref().map(|(_, network)| network.clone());
-        let sender = self.sender.clone();
-        thread::spawn(move || {
-            // The window may be gone by now; then nobody needs the answer.
-            let _ = sender.send(Event::HostWifi(
-                request,
-                asked_for,
-                match network {
-                    Some(network) => host_wifi_password_of(&network),
-                    None => host_wifi(),
-                },
-            ));
-            ctx.request_repaint();
-        });
-    }
-
-    /// Fills the password field from this PC, only when the PC is on the profile's network.
-    fn take_host_wifi(&mut self, found: Result<HostWifi, String>) {
-        let Some((_, network)) = &self.password_for else {
-            return;
-        };
-        self.host_note = match found {
-            Err(why) => why,
-            Ok(wifi) if wifi.ssid != *network => format!(
-                "This PC is on \u{201c}{}\u{201d}, not \u{201c}{network}\u{201d}.",
-                wifi.ssid
-            ),
-            Ok(wifi) => match wifi.password {
-                Err(why) => why.to_owned(),
-                Ok(None) => "This network is open: it has no password.".to_owned(),
-                Ok(Some(password)) => {
-                    password.expose().clone_into(&mut self.wifi_password);
-                    "Password taken from this PC.".to_owned()
-                }
-            },
-        };
     }
 
     /// Key handling notes for the selected base image and sign-in state.
@@ -1068,68 +921,13 @@ pub(super) mod tests {
     use super::*;
 
     #[test]
-    fn a_write_page_reached_directly_drops_a_stale_password_and_virtual_allowance() {
-        let mut screen = Screen::default();
-        screen.rebind(Some("venue"), true);
-        "secret".clone_into(&mut screen.wifi_password);
-        screen.allow_virtual = true;
-        screen.rebind(Some("other"), false);
-        assert!(screen.wifi_password.is_empty() && !screen.allow_virtual);
-    }
-
-    #[test]
-    fn this_pcs_password_is_taken_only_for_the_profiles_network() {
-        let mut screen = Screen::default();
-        screen.bind_password(Some("venue"));
-        let on = |ssid: &str| {
-            Ok(HostWifi {
-                ssid: ssid.to_owned(),
-                hidden: false,
-                password: Ok(Some(WifiPassword::new("correct horse"))),
-            })
+    fn a_write_page_reached_directly_drops_the_virtual_allowance() {
+        let mut screen = Screen {
+            allow_virtual: true,
+            ..Screen::default()
         };
-        screen.take_host_wifi(on("home"));
-        assert_eq!(screen.wifi_password, "");
-        screen.take_host_wifi(on("venue"));
-        assert_eq!(screen.wifi_password, "correct horse");
-
-        screen.base = Some(PathBuf::from("base.img"));
-        screen.profile = Some(PathBuf::from("profile.json"));
-        screen.email = Some("admin@example.org".to_owned());
-        screen.support.enrolment = Some(true);
-        assert!(screen.can_write(false));
-        screen.asking_host = true;
-        assert!(!screen.can_write(false), "the answer is still on its way");
-    }
-
-    #[test]
-    fn an_answer_to_a_cancelled_or_older_ask_is_dropped() {
-        let ctx = Context::default();
-        let mut screen = Screen::default();
-        let target = Some((None, "venue".to_owned()));
-        screen.password_for.clone_from(&target);
-        let answer = |request| {
-            Event::HostWifi(
-                request,
-                target.clone(),
-                Ok(HostWifi {
-                    ssid: "venue".to_owned(),
-                    hidden: false,
-                    password: Ok(Some(WifiPassword::new("old"))),
-                }),
-            )
-        };
-        // Cancel, then the admin types, then the cancelled answer arrives.
-        screen.asking_host = true;
-        screen.host_request = 2;
-        screen.sender.send(answer(1)).expect("sent");
-        "typed".clone_into(&mut screen.wifi_password);
-        screen.receive(&ctx);
-        assert_eq!(screen.wifi_password, "typed");
-        assert!(screen.asking_host, "an old answer must not end a newer ask");
-        screen.sender.send(answer(2)).expect("sent");
-        screen.receive(&ctx);
-        assert!(!screen.asking_host);
+        screen.rebind(false);
+        assert!(!screen.allow_virtual);
     }
 
     pub(crate) fn disk(number: u32, name: &str, serial: &str, size: u64, bus: &str) -> Disk {
@@ -1172,14 +970,8 @@ pub(super) mod tests {
             },
             chosen: BTreeSet::from([1, 2]),
             earlier,
-            wifi_password: typed_wifi_text(),
             ..Screen::default()
         }
-    }
-
-    // Built at runtime so secret scanners do not flag a fixture as a hard-coded credential.
-    fn typed_wifi_text() -> String {
-        ["correct", "horse", "battery"].join(" ")
     }
 
     // No test presses the button without a stick the Hub knows: that would start the writer.
@@ -1230,7 +1022,6 @@ pub(super) mod tests {
         screen.press(&Context::default());
         screen.decided(Choice::Cancel, &Context::default());
         assert!(screen.job.is_none() && screen.asking.is_none());
-        assert_eq!(screen.wifi_password, typed_wifi_text());
     }
 
     #[test]
@@ -1265,14 +1056,12 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_test_file_write_names_no_disk_and_takes_the_password_out_of_the_field() {
+    fn a_test_file_write_names_no_disk() {
         let mut screen = two_chosen();
         let file = Target::File(PathBuf::from("out.img"));
         let request = screen.request(file).expect("request");
         assert!(request.disks.is_empty() && request.confirmed.is_empty());
         assert_eq!(request.to_file, Some(PathBuf::from("out.img")));
-        assert!(request.wifi_password.is_some());
-        assert_eq!(screen.wifi_password, "");
         let disks = Target::Disks(vec![(2, "ab".to_owned())]);
         let request = screen.request(disks).expect("request");
         assert_eq!((request.disks, request.to_file), (vec![2], None));
@@ -1300,7 +1089,6 @@ pub(super) mod tests {
             assert!(sender.send(JobEvent::Done(result)).is_ok());
             screen.receive(&Context::default());
             assert!(screen.job.is_none() && screen.typed.is_empty());
-            assert_eq!(screen.wifi_password, "");
             assert_eq!(screen.written, worked);
             let finished = screen.take_finished();
             assert_eq!(finished.is_some(), worked);
@@ -1335,21 +1123,6 @@ pub(super) mod tests {
         );
         assert!(matches!(screen.lookup, Lookup::Pending));
         assert!(screen.earlier.is_empty());
-    }
-
-    #[test]
-    fn a_password_is_kept_only_for_the_profile_and_network_it_was_typed_for() {
-        let mut screen = two_chosen();
-        screen.bind_password(Some("venue"));
-        "secret".clone_into(&mut screen.wifi_password);
-        screen.bind_password(Some("venue"));
-        assert_eq!(screen.wifi_password, "secret");
-        screen.bind_password(Some("other"));
-        assert_eq!(screen.wifi_password, "");
-        "secret".clone_into(&mut screen.wifi_password);
-        screen.profile = Some(PathBuf::from("another.json"));
-        screen.bind_password(Some("other"));
-        assert_eq!(screen.wifi_password, "");
     }
 
     #[test]
