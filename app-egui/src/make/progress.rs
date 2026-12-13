@@ -106,6 +106,15 @@ impl Bar {
         end(&mut self.check, progress.checked);
     }
 
+    /// What runs and how far it is, for a row that shows it in place.
+    pub fn summary(&self) -> Option<(&'static str, f32)> {
+        let progress = self.progress?;
+        Some((
+            label(progress.phase),
+            format::fraction(progress.done, progress.total),
+        ))
+    }
+
     pub fn show(&self, ui: &mut Ui) {
         if self.documents > 0 {
             widgets::hint(

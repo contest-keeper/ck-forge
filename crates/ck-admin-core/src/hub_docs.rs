@@ -234,6 +234,8 @@ pub struct LibraryDoc {
     pub filename: String,
     pub size: u64,
     pub languages: Vec<String>,
+    /// What the file is for, when the Hub says. Older Hubs send none.
+    pub description: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -249,7 +251,12 @@ struct CatalogDoc {
     size: u64,
     #[serde(default)]
     languages: Vec<String>,
+    #[serde(default)]
+    description: Option<String>,
 }
+
+/// The longest description shown. A longer one is left out rather than refusing the whole list.
+const MAX_DESCRIPTION_CHARS: usize = 300;
 
 /// Reads the catalog the Hub answers with. Anything that is not a plain list of valid entries is
 /// refused, so a wrong answer is not shown as a library.
@@ -277,6 +284,14 @@ fn parse_library(bytes: &[u8]) -> Result<Vec<LibraryDoc>, Error> {
             filename: doc.filename,
             size: doc.size,
             languages: doc.languages,
+            description: doc
+                .description
+                .map(|text| text.trim().to_owned())
+                .filter(|text| {
+                    !text.is_empty()
+                        && text.chars().count() <= MAX_DESCRIPTION_CHARS
+                        && !text.chars().any(char::is_control)
+                }),
         });
     }
     Ok(docs)
@@ -306,6 +321,92 @@ pub fn list_library(hub: &str, session: &HubSession) -> Result<Vec<LibraryDoc>, 
         ));
     }
     parse_library(&bytes)
+}
+
+impl LibraryDoc {
+    /// Whether a browser can show the file: a page, a PDF or plain text, not an archive.
+    #[must_use]
+    pub fn can_preview(&self) -> bool {
+        let name = self.filename.to_ascii_lowercase();
+        [".pdf", ".html", ".htm", ".txt"]
+            .iter()
+            .any(|suffix| name.ends_with(suffix))
+    }
+}
+
+/// The path of a contest's documents on the Hub, below the organization.
+fn contest_docs_url(hub: &str, session: &HubSession, contest: &str) -> Result<String, Error> {
+    let name = utf8_percent_encode(contest, PATH_SEGMENT);
+    session.org_url(hub, &format!("/contests/{name}/docs"))
+}
+
+/// The ids of the files picked for `contest` on the Hub, or `None` when the Hub has no such
+/// contest (a contest that is only in Forge).
+///
+/// # Errors
+/// Any error of the Hub request, or an answer that is not a valid list.
+pub fn contest_picks(
+    hub: &str,
+    session: &HubSession,
+    contest: &str,
+) -> Result<Option<Vec<String>>, Error> {
+    let hub = checked_base(hub)?;
+    let url = contest_docs_url(hub, session, contest)?;
+    Ok(
+        list_picks(hub, session, &url)?
+            .map(|picks| picks.into_iter().map(|pick| pick.id).collect()),
+    )
+}
+
+/// Saves the files picked for `contest` on the Hub, replacing its earlier picks. The Hub checks
+/// that the account is an admin and that every id is in the organization's library.
+///
+/// # Errors
+/// Any error of the Hub request, or the Hub's refusal.
+pub fn save_contest_picks(
+    hub: &str,
+    session: &HubSession,
+    contest: &str,
+    ids: &[String],
+) -> Result<(), Error> {
+    let hub = checked_base(hub)?;
+    if ids.len() > MAX_DOC_PACKAGES || !ids.iter().all(|id| is_valid_doc_name(id)) {
+        return Err(Error::Hub("A document choice is not valid.".into()));
+    }
+    let url = contest_docs_url(hub, session, contest)?;
+    let answer = crate::hub::agent()
+        .put(&url)
+        .header(ureq::http::header::AUTHORIZATION, session.authorization()?)
+        .send_json(serde_json::json!({ "ids": ids }))
+        .map_err(|_| Error::Hub("The Hub could not be reached.".into()))?;
+    match answer.status() {
+        StatusCode::NO_CONTENT | StatusCode::OK => Ok(()),
+        StatusCode::NOT_FOUND => Err(Error::Hub(
+            "The Hub has no contest with this name, or a file is no longer in its library.".into(),
+        )),
+        StatusCode::BAD_REQUEST => Err(Error::Hub(
+            "The Hub refused the choice: too many files, or one is not in the library.".into(),
+        )),
+        status => Err(hub_status(status, "choose the files of a contest")),
+    }
+}
+
+/// The address a browser opens to read a file picked for `contest`. The browser needs the Hub
+/// session of the same account, as the Hub's own pages do.
+///
+/// # Errors
+/// An id that cannot be part of the address, or a Hub address that cannot be used.
+pub fn contest_doc_url(
+    hub: &str,
+    session: &HubSession,
+    contest: &str,
+    id: &str,
+) -> Result<String, Error> {
+    if !is_valid_doc_name(id) {
+        return Err(Error::Hub("A document id is not valid.".into()));
+    }
+    let hub = checked_base(hub)?;
+    Ok(format!("{}/{id}", contest_docs_url(hub, session, contest)?))
 }
 
 fn list_picks(hub: &str, session: &HubSession, url: &str) -> Result<Option<Vec<Pick>>, Error> {
@@ -729,6 +830,59 @@ mod library_tests {
             r#"{"packages":[{"id":"a","name":"n","filename":"a.pdf","size":1},{"id":"a","name":"n","filename":"b.pdf","size":2}]}"#,
         ] {
             assert!(parse_library(bad.as_bytes()).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_description_is_optional_and_a_bad_one_is_left_out_not_refused() {
+        let entry = |extra: &str| {
+            format!(
+                r#"{{"packages":[{{"id":"a","name":"n","filename":"a.pdf","size":1{extra}}}]}}"#
+            )
+        };
+        let description = |extra: &str| {
+            parse_library(entry(extra).as_bytes())
+                .expect("valid")
+                .remove(0)
+                .description
+        };
+        assert_eq!(description(""), None);
+        assert_eq!(
+            description(r#","description":" Rules ""#).as_deref(),
+            Some("Rules")
+        );
+        assert_eq!(description(r#","description":"""#), None);
+        assert_eq!(description(r#","description":"a\u0007b""#), None);
+        let long = format!(
+            r#","description":"{}""#,
+            "x".repeat(MAX_DESCRIPTION_CHARS + 1)
+        );
+        assert_eq!(description(&long), None);
+    }
+
+    #[test]
+    fn only_pages_pdfs_and_text_open_in_a_browser() {
+        let doc = |filename: &str| LibraryDoc {
+            id: "a".into(),
+            name: "n".into(),
+            filename: filename.into(),
+            size: 1,
+            languages: Vec::new(),
+            description: None,
+        };
+        assert!(doc("Rules.PDF").can_preview());
+        assert!(doc("a.html").can_preview() && doc("a.txt").can_preview());
+        assert!(!doc("cpp.tar.zst").can_preview());
+    }
+
+    #[test]
+    fn a_document_id_that_could_steer_the_address_is_refused() {
+        let session = HubSession::restore("token".to_owned(), "a@example.org".to_owned());
+        for id in ["../y", "a/b", "a?b", ""] {
+            assert!(
+                contest_doc_url("http://127.0.0.1:9", &session, "x", id).is_err(),
+                "{id}"
+            );
         }
     }
 }

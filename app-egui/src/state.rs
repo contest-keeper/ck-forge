@@ -203,6 +203,17 @@ impl AppState {
         self.remember();
     }
 
+    /// Forgets what the window keeps between runs: the look, the mode, the developer tools and the
+    /// base image. Profiles and the files beside them are not touched.
+    pub fn reset_window(&mut self) {
+        self.look.theme = Theme::default();
+        self.mode_chosen = false;
+        self.developer_tools = None;
+        self.base_path = None;
+        self.images.clear();
+        self.remember();
+    }
+
     fn remember(&self) {
         let Some(folder) = &self.data else {
             return;
@@ -438,5 +449,25 @@ mod tests {
         assert_eq!(reloaded.look().theme, Theme::Classic);
         reloaded.follow_system(true);
         assert_eq!(reloaded.look().mode, Mode::Dark);
+    }
+
+    #[test]
+    fn resetting_the_window_forgets_its_choices_and_keeps_the_profile() {
+        let data = tempfile::tempdir().expect("folder");
+        let mut state = AppState::load(Some(data.path().to_owned()));
+        state.set_base_path(Some(PathBuf::from("base.img")));
+        state.set_theme(Theme::Classic);
+        state.set_mode(Mode::Light);
+        state.set_dev_tools(!preview_build());
+        state.profile.as_mut().expect("profile").name = "Keep me".to_owned();
+        state.reset_window();
+        let again = AppState::load(Some(data.path().to_owned()));
+        for state in [&state, &again] {
+            assert!(state.follows_system() && state.base_path().is_none());
+            assert_eq!(state.known_images(), [] as [PathBuf; 0]);
+            assert_eq!(state.look().theme, Theme::default());
+            assert_eq!(state.dev_tools(), preview_build());
+        }
+        assert_eq!(state.profile.as_ref().expect("profile").name, "Keep me");
     }
 }

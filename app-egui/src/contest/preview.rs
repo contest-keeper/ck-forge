@@ -5,8 +5,7 @@ use std::path::PathBuf;
 use base64::Engine;
 use ck_admin_core::wallpaper_data_url;
 use eframe::egui::{
-    self, Align2, Color32, Frame, Margin, Rect, Role, Sense, Shape, Stroke, TextureHandle, Ui,
-    WidgetInfo, pos2, vec2,
+    self, Align2, Color32, Rect, Role, Sense, Shape, TextureHandle, Ui, WidgetInfo, pos2, vec2,
 };
 
 use crate::state::AppState;
@@ -93,50 +92,27 @@ pub enum Asked {
 
 /// The wallpaper row of the branding card (`WallpaperPicker.svelte`).
 pub fn picker(ui: &mut Ui, picture: &Picture, name: Option<&str>, failure: &str) -> Option<Asked> {
-    let t = tokens(ui.ctx());
     let mut asked = None;
-    ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing.y = 6.0;
-        let size = t.rem(0.9);
-        widgets::paragraph(ui, "Wallpaper", Weight::Semibold, size, t.c.text, 1.35);
-        let frame = Frame::new()
-            .stroke(Stroke::new(1.0, t.c.line))
-            .corner_radius(t.s.radius)
-            .inner_margin(Margin::symmetric(14, 10));
-        frame.show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 14.0;
-                thumbnail(ui, picture, name);
-                widgets::row(
-                    ui,
-                    |ui| {
-                        widgets::strong(ui, name.unwrap_or("The Keeper OS wallpaper"));
-                        let hint =
-                            "PNG, JPG, WEBP or BMP up to 16 MB. A copy is kept with the profile.";
-                        widgets::hint(ui, hint);
-                    },
-                    |ui| asked = buttons(ui, name.is_some()),
-                );
-            });
+    let hint = match name {
+        Some(name) => format!("{name}. png, jpg, webp or bmp up to 16 MB, copied next to the profile."),
+        None => "Default Keeper OS wallpaper. png, jpg, webp or bmp up to 16 MB, copied next to the profile.".to_owned(),
+    };
+    crate::kit::form_row(ui, "Wallpaper", &hint, |ui, _| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            asked = buttons(ui, name.is_some());
+            thumbnail(ui, picture, name);
         });
-        widgets::note(ui, Tone::Error, failure);
     });
+    widgets::note(ui, Tone::Error, failure);
     asked
 }
 
-/// Laid out from the right.
 fn buttons(ui: &mut Ui, chosen: bool) -> Option<Asked> {
     let mut asked = None;
     if chosen && Btn::new("Remove").small().show(ui).clicked() {
         asked = Some(Asked::Remove);
     }
-    let choose = if chosen {
-        "Change picture\u{2026}"
-    } else {
-        "Choose a picture\u{2026}"
-    };
-    if Btn::new(choose).small().show(ui).clicked() {
+    if Btn::new("Choose\u{2026}").small().show(ui).clicked() {
         asked = Some(Asked::Choose);
     }
     asked

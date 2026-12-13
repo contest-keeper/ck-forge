@@ -10,10 +10,11 @@ use std::time::{Duration, Instant};
 
 use ck_admin_core::{Error, HUB_URL, PairingEnd, Pushed, vault};
 use eframe::egui::{
-    Align, Color32, Context, Frame, Margin, Role, Stroke, TextFormat, Ui, WidgetInfo,
+    Align, Color32, Context, Frame, Layout, Margin, Role, Stroke, TextFormat, Ui, WidgetInfo,
     text::LayoutJob, vec2,
 };
 
+use crate::kit;
 use crate::state::AppState;
 use crate::theme::{Tokens, Weight, font, tokens};
 use crate::widgets::{self, Btn};
@@ -312,9 +313,64 @@ impl Screen {
         self.sign_out();
     }
 
+    /// The code of a sign-in in a dialog, with the way to cancel it. Only the Modern look has it:
+    /// Classic keeps the code in its sidebar. Clicking outside does not cancel: a stray click must
+    /// not lose a code that is being checked.
+    pub fn dialog(&mut self, ctx: &Context) {
+        if !matches!(self.state, State::SigningIn) || tokens(ctx).classic() {
+            return;
+        }
+        let asked = self.cancel.load(Ordering::Relaxed);
+        let mut cancel = false;
+        widgets::dialog(ctx, "hub-sign-in", 400.0, |ui| {
+            cancel = widgets::dialog_title(ui, "Sign in to the Hub");
+            let Some((code, url, since)) = &self.code else {
+                widgets::hint(ui, "Asking the Hub for a code\u{2026}");
+                cancel |= Btn::new("Cancel").enabled(!asked).show(ui).clicked();
+                return;
+            };
+            let page = url.strip_prefix("https://").unwrap_or(url);
+            let text = format!(
+                "Check that the Hub page in your browser shows this code, then select Yes. If nothing opens, go to {page} and enter it."
+            );
+            widgets::hint(ui, &text);
+            ui.horizontal(|ui| {
+                code_box(ui, code);
+                if kit::icon_button(ui, kit::Icon::Copy, "Copy the code").clicked() {
+                    ui.ctx().copy_text(code.clone());
+                }
+            });
+            // Rounded up, so the countdown starts at 10:00.
+            let left = SIGN_IN_WAIT.saturating_sub(since.elapsed());
+            let left = left.as_millis().div_ceil(1000);
+            let waiting = format!(
+                "Waiting for you to confirm on the Hub page \u{b7} {}:{:02}",
+                left / 60,
+                left % 60
+            );
+            widgets::hint(ui, &waiting);
+            ui.ctx().request_repaint_after(Duration::from_secs(1));
+            ui.horizontal(|ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if Btn::new("Open page").primary().show(ui).clicked() {
+                        let _ = open::that(prefilled(url, code));
+                    }
+                    cancel |= Btn::new("Cancel").enabled(!asked).show(ui).clicked();
+                });
+            });
+        });
+        // Only asks the worker to stop: the screen changes when it has answered, so no second
+        // sign-in can start while this one may still get a session.
+        if cancel && !asked {
+            self.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
     /// The code and the answers of a sign-in, shown above the account button while there are any.
     pub fn activity(&mut self, ui: &mut Ui) {
         match self.state.clone() {
+            // The Modern look shows the code in a dialog.
+            State::SigningIn if !tokens(ui.ctx()).classic() => {}
             State::SigningIn => self.waiting(ui),
             State::Ended(ended) => status(ui, ended.text(), ended != Ended::Cancelled),
             State::Failed(why) => status(ui, &why, true),

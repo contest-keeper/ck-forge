@@ -27,7 +27,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/forge-window.png" width="720" alt="The Keeper Forge window on the Base image step, with sample data">
+  <img src="docs/images/forge-window.png" width="720" alt="The Keeper Forge window on the General tab of a profile, with sample data">
   <br>
   <sub>The window, with sample data.</sub>
 </p>

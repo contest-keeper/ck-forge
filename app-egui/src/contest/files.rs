@@ -4,8 +4,9 @@ use std::path::PathBuf;
 
 use ck_admin_core::{ProfileFile, add_file, remove_file};
 use ck_protocol::{FileTarget, MAX_STICK_FILES, MAX_STICK_FILES_TOTAL_BYTES};
-use eframe::egui::Ui;
+use eframe::egui::{Align, Layout, Ui};
 
+use crate::kit::{self, Icon};
 use crate::state::AppState;
 use crate::theme::tokens;
 use crate::widgets::{self, Btn, Tone};
@@ -43,49 +44,80 @@ enum Asked {
 
 impl Files {
     pub fn show(&mut self, ui: &mut Ui, state: &mut AppState) {
-        ui.spacing_mut().item_spacing.y = tokens(ui.ctx()).s.gap;
-        widgets::title(ui, "Files");
         let Some(profile) = &state.profile else {
             return;
         };
-        let hint = format!(
-            "Handouts, input data, templates. Up to {MAX_STICK_FILES} files and {} MB in all. They stay on this computer. Needs a recent Keeper OS image.",
+        let used: u64 = state
+            .profile_path
+            .as_ref()
+            .map(|path| {
+                profile
+                    .files
+                    .iter()
+                    .filter_map(|file| std::fs::metadata(copy_of(path, file)).ok())
+                    .map(|meta| meta.len())
+                    .sum()
+            })
+            .unwrap_or_default();
+        let note = format!(
+            "{} of {MAX_STICK_FILES} files \u{b7} {} of {} MB",
+            profile.files.len(),
+            size_text(used),
             MAX_STICK_FILES_TOTAL_BYTES / (1024 * 1024)
         );
-        widgets::hint(ui, &hint);
-
+        kit::section_label_note(ui, "Files from this computer", &note);
         let mut asked = None;
-        for file in &profile.files {
-            let size = state
-                .profile_path
-                .as_ref()
-                .and_then(|path| std::fs::metadata(copy_of(path, file)).ok())
-                .map_or_else(String::new, |meta| size_text(meta.len()));
-            let folder = file.target.folder().unwrap_or("Docs");
-            let confirming = self.is_confirming(state.profile_path.as_ref(), &file.name);
-            let below = [folder, size.as_str()];
-            widgets::path_row(ui, &file.name, &below, |ui| {
-                if confirming {
-                    if Btn::new("Remove").danger().small().show(ui).clicked() {
-                        asked = Some(Asked::Confirm(file.name.clone()));
-                    }
-                    if Btn::new("Cancel").small().show(ui).clicked() {
-                        asked = Some(Asked::Cancel);
-                    }
-                } else if Btn::new("Remove\u{2026}").small().show(ui).clicked() {
-                    asked = Some(Asked::Remove(file.name.clone()));
-                }
-            });
-        }
-
         let mut pick = false;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = tokens(ui.ctx()).s.gap;
-            ui.allocate_ui(egui_size(ui), |ui| {
-                widgets::select(ui, "file-target", &mut self.target, &FOLDERS);
+        kit::group(ui, |ui| {
+            for file in &profile.files {
+                let size = state
+                    .profile_path
+                    .as_ref()
+                    .and_then(|path| std::fs::metadata(copy_of(path, file)).ok())
+                    .map_or_else(String::new, |meta| size_text(meta.len()));
+                let folder = file.target.folder().unwrap_or("Docs");
+                let confirming = self.is_confirming(state.profile_path.as_ref(), &file.name);
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(12.0);
+                    widgets::strong(ui, &file.name);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.add_space(8.0);
+                        if confirming {
+                            if Btn::new("Cancel").small().show(ui).clicked() {
+                                asked = Some(Asked::Cancel);
+                            }
+                            if Btn::new("Remove").danger().small().show(ui).clicked() {
+                                asked = Some(Asked::Confirm(file.name.clone()));
+                            }
+                        } else if kit::icon_button(ui, Icon::Trash, "Remove this file\u{2026}")
+                            .clicked()
+                        {
+                            asked = Some(Asked::Remove(file.name.clone()));
+                        }
+                        widgets::hint(ui, &format!("{folder} \u{b7} {size}"));
+                    });
+                });
+                ui.add_space(4.0);
+                kit::separator(ui);
+            }
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.add_space(12.0);
+                ui.allocate_ui(egui_size(ui), |ui| {
+                    widgets::select(ui, "file-target", &mut self.target, &FOLDERS);
+                });
+                pick = Btn::new("+ Add from this computer\u{2026}")
+                    .small()
+                    .show(ui)
+                    .clicked();
             });
-            pick = Btn::new("Add files\u{2026}").show(ui).clicked();
+            ui.add_space(4.0);
         });
+        widgets::hint(
+            ui,
+            "Handouts, input data, templates. They stay on this computer. Needs a recent Keeper OS image.",
+        );
         widgets::note(ui, Tone::Error, &self.failure);
 
         match asked {

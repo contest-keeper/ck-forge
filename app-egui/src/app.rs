@@ -102,6 +102,8 @@ pub struct Forge {
     pub tab: contest::Tab,
     /// The page the editor was opened from, where its back arrow returns.
     pub edit_from: usize,
+    /// The page "Settings · Advanced" is open.
+    pub settings_advanced: bool,
 }
 
 impl Forge {
@@ -139,6 +141,7 @@ impl Forge {
             before_retire: None,
             tab: contest::Tab::General,
             edit_from: PROFILE,
+            settings_advanced: false,
         }
     }
 
@@ -147,6 +150,7 @@ impl Forge {
     /// sticks from the file. A profile with problems stays where it is, and the problems are shown.
     /// Retiring needs the Hub only, so a broken profile does not stand in its way.
     fn go(&mut self, target: usize, ctx: &egui::Context) {
+        self.settings_advanced = false;
         self.leave_failure.clear();
         let making = |at: usize| (MAKE..=WRITE).contains(&at);
         // Leaving the editor, or reaching the make steps from outside them, saves: Make writes
@@ -432,6 +436,7 @@ impl Forge {
                                         ui,
                                         &mut self.state,
                                         &mut self.tab,
+                                        &mut self.files,
                                     );
                                     self.after_pick(ask, ui.ctx());
                                 }
