@@ -420,8 +420,8 @@ fn mode_name(mode: RecordingMode) -> &'static str {
     match mode {
         RecordingMode::Off => "Off",
         RecordingMode::Snapshots => "Screenshots",
-        RecordingMode::Low => "Video (low quality)",
-        RecordingMode::Standard => "Video (standard quality)",
+        RecordingMode::Low => "Video, low",
+        RecordingMode::Standard => "Video, standard",
     }
 }
 
@@ -1084,7 +1084,7 @@ fn set_fallback_delay(settings: &mut Settings, text: &str) {
 /// What a stick asks for before the desktop appears.
 pub fn identity_card(ui: &mut Ui, settings: &mut Settings) {
     widgets::card(ui, |ui| {
-        widgets::title(ui, "Contestant sign-in");
+        widgets::title(ui, "Contestant login");
         let options = [
             (IdentityRequired::None, "Nothing"),
             (IdentityRequired::Name, "Contestant name"),
@@ -1126,36 +1126,11 @@ pub fn recording_page(ui: &mut Ui, settings: &mut Settings) {
     }
 }
 
-/// The four modes as equal cards in a row, two rows or one column, the same whatever is chosen.
+/// The four modes side by side, with one line under them about the one that is chosen.
 fn mode_cards(ui: &mut Ui, mode: &mut RecordingMode) {
-    let gap = 10.0;
-    let across = ui.available_width() + gap;
-    let columns: u8 = if across >= 760.0 {
-        4
-    } else if across >= 400.0 {
-        2
-    } else {
-        1
-    };
-    let width = (across / f32::from(columns) - gap).floor();
-    for row in RecordingMode::ALL.chunks(usize::from(columns)) {
-        let height = row
-            .iter()
-            .map(|&m| widgets::choice_height(ui, mode_name(m), mode_text(m), width))
-            .fold(0.0, f32::max);
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
-            for &candidate in row {
-                let chosen = *mode == candidate;
-                let name = mode_name(candidate);
-                if widgets::choice_sized(ui, chosen, name, mode_text(candidate), width, height)
-                    .clicked()
-                {
-                    *mode = candidate;
-                }
-            }
-        });
-    }
+    let options = RecordingMode::ALL.map(|candidate| (candidate, mode_name(candidate)));
+    crate::kit::segmented(ui, mode, &options);
+    widgets::hint(ui, mode_text(*mode));
 }
 
 fn recording(ui: &mut Ui, settings: &mut Settings) {

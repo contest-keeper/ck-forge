@@ -645,7 +645,7 @@ fn bullet(ui: &mut Ui, text: &str) {
 pub fn confirm_retire(ctx: &Context, sticks: &[HubStick]) -> Option<Choice> {
     let one = sticks.len() == 1;
     let pick = |single: &'static str, many: &'static str| if one { single } else { many };
-    let (answer, dismissed) = widgets::dialog(ctx, "retire-old", 660.0, |ui| {
+    let (answer, dismissed) = widgets::dialog(ctx, "retire-old", 440.0, |ui| {
         let t = tokens(ui.ctx());
         let heading = pick(
             "This stick was written before",

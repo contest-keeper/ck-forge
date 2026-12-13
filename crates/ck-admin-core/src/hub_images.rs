@@ -49,6 +49,13 @@ pub struct HubImage {
     sha256: String,
 }
 
+impl HubImage {
+    /// The checksum the Hub lists for the download.
+    pub fn sha256(&self) -> &str {
+        &self.sha256
+    }
+}
+
 fn newest() -> bool {
     true
 }

@@ -42,7 +42,7 @@ pub use hub::{
     push_registry_signed_in, record_config_hash, record_stick_write, retire_stick_credential,
     sign_out, sign_settings, start_pairing, upload_profile, wait_for_pairing, watch_pairing,
 };
-pub use hub_docs::StickDocs;
+pub use hub_docs::{LibraryDoc, StickDocs, list_library};
 pub use hub_images::{
     HubImage, HubImageDownload, HubImageStep, download_hub_image, list_hub_images,
     prepare_hub_image_download,

@@ -14,6 +14,9 @@ use crate::theme::{Look, Mode, Theme};
 #[derive(Default, Serialize, Deserialize)]
 struct Remembered {
     base_path: Option<PathBuf>,
+    /// The image files used before, for the list of base images.
+    #[serde(default)]
+    images: Vec<PathBuf>,
     theme: Option<Theme>,
     mode: Option<Mode>,
     /// The developer tools switch of the settings, once it was used: shows virtual disks and the
@@ -24,6 +27,9 @@ struct Remembered {
     #[serde(default, skip_serializing)]
     dev_tools: bool,
 }
+
+/// How many earlier image files the list remembers.
+const MAX_IMAGES: usize = 8;
 
 const REMEMBERED: &str = "window.json";
 
@@ -43,6 +49,7 @@ pub struct AppState {
     /// request that is still writing the file. The contest page sets it every frame.
     pub blocked: Option<String>,
     base_path: Option<PathBuf>,
+    images: Vec<PathBuf>,
     /// A stick was written and read back in this run.
     pub written: bool,
     /// The admin signed in to the Hub: sticks made now report to it.
@@ -105,6 +112,7 @@ impl AppState {
             profile_revision: 0,
             blocked: None,
             base_path: remembered.base_path,
+            images: remembered.images,
             written: false,
             hub_email: None,
             busy: false,
@@ -171,9 +179,28 @@ impl AppState {
 
     pub fn set_base_path(&mut self, path: Option<PathBuf>) {
         if self.base_path != path {
+            if let Some(path) = &path {
+                self.images.retain(|known| known != path);
+                self.images.insert(0, path.clone());
+                self.images.truncate(MAX_IMAGES);
+            }
             self.base_path = path;
             self.remember();
         }
+    }
+
+    /// The image files used before, newest first.
+    pub fn known_images(&self) -> &[PathBuf] {
+        &self.images
+    }
+
+    /// Drops an image file that was deleted; it stops being the base image too.
+    pub fn forget_image(&mut self, path: &Path) {
+        self.images.retain(|known| known != path);
+        if self.base_path.as_deref() == Some(path) {
+            self.base_path = None;
+        }
+        self.remember();
     }
 
     fn remember(&self) {
@@ -182,6 +209,7 @@ impl AppState {
         };
         let remembered = Remembered {
             base_path: self.base_path.clone(),
+            images: self.images.clone(),
             theme: Some(self.look.theme),
             mode: self.mode_chosen.then_some(self.look.mode),
             developer_tools: self.developer_tools,
@@ -209,6 +237,14 @@ impl AppState {
         self.profile
             .as_ref()
             .is_some_and(|profile| text_of(profile) != self.saved)
+    }
+
+    /// Whether there is anything to lose: edits to a saved profile, or changes to a new one.
+    pub fn has_edits(&self) -> bool {
+        if self.profile_path.is_some() {
+            return self.is_unsaved();
+        }
+        self.profile.as_ref().and_then(text_of) != text_of(&normalised(Profile::template()))
     }
 
     /// Saves the profile being edited and returns where it is. A profile that was saved or opened

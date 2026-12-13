@@ -1,0 +1,513 @@
+//! The pages of the profile: the list to choose from, the editor with its tabs, and what a row's
+//! action does.
+
+use eframe::egui::{self, Align, Layout, Rect, Sense, Stroke, Ui, vec2};
+
+use super::{Entry, PendingDiscard, RowAction, Screen, checked, is_open, merged, summary};
+use crate::contest::{Ask, Tab, forms};
+use crate::kit::{self, Icon, ListRow, Pick};
+use crate::state::AppState;
+use crate::theme::{Weight, font, tokens};
+use crate::widgets::{self, Btn, Tone};
+
+/// Rows of the list shown before "+n more".
+const SHOWN: usize = 4;
+/// The summary lines shown before "+n more".
+const SUMMARY: usize = 5;
+const SUMMARY_WIDTH: f32 = 250.0;
+const TABS_WIDTH: f32 = 190.0;
+
+const TABS: [(Tab, &str, Icon); 5] = [
+    (Tab::General, "General", Icon::Document),
+    (Tab::Branding, "Branding", Icon::Eye),
+    (Tab::Network, "Network", Icon::Usb),
+    (Tab::Recording, "Screen recording", Icon::Disc),
+    (Tab::Advanced, "Advanced", Icon::Gear),
+];
+
+/// The lines of the summary that come first, in this order; the rest follow under "+n more".
+const FIRST: [&str; 4] = ["Contest", "Wi-Fi", "Screen recording", "Allowed sites"];
+
+fn kept_text(entry: &Entry) -> &'static str {
+    match (&entry.file, &entry.hub_id) {
+        (Some(_), Some(_)) => "On this computer & Hub",
+        (Some(_), None) => "On this computer only",
+        (None, _) => "On the Hub only",
+    }
+}
+
+impl Screen {
+    /// How many saved profiles there are, for the sidebar.
+    pub fn count(&self) -> Option<usize> {
+        let count = merged(&self.local, self.hub_profiles.as_deref()).len();
+        (count > 0).then_some(count)
+    }
+
+    pub fn refresh_hub(&mut self, ctx: &egui::Context) {
+        self.clear_messages();
+        self.hub.list(ctx);
+    }
+
+    /// Starts a new profile. False while the admin is asked about edits that would be lost.
+    pub fn start_new(&mut self, state: &mut AppState) -> bool {
+        self.new_profile(state);
+        self.pending_discard.is_none()
+    }
+
+    /// The page "Profile" of the steps, and the library page "Profiles": a list and the summary of
+    /// the chosen one.
+    pub fn show_pick(&mut self, ui: &mut Ui, state: &mut AppState, library: bool) -> Option<Ask> {
+        // A request to the Hub is running: nothing here can change until it has ended.
+        if self.hub.busy() {
+            ui.disable();
+        }
+        self.follow(ui.ctx(), state);
+        let entries = merged(&self.local, self.hub_profiles.as_deref());
+        let mut ask = None;
+        let mut picked = None;
+        let width = ui.available_width();
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 16.0;
+            let list = width - SUMMARY_WIDTH - 16.0;
+            ui.allocate_ui_with_layout(vec2(list, 0.0), Layout::top_down(Align::Min), |ui| {
+                ui.set_width(list);
+                picked = self.list(ui, state, &entries, library);
+            });
+            ui.allocate_ui_with_layout(
+                vec2(SUMMARY_WIDTH, 0.0),
+                Layout::top_down(Align::Min),
+                |ui| {
+                    ui.set_width(SUMMARY_WIDTH);
+                    ask = self.summary(ui, state);
+                },
+            );
+        });
+        if let Some((at, action)) = picked
+            && let Some(entry) = entries.into_iter().nth(at)
+        {
+            let here = is_open(state, &entry);
+            self.apply(ui.ctx(), state, entry, here, action);
+        }
+        if let Some(Ask::Edit) = self.discard_question(ui.ctx(), state) {
+            ask = Some(Ask::Edit);
+        }
+        ask
+    }
+
+    fn list(
+        &mut self,
+        ui: &mut Ui,
+        state: &AppState,
+        entries: &[Entry],
+        library: bool,
+    ) -> Option<(usize, RowAction)> {
+        let mut picked = None;
+        if entries.is_empty() {
+            let text = if state.hub_email.is_some() {
+                "There are no saved profiles yet. Select + to make one."
+            } else {
+                "There are no saved profiles yet. Select + to make one, or sign in to see those on the Hub."
+            };
+            kit::group(ui, |ui| {
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(12.0);
+                    widgets::hint(ui, text);
+                });
+                ui.add_space(6.0);
+            });
+            return None;
+        }
+        // The open profile stays in view even when it is past the first rows.
+        let open = entries.iter().position(|entry| is_open(state, entry));
+        let limit = if self.show_all { entries.len() } else { SHOWN };
+        kit::group(ui, |ui| {
+            let mut first = true;
+            for (at, entry) in entries.iter().enumerate() {
+                if at >= limit && Some(at) != open {
+                    continue;
+                }
+                if !first {
+                    kit::row_line(ui);
+                }
+                first = false;
+                let here = open == Some(at);
+                let mut row = ListRow::new(&entry.name, kept_text(entry)).selected(here);
+                row = if library {
+                    row.icon(Icon::Document)
+                } else {
+                    row.pick(Pick::Radio)
+                };
+                let (response, ()) = row.show(ui, |ui| {
+                    if !entry.default_for.is_empty() {
+                        widgets::pill(ui, Tone::Info, "Default");
+                    }
+                });
+                if response.clicked() && !here {
+                    picked = Some((at, RowAction::Open));
+                }
+            }
+            if entries.len() > limit {
+                ui.horizontal(|ui| {
+                    ui.add_space(12.0);
+                    let more = format!("+{} more", entries.len() - limit);
+                    if link(ui, &more).clicked() {
+                        self.show_all = true;
+                    }
+                });
+            }
+        });
+        picked
+    }
+
+    /// The summary of the open profile, with Edit and Open from file.
+    fn summary(&mut self, ui: &mut Ui, state: &mut AppState) -> Option<Ask> {
+        let t = tokens(ui.ctx());
+        let mut ask = None;
+        let Some(profile) = &state.profile else {
+            return None;
+        };
+        let saved = state.profile_path.is_some();
+        let name = if profile.name.trim().is_empty() {
+            "New profile".to_owned()
+        } else {
+            profile.name.clone()
+        };
+        ui.add_space(4.0);
+        ui.label(
+            egui::RichText::new(name)
+                .font(font(Weight::Semibold, t.s.h1 - 1.0))
+                .color(t.c.text),
+        );
+        let lines = summary(profile);
+        let pattern = profile.settings.branding.computer_name_pattern.clone();
+        let mut rows: Vec<(String, String)> = Vec::new();
+        for first in FIRST {
+            if let Some((label, value)) = lines.iter().find(|(label, _)| *label == first) {
+                rows.push(((*label).to_owned(), value.clone()));
+                if first == "Contest" {
+                    rows.push(("Computer name".to_owned(), pattern.clone()));
+                }
+            }
+        }
+        for (label, value) in &lines {
+            if !FIRST.contains(label) {
+                rows.push(((*label).to_owned(), value.clone()));
+            }
+        }
+        let limit = if self.show_all_lines {
+            rows.len()
+        } else {
+            SUMMARY.min(rows.len())
+        };
+        ui.spacing_mut().item_spacing.y = 4.0;
+        for (label, value) in rows.iter().take(limit) {
+            kit::separator_flush(ui);
+            ui.horizontal_top(|ui| {
+                ui.allocate_ui_with_layout(vec2(100.0, 0.0), Layout::top_down(Align::Min), |ui| {
+                    ui.set_width(100.0);
+                    widgets::hint(ui, label);
+                });
+                widgets::paragraph(ui, value, Weight::Semibold, t.s.rem, t.c.text, 1.25);
+            });
+        }
+        if rows.len() > limit && link(ui, &format!("+{} more", rows.len() - limit)).clicked() {
+            self.show_all_lines = true;
+        }
+        ui.add_space(10.0);
+        // A profile kept here and on the Hub can be replaced by the Hub's copy, edited there.
+        let entries = merged(&self.local, self.hub_profiles.as_deref());
+        let hub_copy = entries
+            .into_iter()
+            .find(|entry| is_open(state, entry) && entry.file.is_some() && entry.hub_id.is_some());
+        if let Some(entry) = hub_copy
+            && Btn::new("Use Hub version").small().show(ui).clicked()
+        {
+            self.apply(ui.ctx(), state, entry, true, RowAction::UseHub);
+        }
+        ui.horizontal(|ui| {
+            let edit = Btn::new("Edit")
+                .small()
+                .enabled(saved || state.has_edits())
+                .show(ui);
+            if edit.clicked() {
+                ask = Some(Ask::Edit);
+            }
+            if kit::icon_button(ui, Icon::External, "Open a profile file\u{2026}").clicked()
+                && let Some(path) = super::profile_files().pick_file()
+            {
+                if state.has_edits() || self.typed.has_wifi_password() {
+                    self.pending_discard = Some(PendingDiscard::Open(path));
+                } else {
+                    self.open(state, path);
+                }
+            }
+        });
+        ask
+    }
+
+    /// "Unsaved changes will be lost": asked before another profile replaces the one being edited.
+    fn discard_question(&mut self, ctx: &egui::Context, state: &mut AppState) -> Option<Ask> {
+        let pending = self.pending_discard.clone()?;
+        let (choice, _) = widgets::dialog(ctx, "discard", 400.0, |ui| {
+            widgets::dialog_title(ui, "Unsaved changes will be lost");
+            widgets::hint(
+                ui,
+                "The profile you are editing has changes that were not saved.",
+            );
+            let mut choice = None;
+            ui.horizontal(|ui| {
+                if Btn::new("Cancel").show(ui).clicked() {
+                    choice = Some(false);
+                }
+                if Btn::new("Discard").danger().show(ui).clicked() {
+                    choice = Some(true);
+                }
+            });
+            choice
+        });
+        match choice {
+            Some(true) => {
+                self.pending_discard = None;
+                match pending {
+                    PendingDiscard::New => {
+                        self.create(state);
+                        return Some(Ask::Edit);
+                    }
+                    PendingDiscard::Open(path) => self.open(state, path),
+                }
+            }
+            Some(false) => self.pending_discard = None,
+            None => {}
+        }
+        None
+    }
+
+    /// The editor: the tabs at the left, the form of the chosen tab at the right.
+    pub fn show_editor(&mut self, ui: &mut Ui, state: &mut AppState, tab: &mut Tab) -> Option<Ask> {
+        if self.hub.busy() {
+            ui.disable();
+        }
+        self.follow(ui.ctx(), state);
+        let mut ask = None;
+        let width = ui.available_width();
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 16.0;
+            ui.allocate_ui_with_layout(vec2(TABS_WIDTH, 0.0), Layout::top_down(Align::Min), |ui| {
+                ui.set_width(TABS_WIDTH);
+                ui.spacing_mut().item_spacing.y = 1.0;
+                for (candidate, label, icon) in TABS {
+                    if tab_row(ui, icon, label, *tab == candidate).clicked() {
+                        *tab = candidate;
+                    }
+                }
+                ui.add_space(20.0);
+                if tab_row(ui, Icon::Trash, "Delete profile\u{2026}", false).clicked() {
+                    self.confirm_delete = Some((
+                        state.profile_path.clone(),
+                        state.profile.as_ref().and_then(|p| p.hub_id.clone()),
+                    ));
+                }
+            });
+            let rest = width - TABS_WIDTH - 16.0;
+            ui.allocate_ui_with_layout(vec2(rest, 0.0), Layout::top_down(Align::Min), |ui| {
+                ui.set_width(rest);
+                ui.spacing_mut().item_spacing.y = tokens(ui.ctx()).s.gap;
+                self.tab_page(ui, state, *tab);
+            });
+        });
+        if self.delete_question(ui.ctx(), state) {
+            ask = Some(Ask::Leave);
+        }
+        ask
+    }
+
+    fn tab_page(&mut self, ui: &mut Ui, state: &mut AppState, tab: Tab) {
+        let Some(profile) = &state.profile else {
+            return;
+        };
+        let (problems, warnings) = checked(profile);
+        widgets::messages(ui, &problems, &warnings);
+        match tab {
+            Tab::General => {
+                if let Some(profile) = &mut state.profile {
+                    forms::contest(
+                        ui,
+                        profile,
+                        state.profile_revision,
+                        self.hub_contests.as_deref(),
+                        // Signed in and the Hub is answering: the list is on its way.
+                        state.hub_email.is_some() && self.hub_contests.is_none() && self.hub.busy(),
+                    );
+                    forms::identity_card(ui, &mut profile.settings);
+                }
+            }
+            Tab::Branding => widgets::card(ui, |ui| self.desktop(ui, state)),
+            Tab::Network => {
+                if let Some(profile) = &mut state.profile {
+                    forms::connectivity(ui, &mut profile.settings, &mut self.typed);
+                }
+            }
+            Tab::Recording => {
+                if let Some(profile) = &mut state.profile {
+                    forms::recording_page(ui, &mut profile.settings);
+                }
+            }
+            Tab::Advanced => {
+                widgets::card(ui, |ui| self.files.show(ui, state));
+                self.other_places(ui, state);
+            }
+        }
+    }
+
+    /// Check profile, Save and the file actions, from the right edge in.
+    pub fn editor_tools(&mut self, ui: &mut Ui, state: &mut AppState) {
+        let has = state.profile.is_some();
+        if Btn::new("Save")
+            .primary()
+            .enabled(has && !self.typed.is_reading_wifi())
+            .show(ui)
+            .clicked()
+        {
+            self.pending_discard = None;
+            self.save(ui.ctx(), state);
+        }
+        if Btn::new("Check profile").enabled(has).show(ui).clicked() {
+            self.clear_messages();
+            let ready = state
+                .profile
+                .as_ref()
+                .is_some_and(|p| checked(p).0.is_empty());
+            if ready {
+                "The profile is complete and ready to be written.".clone_into(&mut self.status);
+            } else {
+                "The profile needs attention. Please review the problems listed on this page."
+                    .clone_into(&mut self.failure);
+            }
+        }
+        let outside = state
+            .profile_path
+            .as_ref()
+            .zip(state.data())
+            .is_some_and(|(path, data)| !path.starts_with(data));
+        let items = [
+            (Icon::Copy, "Save a copy in the Forge folder", outside),
+            (Icon::External, "Save as\u{2026}", has),
+            (Icon::Folder, "Open a profile file\u{2026}", true),
+        ];
+        match kit::icon_group(ui, &items) {
+            Some(0) => self.save_in_forge_folder(state),
+            Some(1) => {
+                if let Some(path) = super::profile_files()
+                    .set_file_name("contest-profile.json")
+                    .save_file()
+                {
+                    self.save_as(state, &path);
+                }
+            }
+            Some(2) => {
+                if let Some(path) = super::profile_files().pick_file() {
+                    if state.has_edits() || self.typed.has_wifi_password() {
+                        self.pending_discard = Some(PendingDiscard::Open(path));
+                    } else {
+                        self.open(state, path);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// "Delete this profile?" for the one in the editor. True once it is gone.
+    fn delete_question(&mut self, ctx: &egui::Context, state: &mut AppState) -> bool {
+        if self.confirm_delete.is_none() {
+            return false;
+        }
+        let (choice, _) = widgets::dialog(ctx, "delete-profile", 400.0, |ui| {
+            widgets::dialog_title(ui, "Delete this profile?");
+            widgets::hint(ui, "It is removed from this computer and from the Hub.");
+            let mut choice = None;
+            ui.horizontal(|ui| {
+                if Btn::new("Cancel").show(ui).clicked() {
+                    choice = Some(false);
+                }
+                if Btn::new("Delete").danger().show(ui).clicked() {
+                    choice = Some(true);
+                }
+            });
+            choice
+        });
+        match choice {
+            Some(true) => {
+                self.confirm_delete = None;
+                let entries = merged(&self.local, self.hub_profiles.as_deref());
+                match entries.into_iter().find(|entry| is_open(state, entry)) {
+                    Some(entry) => self.apply(ctx, state, entry, true, RowAction::ConfirmDelete),
+                    // Never saved: there is nothing to delete but the edits.
+                    None => self.create(state),
+                }
+                true
+            }
+            Some(false) => {
+                self.confirm_delete = None;
+                false
+            }
+            None => false,
+        }
+    }
+}
+
+/// A text link, as the design has for "+3 more".
+fn link(ui: &mut Ui, text: &str) -> egui::Response {
+    let t = tokens(ui.ctx());
+    let galley =
+        ui.painter()
+            .layout_no_wrap(text.to_owned(), font(Weight::Semibold, t.s.rem), t.c.accent);
+    let (rect, response) = ui.allocate_exact_size(galley.size() + vec2(8.0, 10.0), Sense::click());
+    ui.painter()
+        .galley(rect.left_top() + vec2(0.0, 5.0), galley, t.c.accent);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// One tab of the editor, painted like a sidebar row.
+fn tab_row(ui: &mut Ui, icon: Icon, label: &str, on: bool) -> egui::Response {
+    let t = tokens(ui.ctx());
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, label));
+    if on {
+        ui.painter().rect_filled(rect, t.s.radius, t.c.accent_soft);
+    } else if response.hovered() {
+        ui.painter().rect_filled(rect, t.s.radius, t.c.soft);
+    }
+    let danger = label.starts_with("Delete");
+    let ink = if danger {
+        t.c.danger_text
+    } else if on {
+        t.c.selected_text
+    } else {
+        t.c.text
+    };
+    kit::paint_icon(
+        ui.painter(),
+        icon,
+        egui::pos2(rect.left() + 16.0, rect.center().y),
+        if on { t.c.accent } else { ink },
+    );
+    ui.painter().text(
+        egui::pos2(rect.left() + 32.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        font(Weight::Semibold, t.s.rem),
+        ink,
+    );
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            rect,
+            t.s.radius,
+            Stroke::new(2.0, t.c.accent),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let _ = Rect::NOTHING;
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}

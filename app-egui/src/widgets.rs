@@ -862,6 +862,8 @@ fn check_parts(ui: &mut Ui, ticked: &mut bool, parts: &[(&str, Weight)]) -> Resp
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tone {
+    /// Neutral information, such as a default or a recommendation.
+    Info,
     Ok,
     Warn,
     Error,
@@ -870,18 +872,11 @@ pub enum Tone {
 }
 
 /// A short state beside a row (`.pill`).
-/// Lozenges are upper case in the Modern look, as in the design.
-fn label_case(t: &Tokens, text: &str) -> String {
-    if t.classic() {
-        text.to_owned()
-    } else {
-        text.to_uppercase()
-    }
-}
-
 pub fn pill(ui: &mut Ui, tone: Tone, text: &str) -> Response {
     let t = tokens(ui.ctx());
     let (fill, ink) = match tone {
+        Tone::Info if t.classic() => (t.c.pushed, t.c.text),
+        Tone::Info => (t.c.accent_soft, t.c.selected_text),
         Tone::Ok if t.classic() => (t.c.accent, Color32::WHITE),
         Tone::Ok => (t.c.ok_bg, t.c.ok),
         Tone::Warn => (t.c.warn_bg, t.c.warn),
@@ -890,9 +885,9 @@ pub fn pill(ui: &mut Ui, tone: Tone, text: &str) -> Response {
         Tone::Off if t.classic() => (Color32::TRANSPARENT, t.c.text),
         Tone::Off => (t.c.soft, t.c.muted),
     };
-    let galley =
-        ui.painter()
-            .layout_no_wrap(label_case(&t, text), font(Weight::Bold, t.s.pill), ink);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font(Weight::Bold, t.s.pill), ink);
     let pad = if t.classic() {
         vec2(7.0, 2.0)
     } else {
@@ -932,6 +927,7 @@ pub fn note(ui: &mut Ui, tone: Tone, text: &str) {
     }
     let t = tokens(ui.ctx());
     let (fill, ink, edge) = match tone {
+        Tone::Info => (t.c.accent_soft, t.c.selected_text, Color32::TRANSPARENT),
         Tone::Ok => (t.c.ok_bg, t.c.ok, Color32::TRANSPARENT),
         Tone::Warn => (t.c.warn_bg, t.c.warn, Color32::TRANSPARENT),
         Tone::Error => (t.c.danger_bg, t.c.danger_text, t.c.danger_line),
@@ -1392,7 +1388,7 @@ pub fn dialog<R>(
     }
     let shown = egui::Modal::new(Id::unique(id))
         .frame(Frame::NONE)
-        .backdrop_color(Color32::from_black_alpha(115))
+        .backdrop_color(Color32::from_black_alpha(70))
         .show(ctx, |ui| {
             let framed = frame.show(ui, |ui| {
                 ui.set_width(width - 50.0);
@@ -1423,7 +1419,7 @@ pub fn dialog_parts<A, B>(
     let width = width.min(ctx.content_rect().width() - 32.0);
     let shown = egui::Modal::new(Id::unique(id))
         .frame(Frame::NONE)
-        .backdrop_color(Color32::from_black_alpha(115))
+        .backdrop_color(Color32::from_black_alpha(70))
         .show(ctx, |ui| {
             let mut closed = false;
             let framed = Frame::new()

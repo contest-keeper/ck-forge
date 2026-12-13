@@ -1,6 +1,5 @@
 //! The words for sizes, times and sticks, as `format.ts` of the earlier window had them.
 
-use std::collections::BTreeSet;
 use std::path::Path;
 
 use ck_admin_core::HubStick;
@@ -53,12 +52,6 @@ pub fn file_name(path: &Path) -> String {
     )
 }
 
-/// The text the admin types to confirm erasing disks: "erase 3", or "erase 3 4" for two.
-pub fn erase_confirmation(disks: &BTreeSet<u32>) -> String {
-    let numbers: Vec<String> = disks.iter().map(ToString::to_string).collect();
-    format!("erase {}", numbers.join(" "))
-}
-
 const NAMELESS: &str = "A stick without a name";
 
 /// What an admin calls a stick: its team, site and machine number.
@@ -105,11 +98,6 @@ mod tests {
         assert_eq!(duration(252), "4:12");
         assert_eq!(duration(3725), "1:02:05");
         assert_eq!((percent(5, 0), percent(1, 3), percent(9, 3)), (0, 33, 100));
-    }
-
-    #[test]
-    fn the_confirmation_names_every_disk_in_order() {
-        assert_eq!(erase_confirmation(&BTreeSet::from([4, 1])), "erase 1 4");
     }
 
     #[test]

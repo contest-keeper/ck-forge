@@ -3,7 +3,7 @@
 
 mod add_to_hub;
 mod apps_picker;
-mod format;
+pub mod format;
 pub mod images;
 mod progress;
 mod stick_job;
@@ -12,8 +12,8 @@ pub mod write;
 
 use eframe::egui::{Context, Ui};
 
+use crate::kit;
 use crate::state::AppState;
-use crate::theme::{Weight, tokens};
 use crate::widgets::{self, Tone};
 
 #[derive(Default)]
@@ -62,6 +62,10 @@ impl Page {
             state.set_base_path(Some(base));
             self.write.base_replaced();
         }
+        if let Some(gone) = self.images.take_forgotten() {
+            state.forget_image(&gone);
+            self.write.base_replaced();
+        }
         if self.email != state.hub_email {
             self.email.clone_from(&state.hub_email);
             self.sticks.forget();
@@ -78,15 +82,14 @@ impl Page {
 
     /// The page "Base image".
     pub fn show_image(&mut self, ui: &mut Ui, state: &mut AppState) {
-        Self::profile_note(ui, state);
         let signed_in = state.hub_email.is_some();
         let locked = self.locked();
-        widgets::card(ui, |ui| {
-            self.images.show(ui, state.base_path(), signed_in, locked);
-        });
+        let known = state.known_images().to_vec();
+        self.images
+            .show(ui, state.base_path(), &known, signed_in, locked);
         // A file chosen just now counts before the next step is drawn.
         self.follow(ui.ctx(), state);
-        self.write.dialog_ui(ui.ctx());
+        self.write.dialog_ui(ui.ctx(), Self::profile_name(state));
     }
 
     /// The page "Sticks to write".
@@ -95,8 +98,45 @@ impl Page {
         let locked = self.locked();
         self.follow(ui.ctx(), state);
         let dev = state.dev_tools();
-        widgets::card(ui, |ui| self.write.sticks_ui(ui, locked, dev));
-        self.write.dialog_ui(ui.ctx());
+        self.write.sticks_ui(ui, locked, dev);
+        self.write.dialog_ui(ui.ctx(), Self::profile_name(state));
+    }
+
+    fn profile_name(state: &AppState) -> &str {
+        state
+            .profile
+            .as_ref()
+            .map_or("", |profile| profile.name.as_str())
+    }
+
+    /// Whether "Erase and write" can be asked for from the sticks page.
+    pub fn can_ask_erase(&self, state: &AppState) -> bool {
+        state.profile_path.is_some() && self.write.can_ask_erase(self.locked())
+    }
+
+    pub fn ask_erase(&mut self) {
+        self.write.ask_erase();
+    }
+
+    /// True once when a write has started, so the window can show its page.
+    pub fn take_started(&mut self) -> bool {
+        self.write.take_started()
+    }
+
+    pub fn open_build(&mut self) {
+        self.images.open_build();
+    }
+
+    pub fn pick_image_file(&mut self, ctx: &Context) {
+        self.images.pick_file(ctx);
+    }
+
+    pub fn refresh_images(&mut self, ctx: &Context) {
+        self.images.refresh(ctx.clone());
+    }
+
+    pub fn refresh_disks(&mut self, ctx: &Context) {
+        self.write.find_sticks(ctx);
     }
 
     /// The page "Review and write".
@@ -113,8 +153,8 @@ impl Page {
         // Opened directly, this page must still say why writing is off without a sign-in.
         self.write.key_ui(ui);
         self.review_card(ui, state);
-        widgets::card(ui, |ui| self.write.erase_ui(ui, name, locked));
-        self.write.dialog_ui(ui.ctx());
+        self.write.erase_ui(ui, name, locked);
+        self.write.dialog_ui(ui.ctx(), name);
         // Where the window cannot write sticks, this is the only write from the saved profile.
         if dev || !write::CAN_WRITE {
             let title = if dev {
@@ -154,22 +194,19 @@ impl Page {
                 },
             ),
         ];
-        widgets::card(ui, |ui| {
-            widgets::title(ui, "Review");
-            for pair in items.chunks(2) {
-                ui.columns(2, |columns| {
-                    for (column, (label, value)) in columns.iter_mut().zip(pair) {
-                        widgets::hint(column, label);
-                        let shown = if value.is_empty() { "Not set" } else { value };
-                        widgets::paragraph(
-                            column,
-                            shown,
-                            Weight::Semibold,
-                            14.0,
-                            tokens(column.ctx()).c.text,
-                            1.35,
-                        );
-                    }
+        kit::group(ui, |ui| {
+            for (at, (label, value)) in items.iter().enumerate() {
+                if at > 0 {
+                    kit::row_line(ui);
+                }
+                let shown = if value.is_empty() { "Not set" } else { value };
+                kit::form_row(ui, label, "", |ui, _| {
+                    ui.with_layout(
+                        eframe::egui::Layout::right_to_left(eframe::egui::Align::Center),
+                        |ui| {
+                            widgets::strong(ui, shown);
+                        },
+                    );
                 });
             }
         });
@@ -180,7 +217,7 @@ impl Page {
             widgets::note(
                 ui,
                 Tone::Warn,
-                "Please save the profile first: open the Contest step and select Save.",
+                "Please save the profile first: open the Profile step, choose or edit a profile and select Save.",
             );
         }
     }
@@ -244,157 +281,101 @@ impl Page {
 mod tests {
     use std::path::PathBuf;
 
-    use ck_admin_core::{HubImage, HubStick};
-
     use super::*;
-    use crate::app::{Forge, MAKE};
-    use crate::make::stick_job::Progress;
-    use crate::shots::capture;
-
-    const EMAIL: &str = "admin@example.org";
-    const BASE: &str = r"D:\images\keeper-os-0.4.0.img";
-
     #[test]
     fn a_chosen_image_becomes_the_base_of_the_window_and_of_the_next_write() {
         let mut page = Page::default();
         let mut state = AppState::load(None);
-        page.images.method = Some(images::Method::File);
-        page.images.sample_pick(PathBuf::from("new.img"));
+        page.images.sample_adopt(PathBuf::from("new.img"));
         page.poll(&Context::default(), &mut state);
         assert_eq!(state.base_path(), Some(std::path::Path::new("new.img")));
         assert_eq!(page.write.base, Some(PathBuf::from("new.img")));
-    }
-
-    fn make(forge: &mut Forge, base: bool) {
-        forge.step = MAKE;
-        forge.state.profile_path = Some(PathBuf::from("contest-profile.json"));
-        if let Some(profile) = &mut forge.state.profile {
-            "My contest".clone_into(&mut profile.name);
-        }
-        forge.state.set_base_path(base.then(|| PathBuf::from(BASE)));
-        // Already followed, so the first frame asks the sample paths nothing.
-        forge.make.write.base = forge.state.base_path().map(Into::into);
-    }
-
-    fn sign_in(forge: &mut Forge) {
-        forge.hub.state = crate::side::hub_sign_in::State::SignedIn(EMAIL.to_owned());
-        forge.state.hub_email = Some(EMAIL.to_owned());
-        forge.make.email = Some(EMAIL.to_owned());
-        forge.make.write.email = Some(EMAIL.to_owned());
-        forge.make.write.support.enrolment = Some(false);
-    }
-
-    fn old_stick() -> HubStick {
-        serde_json::from_str(
-            r#"{"stick_id":"03c9f556","team":"Team Alpha","site":"Hall A","machine_number":7,
-                "hardware":{"id":"0a0b0c0d","write_count":2}}"#,
-        )
-        .expect("stick")
-    }
-
-    /// Signed in, four disks listed and `chosen` ticked.
-    fn disks(forge: &mut Forge, chosen: &[u32]) {
-        use write::tests::disk;
-        make(forge, true);
-        sign_in(forge);
-        let write = &mut forge.make.write;
-        write.support.enrolment = Some(true);
-        let mut system = disk(0, "Samsung SSD 980", "S64DNF0", 1_000_000_000_000, "NVMe");
-        system.is_system = true;
-        write.disks = vec![
-            disk(1, "SanDisk Ultra", "4C5300012", 30_800_000_000, "USB"),
-            disk(
-                2,
-                "Kingston DataTraveler",
-                "60A44C42",
-                61_900_000_000,
-                "USB",
-            ),
-            disk(3, "Generic Flash Disk", "0001", 3_800_000_000, "USB"),
-            system,
-        ];
-        write.size = 4_800_000_000;
-        write.chosen = chosen.iter().copied().collect();
-        write.earlier.insert(1, old_stick());
-    }
-
-    /// The Hub picker with one image listed.
-    fn offered(forge: &mut Forge) {
-        let image: HubImage = serde_json::from_str(
-            r#"{"id":"i1","name":"Keeper OS","version":"0.4.0","profile":"standard",
-                "size":4820000000,"filename":"keeper-os-0.4.0.img.zst","url":"","sha256":""}"#,
-        )
-        .expect("image");
-        forge.make.images.method = Some(images::Method::Hub);
-        forge.make.images.hub = Some(vec![image]);
-        forge.make.images.chosen = 0;
+        // An image deleted from the computer stops being the base and is not listed again.
+        state.forget_image(std::path::Path::new("new.img"));
+        assert!(state.base_path().is_none() && state.known_images().is_empty());
     }
 
     #[test]
     #[ignore = "writes pictures; needs CK_SHOTS_DIR and a graphics adapter"]
     fn shots_of_make() {
-        capture("make-nobase", 0.0, |forge| make(forge, false));
-        capture("make-nobase-hub", 0.0, |forge| {
-            make(forge, false);
-            sign_in(forge);
-            offered(forge);
+        use ck_admin_core::{HubImage, HubStick};
+
+        use crate::app::{IMAGES, MAKE, STICKS, WRITE};
+        use crate::make::stick_job::Progress;
+        use crate::shots::capture;
+
+        let data = tempfile::tempdir().expect("folder");
+        let ready = data.path().join("keeper-os-0.4.0.img");
+        std::fs::write(&ready, b"x").expect("image");
+        let older = data.path().join("keeper-os-0.3.2.img");
+        std::fs::write(&older, b"x").expect("image");
+        let setup = |forge: &mut crate::app::Forge, step: usize| {
+            forge.state = AppState::load(Some(data.path().to_owned()));
+            forge.state.set_base_path(Some(older.clone()));
+            forge.state.set_base_path(Some(ready.clone()));
+            forge.step = step;
+            forge.hub.state =
+                crate::side::hub_sign_in::State::SignedIn("admin@example.org".to_owned());
+            let profile = forge.state.save_profile().expect("saved");
+            let _ = profile;
+            forge.make.write.base = Some(ready.clone());
+            forge.make.write.profile = forge.state.profile_path.clone();
+        };
+        let hub_image = || -> HubImage {
+            serde_json::from_str(
+            r#"{"id":"i1","name":"Keeper OS","version":"0.4.1","profile":"standard","size":3200000000,"filename":"k.img.zst","url":"","sha256":""}"#,
+        )
+        .expect("image")
+        };
+        capture("make-image", 0.0, |forge| {
+            setup(forge, MAKE);
+            forge.state.hub_email = Some("admin@example.org".to_owned());
+            forge.make.images.sample_hub(vec![hub_image()]);
         });
-        capture("make-nobase-file", 0.0, |forge| {
-            make(forge, false);
-            forge.make.images.method = Some(images::Method::File);
-            forge.make.images.archive = Some(PathBuf::from(r"D:\dl\keeper-os-0.4.0.img.zst"));
+        capture("make-image-build", 0.0, |forge| {
+            setup(forge, IMAGES);
+            forge.make.images.open_build();
         });
-        capture("make-default", 0.0, |forge| make(forge, true));
-        capture("make-disks", 202.0, |forge| disks(forge, &[1]));
-        capture("make-confirm", 4000.0, |forge| disks(forge, &[1, 2]));
-        capture("make-retire-dialog", 590.0, |forge| {
-            disks(forge, &[1, 2]);
-            "erase 1 2".clone_into(&mut forge.make.write.typed);
-            forge.make.write.sample_question();
+        let stick: HubStick = serde_json::from_str(
+            r#"{"stick_id":"03c9f556","team":"Team Alpha","site":"Hall A","machine_number":7,
+                "hardware":{"id":"0a0b0c0d","write_count":2}}"#,
+        )
+        .expect("stick");
+        let disks = |forge: &mut crate::app::Forge, step: usize| {
+            use write::tests::disk;
+            setup(forge, step);
+            let write = &mut forge.make.write;
+            write.support.enrolment = Some(true);
+            write.email = Some("admin@example.org".to_owned());
+            write.disks = vec![
+                disk(
+                    3,
+                    "Kingston DataTraveler",
+                    "60A44C42",
+                    29_800_000_000,
+                    "USB",
+                ),
+                disk(5, "SanDisk Ultra", "4C5300012", 58_400_000_000, "USB"),
+                disk(6, "Generic Flash Disk", "0001", 3_800_000_000, "USB"),
+            ];
+            write.size = 4_800_000_000;
+            write.chosen = [3].into_iter().collect();
+            write.earlier.insert(3, stick.clone());
+            write.sample_listed();
+        };
+        capture("make-sticks", 0.0, |forge| disks(forge, STICKS));
+        capture("make-erase-dialog", 0.0, |forge| {
+            disks(forge, STICKS);
+            forge.make.write.ask_erase();
         });
-        capture("make-writing", 790.0, |forge| {
-            disks(forge, &[1]);
-            forge.hub.state = crate::side::hub_sign_in::State::SignedOut;
-            forge.state.hub_email = None;
-            forge.make.email = None;
-            forge.make.write.email = None;
-            forge.make.write.earlier.clear();
-            "erase 1".clone_into(&mut forge.make.write.typed);
+        capture("make-writing", 0.0, |forge| {
+            disks(forge, WRITE);
             forge.make.write.sample_job(Progress {
                 phase: "writing",
                 done: 1_900_000_000,
                 total: 4_800_000_000,
                 checked: 800_000_000,
             });
-        });
-        capture("make-done", 4000.0, |forge| {
-            disks(forge, &[1, 2]);
-            forge.state.written = true;
-            forge.make.write.written = true;
-            forge.make.write.earlier.clear();
-            "Written and read back on 2 sticks in 14:32.".clone_into(&mut forge.make.write.success);
-            forge.make.sticks.previous = vec![old_stick()];
-        });
-        capture("make-failed", 4000.0, |forge| {
-            disks(forge, &[1]);
-            forge.hub.state = crate::side::hub_sign_in::State::SignedOut;
-            forge.state.hub_email = None;
-            forge.make.email = None;
-            forge.make.write.email = None;
-            "disk 1: the stick was removed while it was being written"
-                .clone_into(&mut forge.make.write.failure);
-        });
-        // States the earlier pictures do not have.
-        capture("make-download", 0.0, |forge| {
-            make(forge, false);
-            sign_in(forge);
-            offered(forge);
-            forge.make.images.sample_download();
-        });
-        capture("make-retire-other", 4000.0, |forge| {
-            disks(forge, &[]);
-            forge.make.sticks.previous = vec![old_stick()];
-            forge.make.sticks.asking = Some("03c9f556".to_owned());
         });
     }
 }
