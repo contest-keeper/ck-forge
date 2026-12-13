@@ -10,8 +10,12 @@ use ck_protocol::{
 };
 use eframe::egui::{self, Align, Layout, Ui, vec2};
 
+use crate::kit;
 use crate::theme::tokens;
-use crate::widgets::{self, Btn, Input, field};
+use crate::widgets::{self, Btn, Input};
+
+/// How wide a text box beside its label is.
+const FIELD: f32 = 220.0;
 
 /// Text as it was typed, which is not always what the profile holds.
 #[derive(Default)]
@@ -24,6 +28,12 @@ pub struct Typed {
     /// Typed for the network above. It is held here only until the profile is sent to the Hub, which keeps
     /// it encrypted; it never goes into the saved file.
     wifi_password: String,
+    /// The Hub already holds a password for this network and the profile keeps it. An empty field
+    /// then means "keep it"; without it an empty field means the network is open.
+    password_saved: bool,
+    /// A saved password was there when the profile came in: "Change" can be taken back.
+    was_saved: bool,
+    show_password: bool,
     /// The answer about this PC's Wi-Fi, while it is awaited.
     host: Option<Receiver<Result<HostWifi, String>>>,
     host_note: String,
@@ -31,6 +41,13 @@ pub struct Typed {
     listing: Option<Receiver<Result<Vec<ck_macos_wifi::Network>, String>>>,
     /// The networks the picker shows.
     choices: Vec<ck_macos_wifi::Network>,
+}
+
+/// A network that is not open has a password on the Hub, as far as the profile says.
+fn has_saved_password(settings: &Settings) -> bool {
+    settings.wifi.as_ref().is_some_and(|wifi| {
+        !wifi.ssid.is_empty() && wifi.security != Some(ck_protocol::WifiSecurity::Open)
+    })
 }
 
 impl Typed {
@@ -51,6 +68,12 @@ impl Typed {
         self.host.is_some()
     }
 
+    /// The saved password is for another network, or gone.
+    fn forget_saved(&mut self) {
+        self.password_saved = false;
+        self.was_saved = false;
+    }
+
     pub fn forget_wifi_password(&mut self) {
         self.wifi_password.clear();
     }
@@ -69,6 +92,9 @@ impl Typed {
                 .as_ref()
                 .map_or_default(|wifi| wifi.ssid.clone()),
             wifi_password: String::new(),
+            password_saved: has_saved_password(settings),
+            was_saved: has_saved_password(settings),
+            show_password: false,
             host: None,
             host_note: String::new(),
             listing: None,
@@ -149,6 +175,7 @@ fn take_host_wifi(settings: &mut Settings, typed: &mut Typed, found: Result<Host
             // The password was typed for the earlier network; the same network keeps it.
             if !same_network(settings, &wifi.ssid) {
                 typed.wifi_password.clear();
+                typed.forget_saved();
             }
             typed.ssid.clone_from(&wifi.ssid);
             let password = match wifi.password {
@@ -203,7 +230,7 @@ fn host_wifi_ui(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
             Err(TryRecvError::Disconnected) => typed.host = None,
         }
     }
-    let button = Btn::new("Use the Wi-Fi this PC is on").small();
+    let button = Btn::new("Use this PC's Wi-Fi").small();
     if button.enabled(typed.host.is_none()).show(ui).clicked() {
         // On the window's thread: macOS shows its Location question only from there.
         ck_admin_core::request_location_access();
@@ -216,6 +243,10 @@ fn host_wifi_ui(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
     if cfg!(target_os = "macos") {
         wifi_picker_ui(ui, settings, typed);
     }
+}
+
+/// What the lookup of this PC's Wi-Fi said, under the rows.
+fn host_wifi_note(ui: &mut Ui, typed: &Typed) {
     if !typed.host_note.is_empty() {
         widgets::hint(ui, &typed.host_note);
     }
@@ -247,34 +278,84 @@ fn security_label(security: ck_macos_wifi::Security) -> &'static str {
     }
 }
 
-/// The password of the network above, unless that network is open. It is kept in `typed` only until the profile is
-/// sent to the Hub.
-fn wifi_password_ui(ui: &mut Ui, settings: &Settings, typed: &mut Typed) {
-    if settings
-        .wifi
-        .as_ref()
-        .is_some_and(|wifi| wifi.security != Some(ck_protocol::WifiSecurity::Open))
-    {
-        field(
-            ui,
-            "Wi-Fi password",
-            Some(
-                "Kept encrypted in the Hub when the profile is saved to it, never in the file. Leave empty to keep the one the Hub holds.",
-            ),
-            None,
-            |ui, id| {
-                // Locked while the lookup runs: its answer would overwrite a correction typed meanwhile.
-                let waiting = typed.host.is_some();
-                ui.add_enabled_ui(!waiting, |ui| {
-                    Input::new(&mut typed.wifi_password)
-                        .password()
-                        .show(ui)
-                        .labelled_by(id)
-                })
-                .inner
-            },
-        );
+/// What the password field means, applied to the profile: a typed password is a WPA network, a
+/// saved one is kept as the profile has it, and an empty field is an open network. Without this
+/// rule an empty field meant "keep the Hub's password", which an open network cannot say.
+fn sync_wifi_security(settings: &mut Settings, typed: &Typed) {
+    let Some(wifi) = settings.wifi.as_mut() else {
+        return;
+    };
+    match (typed.password_saved, typed.wifi_password.is_empty()) {
+        (true, _) => {}
+        (false, true) => wifi.security = Some(ck_protocol::WifiSecurity::Open),
+        (false, false) => {
+            if wifi.security == Some(ck_protocol::WifiSecurity::Open) {
+                wifi.security = None;
+            }
+        }
     }
+}
+
+/// The password row of the network above. It is kept in `typed` only until the profile is sent to
+/// the Hub, which keeps it encrypted.
+fn wifi_password_ui(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
+    if settings.wifi.is_none() {
+        return;
+    }
+    kit::separator(ui);
+    // Locked while the lookup runs: its answer would overwrite a correction typed meanwhile.
+    let waiting = typed.host.is_some();
+    if typed.password_saved {
+        let hint = "Saved on the Hub. It is not shown here.";
+        kit::form_row(ui, "Password", hint, |ui, _| {
+            ui.add_enabled_ui(!waiting, |ui| {
+                ui.horizontal(|ui| {
+                    widgets::text(
+                        ui,
+                        "\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}",
+                    );
+                    if Btn::new("Change").small().show(ui).clicked() {
+                        typed.password_saved = false;
+                    }
+                    if Btn::new("Remove").small().show(ui).clicked() {
+                        // The network has no password from now on.
+                        typed.password_saved = false;
+                        typed.wifi_password.clear();
+                    }
+                });
+            });
+        });
+    } else {
+        let hint = "Leave empty if the network has no password";
+        kit::form_row(ui, "Password", hint, |ui, id| {
+            ui.add_enabled_ui(!waiting, |ui| {
+                ui.horizontal(|ui| {
+                    let shown = typed.show_password;
+                    let room = (ui.available_width() - 130.0).clamp(80.0, FIELD);
+                    let mut input = Input::new(&mut typed.wifi_password).width(room);
+                    if !shown {
+                        input = input.password();
+                    }
+                    input.show(ui).labelled_by(id);
+                    if Btn::new(if shown { "Hide" } else { "Show" })
+                        .small()
+                        .show(ui)
+                        .clicked()
+                    {
+                        typed.show_password = !shown;
+                    }
+                    // Taking back "Change" or "Remove": an empty field would mean open.
+                    if typed.was_saved
+                        && typed.wifi_password.is_empty()
+                        && Btn::new("Keep saved").small().show(ui).clicked()
+                    {
+                        typed.password_saved = true;
+                    }
+                });
+            });
+        });
+    }
+    sync_wifi_security(settings, typed);
 }
 
 /// The Wi-Fi settings for a picked network. The password is never set here, and a password network
@@ -295,6 +376,7 @@ fn apply_choice(settings: &mut Settings, typed: &mut Typed, network: &ck_macos_w
     // The password was typed for the earlier network; the same network keeps it.
     if !same_network(settings, &network.ssid) {
         typed.wifi_password.clear();
+        typed.forget_saved();
     }
     typed.ssid.clone_from(&network.ssid);
     settings.wifi = Some(wifi_from_choice(network));
@@ -434,47 +516,67 @@ fn mode_text(mode: RecordingMode) -> &'static str {
     }
 }
 
-/// As many columns of at least 240 points as fit and there are items for, filled row by row (the
-/// CSS grid with `auto-fit`).
-fn grid<T: Copy>(ui: &mut Ui, items: &[T], mut add: impl FnMut(&mut Ui, T)) {
-    let gap = tokens(ui.ctx()).s.gap;
-    let width = ui.available_width();
-    let mut columns = 1_u8;
-    while usize::from(columns) < items.len()
-        && f32::from(columns + 1) * (240.0 + gap) - gap <= width
-    {
-        columns += 1;
-    }
-    let cell = (width - gap * f32::from(columns - 1)) / f32::from(columns);
-    ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing = vec2(gap, gap);
-        for row in items.chunks(usize::from(columns)) {
-            ui.horizontal_top(|ui| {
-                for item in row {
-                    let top_down = Layout::top_down(Align::Min);
-                    ui.allocate_ui_with_layout(vec2(cell, 0.0), top_down, |ui| {
-                        ui.set_width(cell);
-                        add(ui, *item);
-                    });
-                }
-            });
-        }
-    });
+/// A titled group of rows, as the boards have them.
+fn titled<R>(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+    kit::section_label(ui, title);
+    kit::group(ui, add)
 }
 
-/// A labelled line of text.
-fn text_field(ui: &mut Ui, label: &str, hint: Option<&str>, text: &mut String) -> egui::Response {
-    field(ui, label, hint, None, |ui, id| {
-        Input::new(text).show(ui).labelled_by(id)
+/// The width of a text box or list beside its label.
+fn narrow<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let width = ui.available_width().min(FIELD);
+    ui.scope(|ui| {
+        ui.set_max_width(width);
+        add(ui)
+    })
+    .inner
+}
+
+/// A row with a line of text to edit.
+fn text_row(ui: &mut Ui, label: &str, hint: &str, text: &mut String) -> egui::Response {
+    kit::form_row(ui, label, hint, |ui, id| {
+        Input::new(text)
+            .width(ui.available_width().min(FIELD))
+            .show(ui)
+            .labelled_by(id)
     })
 }
 
-/// A number field. While it has the keyboard it keeps what is typed; afterwards it shows what the
+/// A row with an on/off switch at the right.
+fn switch_row(ui: &mut Ui, label: &str, hint: &str, on: &mut bool) {
+    kit::form_row(ui, label, hint, |ui, _| {
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            kit::switch(ui, on, label);
+        });
+    });
+}
+
+/// A row that only shows a value.
+fn value_row(ui: &mut Ui, label: &str, hint: &str, value: &str, dim: bool) {
+    kit::form_row(ui, label, hint, |ui, _| {
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let t = tokens(ui.ctx());
+            let color = if dim { t.c.muted } else { t.c.text };
+            ui.label(
+                egui::RichText::new(value)
+                    .font(crate::theme::font(crate::theme::Weight::Regular, t.s.rem))
+                    .color(color),
+            );
+        });
+    });
+}
+
+/// A number row. While it has the keyboard it keeps what is typed; afterwards it shows what the
 /// profile holds, so what is seen is what gets saved.
-fn number_field(ui: &mut Ui, label: &str, hint: &str, held: String, apply: impl FnOnce(&str)) {
+fn number_row(ui: &mut Ui, label: &str, hint: &str, held: String, apply: impl FnOnce(&str)) {
     let key = ui.make_persistent_id(("number", label));
     let mut text = ui.data(|data| data.get_temp(key)).unwrap_or(held);
-    let response = text_field(ui, label, Some(hint), &mut text);
+    let response = kit::form_row(ui, label, hint, |ui, id| {
+        Input::new(&mut text)
+            .width(ui.available_width().min(FIELD))
+            .show(ui)
+            .labelled_by(id)
+    });
     if response.changed() {
         text.retain(|c| c.is_ascii_digit());
         apply(&text);
@@ -490,19 +592,32 @@ fn number_field(ui: &mut Ui, label: &str, hint: &str, held: String, apply: impl 
     });
 }
 
-/// The card "Contest".
+/// The page "General": the profile, its contest, how its sticks are named and the contestant login.
+/// `stored` says where the profile is kept, when that is known.
 pub fn contest(
     ui: &mut Ui,
     profile: &mut Profile,
     revision: u64,
     hub: Option<&[HubContest]>,
     loading: bool,
+    stored: Option<&str>,
 ) {
     let was = (
         profile.settings.contest.platform,
         profile.settings.contest.contest_id.clone(),
     );
-    widgets::title(ui, "Contest");
+    titled(ui, "Profile", |ui| {
+        text_row(
+            ui,
+            "Name",
+            "Only for you. Saved with the profile.",
+            &mut profile.name,
+        );
+        if let Some(stored) = stored {
+            kit::separator(ui);
+            value_row(ui, "Stored", "", stored, true);
+        }
+    });
     // Signed in with contests on the Hub: choose one, and its judge and number follow from it.
     // A local contest the Hub does not list stays editable by hand, also while its name passes a
     // Hub name on the way; clearing the name brings the list back. Kept until another profile is opened.
@@ -517,39 +632,85 @@ pub fn contest(
     }
     ui.data_mut(|data| data.insert_temp(manual_key, manual));
     let listed = hub.filter(|contests| !contests.is_empty() && !manual);
-    grid(ui, &[0, 1], |ui, at| match at {
-        0 => {
-            text_field(ui, "Profile name", None, &mut profile.name);
-        }
-        _ => {
-            if let Some(contests) = listed {
-                hub_contest_field(ui, &mut profile.settings, contests);
-            } else if loading {
-                widgets::skeleton(ui, &[(0.3, 12.0), (1.0, 30.0)]);
+    titled(ui, "Contest", |ui| {
+        if let Some(contests) = listed {
+            hub_contest_field(ui, &mut profile.settings, contests);
+            let contest = &profile.settings.contest;
+            kit::separator(ui);
+            let platform = format!("{:?}", contest.platform).replace("Vjudge", "VJudge");
+            value_row(ui, "Platform", "From the Hub: read-only.", &platform, true);
+            kit::separator(ui);
+            value_row(
+                ui,
+                "Contest ID",
+                "From the Hub: read-only.",
+                &contest.contest_id,
+                true,
+            );
+        } else if loading {
+            kit::form_row(ui, "Contest", "", |ui, _| {
+                widgets::skeleton(ui, &[(1.0, 24.0)]);
+            });
+        } else {
+            let hint = if hub.is_some() {
+                "There are no contests on the Hub yet. Please add one on the Contests page of the Hub."
             } else {
-                let hint = if hub.is_some() {
-                    "There are no contests on the Hub yet. Please add one on the Contests page of the Hub."
-                } else {
-                    "Sign in to the Hub to select one of its contests."
-                };
-                text_field(
-                    ui,
-                    "Contest",
-                    Some(hint),
-                    &mut profile.settings.contest.name,
-                );
-            }
+                "Sign in to the Hub to select one of its contests."
+            };
+            text_row(ui, "Contest", hint, &mut profile.settings.contest.name);
+            // Without the Hub the judge and the number are typed, as before.
+            kit::separator(ui);
+            platform_field(ui, &mut profile.settings.contest);
+            kit::separator(ui);
+            contest_id(ui, &mut profile.settings.contest);
         }
     });
-    if listed.is_none() && !loading {
-        // Without the Hub the judge and the number are typed, as before.
-        grid(ui, &[0, 1], |ui, at| match at {
-            0 => platform_field(ui, &mut profile.settings.contest),
-            _ => contest_id(ui, &mut profile.settings.contest),
-        });
-    }
     // The contest's page joins the bookmarks and becomes the home page, for the admin to change.
     ck_admin_core::follow_contest(profile, was.0, &was.1);
+    stick_naming(ui, &mut profile.settings);
+    identity_card(ui, &mut profile.settings);
+}
+
+/// Team, site and the computer name of the sticks. An empty team or site goes back to the default
+/// once the box loses the keyboard.
+fn stick_naming(ui: &mut Ui, settings: &mut Settings) {
+    let defaults = Settings::default();
+    titled(ui, "Stick naming", |ui| {
+        for (label, hint, text, default) in [
+            (
+                "Team",
+                "{team} in the computer name. Empty: default team.",
+                &mut settings.team,
+                &defaults.team,
+            ),
+            (
+                "Site",
+                "{site} in the computer name. Empty: default site.",
+                &mut settings.site,
+                &defaults.site,
+            ),
+        ] {
+            let edited = text_row(ui, label, hint, text);
+            if !edited.has_focus() && text.trim().is_empty() {
+                text.clone_from(default);
+            }
+            kit::separator(ui);
+        }
+        let preview = ck_protocol::render_computer_name(
+            &settings.branding.computer_name_pattern,
+            &settings.team,
+            &settings.site,
+            1,
+        );
+        let hint = format!("Preview: {preview}");
+        kit::form_row(ui, "Computer name", &hint, |ui, id| {
+            Input::new(&mut settings.branding.computer_name_pattern)
+                .mono()
+                .width(ui.available_width().min(FIELD))
+                .show(ui)
+                .labelled_by(id)
+        });
+    });
 }
 
 /// The contests of the Hub as a list to choose from. Choosing one sets the name, the judge and the
@@ -579,8 +740,10 @@ fn hub_contest_field(ui: &mut Ui, settings: &mut Settings, contests: &[HubContes
         let note = "Stick account: admin. Password: Hub contest page.";
         hint = Some(hint.map_or_else(|| note.to_owned(), |text| format!("{text} {note}")));
     }
-    field(ui, "Contest", hint.as_deref(), None, |ui, id| {
-        widgets::select(ui, "hub-contest", &mut chosen, &options).labelled_by(id);
+    kit::form_row(ui, "Contest", hint.as_deref().unwrap_or(""), |ui, id| {
+        narrow(ui, |ui| {
+            widgets::select(ui, "hub-contest", &mut chosen, &options).labelled_by(id);
+        });
     });
     if let Some(window) = current.and_then(|at| contests[at].window()) {
         // The Hub's UTC window follows the Hub, so an extension reaches the next build. A Hub
@@ -687,9 +850,12 @@ fn platform_field(ui: &mut Ui, contest: &mut Contest) {
             options.push((platform, name));
         }
     }
-    let hint = "Adds bookmark as home page.";
-    field(ui, "Platform", Some(hint), None, |ui, id| {
-        widgets::select(ui, "contest-platform", &mut contest.platform, &options).labelled_by(id);
+    let hint = "Adds the platform as a bookmark and home page.";
+    kit::form_row(ui, "Platform", hint, |ui, id| {
+        narrow(ui, |ui| {
+            widgets::select(ui, "contest-platform", &mut contest.platform, &options)
+                .labelled_by(id);
+        });
     });
 }
 
@@ -707,44 +873,48 @@ fn contest_id(ui: &mut Ui, contest: &mut Contest) {
         format!("Please enter digits only, for example 1985. This is the number in {site}1985.")
     });
     let hint = format!("The number in {site}\u{2026}");
-    field(
-        ui,
-        name,
-        Some(hint.as_str()),
-        error.as_deref(),
-        |ui, label| {
-            Input::new(&mut contest.contest_id)
-                .invalid(wrong)
-                .show(ui)
-                .labelled_by(label);
-        },
-    );
+    kit::form_row_error(ui, name, &hint, error.as_deref(), |ui, label| {
+        Input::new(&mut contest.contest_id)
+            .invalid(wrong)
+            .width(ui.available_width().min(FIELD))
+            .show(ui)
+            .labelled_by(label);
+    });
 }
 
-/// The welcome text and the bookmarks. The house beside a bookmark makes it the home page.
-pub fn welcome_and_bookmarks(ui: &mut Ui, settings: &mut Settings) {
-    let branding = &mut settings.branding;
-    field(
-        ui,
-        "Welcome text",
-        Some("Shown at login."),
-        None,
-        |ui, id| {
-            Input::new(&mut branding.welcome_text)
-                .multiline(3)
-                .show(ui)
-                .labelled_by(id);
-        },
-    );
-    ui.add_space(4.0);
-    let mut add = false;
+/// The welcome text row of the desktop group.
+pub fn welcome_text(ui: &mut Ui, settings: &mut Settings) {
+    let t = tokens(ui.ctx());
+    ui.add_space(6.0);
     ui.horizontal(|ui| {
-        widgets::subtitle(ui, "Bookmarks");
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            add = icon_button(ui, Glyph::Plus, "Add a bookmark").clicked();
-        });
+        ui.add_space(12.0);
+        widgets::strong(ui, "Welcome text");
+        ui.label(
+            egui::RichText::new("Shown at login")
+                .font(crate::theme::font(crate::theme::Weight::Regular, t.s.hint))
+                .color(t.c.muted),
+        );
     });
-    widgets::hint(ui, "Select the home button to set the start page.");
+    ui.horizontal(|ui| {
+        ui.add_space(12.0);
+        let text = Input::new(&mut settings.branding.welcome_text)
+            .multiline(2)
+            .width(ui.available_width() - 12.0)
+            .show(ui);
+        name_for_readers(ui, &text, "Welcome text");
+    });
+    ui.add_space(8.0);
+}
+
+/// The bookmarks group. The house beside a bookmark makes it the home page.
+pub fn bookmarks(ui: &mut Ui, settings: &mut Settings) {
+    let branding = &mut settings.branding;
+    kit::section_label_note(ui, "Bookmarks", "House icon: start page");
+    kit::group(ui, |ui| bookmark_rows(ui, branding));
+}
+
+fn bookmark_rows(ui: &mut Ui, branding: &mut ck_protocol::Branding) {
+    let mut add = false;
     let mut remove = None;
     for at in 0..branding.bookmarks.len() {
         let was_home = is_home(branding.home_page.as_deref(), &branding.bookmarks[at].url);
@@ -769,6 +939,11 @@ pub fn welcome_and_bookmarks(ui: &mut Ui, settings: &mut Settings) {
         }
         branding.bookmarks.remove(at);
     }
+    ui.horizontal(|ui| {
+        ui.add_space(12.0);
+        add = Btn::new("+ Add a bookmark").small().show(ui).clicked();
+    });
+    ui.add_space(6.0);
     if add {
         // Empty, for the admin to fill in; the check reports it until it has a title and a link.
         branding.bookmarks.push(Bookmark {
@@ -792,7 +967,6 @@ struct Row {
 #[derive(Clone, Copy)]
 enum Glyph {
     Trash,
-    Plus,
 }
 
 /// A square button with only an icon, named for screen readers and in a tooltip.
@@ -817,10 +991,6 @@ fn icon_button(ui: &mut Ui, glyph: Glyph, label: &str) -> egui::Response {
     let c = rect.center();
     let stroke = egui::Stroke::new(1.5, t.c.text);
     match glyph {
-        Glyph::Plus => {
-            painter.line_segment([c + vec2(-5.0, 0.0), c + vec2(5.0, 0.0)], stroke);
-            painter.line_segment([c + vec2(0.0, -5.0), c + vec2(0.0, 5.0)], stroke);
-        }
         Glyph::Trash => {
             painter.line_segment([c + vec2(-6.0, -4.0), c + vec2(6.0, -4.0)], stroke);
             painter.add(egui::Shape::line(
@@ -896,8 +1066,10 @@ fn house(ui: &mut Ui, on: bool) -> egui::Response {
 fn bookmark_row(ui: &mut Ui, bookmark: &mut Bookmark, home: bool) -> Row {
     let t = tokens(ui.ctx());
     let button = t.s.button_small;
-    let third = (ui.available_width() - button - t.s.button_small - 3.0 * t.s.gap) / 3.0;
-    ui.horizontal(|ui| {
+    let third = (ui.available_width() - 24.0 - button - t.s.button_small - 3.0 * t.s.gap) / 3.0;
+    ui.add_space(4.0);
+    let row = ui.horizontal(|ui| {
+        ui.add_space(12.0);
         ui.spacing_mut().item_spacing.x = t.s.gap;
         let toggle_home = house(ui, home).clicked();
         let title = Input::new(&mut bookmark.title)
@@ -915,8 +1087,10 @@ fn bookmark_row(ui: &mut Ui, bookmark: &mut Bookmark, home: bool) -> Row {
             remove,
             toggle_home,
         }
-    })
-    .inner
+    });
+    ui.add_space(4.0);
+    kit::separator(ui);
+    row.inner
 }
 
 /// The name of a field that has no label on the screen.
@@ -925,35 +1099,106 @@ fn name_for_readers(ui: &Ui, response: &egui::Response, name: &str) {
         .accesskit_node_builder(response.id, |node| node.set_label(name));
 }
 
-/// The page "Connectivity": the sites, Wi-Fi, Bluetooth and USB storage.
+/// The page "Network": Wi-Fi, the sites a stick may open, and the devices it blocks.
 pub fn connectivity(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
-    widgets::card(ui, |ui| {
-        ui.horizontal(|ui| {
-            // The title draws its rule to the edge; leave room for the (i) or it spills out.
-            ui.scope(|ui| {
-                ui.set_max_width(ui.available_width() - 28.0);
-                widgets::title(ui, "Allowed sites");
+    titled(ui, "Wi-Fi", |ui| {
+        let hint = if cfg!(any(windows, target_os = "macos")) {
+            "Or fill everything from the network this computer is on."
+        } else {
+            "Use a name no other network at the venue has."
+        };
+        kit::form_row(ui, "Network name (SSID)", hint, |ui, id| {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if cfg!(any(windows, target_os = "macos")) {
+                    host_wifi_ui(ui, settings, typed);
+                }
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    let width = ui.available_width().min(FIELD);
+                    let name = Input::new(&mut typed.ssid)
+                        .width(width)
+                        .show(ui)
+                        .labelled_by(id);
+                    if name.changed() {
+                        limit(&mut typed.ssid, 32);
+                        settings.wifi = wifi_for(&typed.ssid);
+                        // The password was typed, or saved, for the earlier name.
+                        typed.wifi_password.clear();
+                        typed.forget_saved();
+                        typed.host_note.clear();
+                        // An answer still on its way would replace what was just typed.
+                        typed.host = None;
+                    }
+                });
             });
-            widgets::info(
-                ui,
-                "One site per line, e.g. .kilonova.ro. The leading dot lets its subdomains through.",
-            );
         });
-        field(ui, "Sites", None, None, |ui, id| {
+        wifi_password_ui(ui, settings, typed);
+        kit::separator(ui);
+        switch_row(
+            ui,
+            "Let contestants add other Wi-Fi networks",
+            "Off: they cannot add or edit networks, including DNS. Needs a Keeper OS image that supports it.",
+            &mut settings.allow_other_wifi,
+        );
+    });
+    host_wifi_note(ui, typed);
+    allowed_sites(ui, settings, typed);
+    // What a stick gets on top of the list: the sites of the bookmarks, and the ones judges
+    // need for their anti-bot check. Shown so the admin sees the whole list.
+    let added = ck_admin_core::added_sites(settings);
+    if !added.is_empty() {
+        widgets::hint(
+            ui,
+            &format!(
+                "Also allowed, from the bookmarks and for judges' anti-bot checks: {}",
+                added.join("   ")
+            ),
+        );
+    }
+    titled(ui, "Devices", |ui| {
+        switch_row(ui, "Block Bluetooth", "", &mut settings.block_bluetooth);
+        kit::separator(ui);
+        switch_row(
+            ui,
+            "Block contestant USB storage",
+            "",
+            &mut settings.block_usb_storage,
+        );
+    });
+    titled(ui, "Fallback", |ui| network_fallback(ui, settings));
+}
+
+/// The group "Allowed sites": one per line, and a box to add one from a pasted address.
+fn allowed_sites(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
+    kit::section_label_note(
+        ui,
+        "Allowed sites",
+        ".example.org also lets subdomains through",
+    );
+    kit::group(ui, |ui| {
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.add_space(12.0);
             let sites = Input::new(&mut typed.domains)
                 .multiline(4)
-                .show(ui)
-                .labelled_by(id);
+                .width(ui.available_width() - 12.0)
+                .show(ui);
+            name_for_readers(ui, &sites, "Allowed sites, one per line");
             if sites.changed() {
                 settings.network.allowed_domains = parse_domains(&typed.domains);
             }
         });
+        ui.add_space(4.0);
+        kit::separator(ui);
+        ui.add_space(4.0);
         // The box comes first, so Tab goes from it to the button; it is sized to leave the
         // button's room.
         ui.horizontal(|ui| {
+            ui.add_space(12.0);
             let button = Btn::new("Add a site").small();
-            let room =
-                ui.available_width() - button.natural_width(ui) - ui.spacing().item_spacing.x;
+            let room = ui.available_width()
+                - button.natural_width(ui)
+                - ui.spacing().item_spacing.x
+                - 12.0;
             let site = Input::new(&mut typed.new_site)
                 .placeholder("Paste an address, e.g. https://www.kilonova.ro/problems")
                 .width(room)
@@ -964,88 +1209,36 @@ pub fn connectivity(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
             if add.inner {
                 if !settings.network.allowed_domains.contains(&site_name) {
                     settings.network.allowed_domains.push(site_name);
-                    typed.domains = settings.network.allowed_domains.join(
-                        "
-",
-                    );
+                    typed.domains = settings.network.allowed_domains.join("\n");
                 }
                 typed.new_site.clear();
             }
         });
-        // What a stick gets on top of the list: the sites of the bookmarks, and the ones judges
-        // need for their anti-bot check. Shown so the admin sees the whole list.
-        let added = ck_admin_core::added_sites(settings);
-        if !added.is_empty() {
-            widgets::hint(
-                ui,
-                "Also allowed, from the bookmarks and for judges' anti-bot checks:",
-            );
-            widgets::hint(ui, &added.join("   "));
-        }
+        ui.add_space(4.0);
     });
-    widgets::card(ui, |ui| {
-        widgets::title(ui, "Wi-Fi and Bluetooth");
-        let hint = "WPA2 or open only. Use a name no other network at the venue has.";
-        if text_field(ui, "Network name (SSID)", Some(hint), &mut typed.ssid).changed() {
-            limit(&mut typed.ssid, 32);
-            settings.wifi = wifi_for(&typed.ssid);
-            // The password was typed for the earlier name.
-            typed.wifi_password.clear();
-            typed.host_note.clear();
-            // An answer still on its way would replace what was just typed.
-            typed.host = None;
-        }
-        wifi_password_ui(ui, settings, typed);
-        if cfg!(any(windows, target_os = "macos")) {
-            host_wifi_ui(ui, settings, typed);
-        }
-        widgets::check(ui, &mut settings.block_bluetooth, "Block Bluetooth");
-        ui.horizontal(|ui| {
-            widgets::check(
-                ui,
-                &mut settings.allow_other_wifi,
-                "Allow contestants to add other Wi-Fi networks",
-            );
-            widgets::info(
-                ui,
-                "Lets them add and edit networks, DNS included. Needs a Keeper OS image that supports it.",
-            );
-        });
-    });
-    widgets::card(ui, |ui| {
-        widgets::title(ui, "USB storage");
-        widgets::check(
-            ui,
-            &mut settings.block_usb_storage,
-            "Block contestant USB storage",
-        );
-    });
-    widgets::card(ui, |ui| network_fallback(ui, settings));
 }
 
-/// The card "Network fallback": whether a stick may open the venue network's rules to reach the
-/// judges when the Hub and every judge stay unreachable. A profile without the setting shows off.
+/// Whether a stick may open the venue network's rules to reach the judges when the Hub and every
+/// judge stay unreachable. A profile without the setting shows off.
 fn network_fallback(ui: &mut Ui, settings: &mut Settings) {
-    widgets::title(ui, "Network fallback");
     let mut on = settings.fallback.as_ref().is_some_and(|f| f.enabled);
-    ui.horizontal(|ui| {
-        widgets::check(ui, &mut on, "Open a fallback when the judges cannot be reached");
-        widgets::info(
-            ui,
-            "Only when the venue network is up, or gone without the contestant switching it off, and the Hub and every judge are unreachable. DNS is pinned and plain http is refused while it is open.",
-        );
-    });
+    switch_row(
+        ui,
+        "Open a fallback when the judges cannot be reached",
+        "Only when the venue network is up, or gone without the contestant switching it off, and the Hub and every judge are unreachable. DNS is pinned and plain http is refused while it is open.",
+        &mut on,
+    );
     set_fallback_enabled(settings, on);
     if on {
+        kit::separator(ui);
         let held = settings
             .fallback
             .as_ref()
             .map_or(DEFAULT_FALLBACK_AFTER_S, |f| f.after_s);
-        let hint = "Seconds both must stay unreachable first: 60 to 600.";
-        number_field(
+        number_row(
             ui,
             "Wait before opening (seconds)",
-            hint,
+            "Seconds both must stay unreachable first: 60 to 600.",
             held.to_string(),
             |text| {
                 set_fallback_delay(settings, text);
@@ -1082,87 +1275,164 @@ fn set_fallback_delay(settings: &mut Settings, text: &str) {
 }
 
 /// What a stick asks for before the desktop appears.
-pub fn identity_card(ui: &mut Ui, settings: &mut Settings) {
-    widgets::card(ui, |ui| {
-        widgets::title(ui, "Contestant login");
+fn identity_card(ui: &mut Ui, settings: &mut Settings) {
+    titled(ui, "Contestant login", |ui| {
         let options = [
             (IdentityRequired::None, "Nothing"),
             (IdentityRequired::Name, "Contestant name"),
             (IdentityRequired::Team, "Team name"),
         ];
         // One select, so a stick can never ask for both.
-        field(
+        kit::form_row(
             ui,
-            "Ask before the desktop appears",
-            Some("Typed on the stick at startup."),
-            None,
+            "Ask contestants for",
+            "Name or team, typed before the desktop appears.",
             |ui, id| {
-                widgets::select(
-                    ui,
-                    "identity-required",
-                    &mut settings.identity_required,
-                    &options,
-                )
-                .labelled_by(id);
+                narrow(ui, |ui| {
+                    widgets::select(
+                        ui,
+                        "identity-required",
+                        &mut settings.identity_required,
+                        &options,
+                    )
+                    .labelled_by(id);
+                });
             },
         );
     });
 }
 
+/// The group "Stick identity": the name and the USB label.
+pub fn stick_identity(ui: &mut Ui, settings: &mut Settings) {
+    titled(ui, "Stick identity", |ui| {
+        text_row(ui, "Display name", "", &mut settings.branding.display_name);
+        kit::separator(ui);
+        kit::form_row(
+            ui,
+            "USB label",
+            "At most 11 characters, FAT rules.",
+            |ui, id| {
+                Input::new(&mut settings.branding.usb_label)
+                    .mono()
+                    .width(ui.available_width().min(FIELD))
+                    .show(ui)
+                    .labelled_by(id)
+            },
+        );
+    });
+}
+
+/// The group "More": what the profile fixes without a choice, folded away.
+pub fn more(ui: &mut Ui, settings: &Settings, hub: &str, body: impl FnOnce(&mut Ui)) {
+    titled(ui, "More", |ui| {
+        let password = if settings.admin_password_hash.is_some() {
+            "hash only"
+        } else {
+            "image default"
+        };
+        kit::disclosure_row(ui, "more-admin", "Admin account password", password, |ui| {
+            widgets::hint(
+                ui,
+                "The password of the stick's admin account comes from the contest on the Hub and is kept as a hash. It is never shown here.",
+            );
+        });
+        kit::separator(ui);
+        kit::disclosure_row(ui, "more-fixed", "Fixed by Forge", "4", |ui| {
+            let heartbeat = format!("Every {} seconds", settings.api.heartbeat_s);
+            for (label, value) in [
+                ("Heartbeat to the Hub", heartbeat.as_str()),
+                ("Hub address", hub),
+                ("Stick key window", "None"),
+                ("Recordings", "Stay on the stick"),
+            ] {
+                ui.horizontal(|ui| {
+                    ui.add_space(0.0);
+                    widgets::hint(ui, label);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        widgets::text(ui, value);
+                    });
+                });
+            }
+        });
+        kit::separator(ui);
+        kit::disclosure_row(ui, "more-file", "Profile file", "", body);
+    });
+}
+
 /// The page "Screen recording".
 pub fn recording_page(ui: &mut Ui, settings: &mut Settings) {
-    widgets::card(ui, |ui| {
-        widgets::title(ui, "Screen recording");
+    titled(ui, "Screen recording", |ui| {
         mode_cards(ui, &mut settings.recording.mode);
         // Recordings always stay on the stick: drop any retention an older profile saved.
         settings.recording.retention_days = None;
     });
-    // The mode cards never move: what a mode adds appears in its own card below them.
     if !recording_fields(settings.recording.mode).is_empty() {
-        widgets::card(ui, |ui| {
-            widgets::title(ui, "Recording settings");
-            recording(ui, settings);
-        });
+        titled(ui, "Recording settings", |ui| recording(ui, settings));
     }
 }
 
-/// The four modes side by side, with one line under them about the one that is chosen.
+/// The four modes in one segmented control, with one line under it about the one that is chosen.
 fn mode_cards(ui: &mut Ui, mode: &mut RecordingMode) {
     let options = RecordingMode::ALL.map(|candidate| (candidate, mode_name(candidate)));
-    crate::kit::segmented(ui, mode, &options);
-    widgets::hint(ui, mode_text(*mode));
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        ui.add_space(12.0);
+        kit::segmented(ui, mode, &options);
+    });
+    ui.horizontal(|ui| {
+        ui.add_space(12.0);
+        widgets::hint(ui, mode_text(*mode));
+    });
+    ui.add_space(8.0);
 }
 
 fn recording(ui: &mut Ui, settings: &mut Settings) {
     let recording = &mut settings.recording;
     let fields = recording_fields(recording.mode);
-    grid(ui, &fields, |ui, shown| match shown {
-        RecordingField::StartDelay => {
-            let held = recording.start_delay_s.to_string();
-            let hint = "Keeps boot and login fast.";
-            number_field(ui, "Start after (seconds)", hint, held, |text| {
-                recording.start_delay_s = whole_number(text, 0);
-            });
+    for (at, shown) in fields.iter().enumerate() {
+        if at > 0 {
+            kit::separator(ui);
         }
-        RecordingField::SnapshotInterval => {
-            let held = recording.snapshot_interval_s.unwrap_or(10).to_string();
-            let hint = "Seconds between pictures.";
-            number_field(ui, "Snapshot every (seconds)", hint, held, |text| {
-                recording.snapshot_interval_s = optional_count(text);
-            });
+        match shown {
+            RecordingField::StartDelay => {
+                let held = recording.start_delay_s.to_string();
+                number_row(
+                    ui,
+                    "Start after (seconds)",
+                    "Keeps boot and login fast.",
+                    held,
+                    |text| {
+                        recording.start_delay_s = whole_number(text, 0);
+                    },
+                );
+            }
+            RecordingField::SnapshotInterval => {
+                let held = recording.snapshot_interval_s.unwrap_or(10).to_string();
+                number_row(
+                    ui,
+                    "Snapshot every (seconds)",
+                    "Seconds between pictures.",
+                    held,
+                    |text| {
+                        recording.snapshot_interval_s = optional_count(text);
+                    },
+                );
+            }
+            RecordingField::Upload => {
+                let options = [
+                    (UploadMode::Keep, "Keep on the stick"),
+                    (UploadMode::AfterContest, "Upload after the contest"),
+                    (UploadMode::DuringContest, "Upload during the contest"),
+                ];
+                kit::form_row(ui, "Recording upload", "", |ui, id| {
+                    narrow(ui, |ui| {
+                        widgets::select(ui, "recording-upload", &mut recording.upload, &options)
+                            .labelled_by(id);
+                    });
+                });
+            }
         }
-        RecordingField::Upload => {
-            let options = [
-                (UploadMode::Keep, "Keep on the stick"),
-                (UploadMode::AfterContest, "Upload after the contest"),
-                (UploadMode::DuringContest, "Upload during the contest"),
-            ];
-            field(ui, "Recording upload", None, None, |ui, id| {
-                widgets::select(ui, "recording-upload", &mut recording.upload, &options)
-                    .labelled_by(id);
-            });
-        }
-    });
+    }
 }
 
 #[cfg(test)]
@@ -1241,6 +1511,54 @@ mod tests {
         assert!(recording_fields(RecordingMode::Snapshots).contains(&snapshot));
         let low = recording_fields(RecordingMode::Low);
         assert!(low.len() == 2 && !low.contains(&snapshot));
+    }
+
+    #[test]
+    fn an_empty_wifi_password_means_open_a_typed_one_wpa_and_a_saved_one_is_kept() {
+        use ck_protocol::WifiSecurity::{Open, WpaPsk};
+        let security = |settings: &Settings| settings.wifi.as_ref().and_then(|w| w.security);
+        let mut profile = Profile::template();
+        profile.settings.wifi = wifi_for("venue");
+
+        // Nothing typed, nothing saved: open, and that is a valid profile without a password.
+        let mut typed = Typed::default();
+        sync_wifi_security(&mut profile.settings, &typed);
+        assert_eq!(security(&profile.settings), Some(Open));
+        assert!(
+            !profile
+                .problems()
+                .iter()
+                .any(|problem| matches!(problem, ck_protocol::Problem::WifiPasswordMissing))
+        );
+
+        // Typed: a WPA network, which the stick's default security is.
+        typed.wifi_password = "correct horse battery".to_owned();
+        sync_wifi_security(&mut profile.settings, &typed);
+        assert_eq!(security(&profile.settings), None);
+
+        // Saved on the Hub and untouched: the profile stays as it is, even with an empty field.
+        let mut kept = Typed {
+            password_saved: true,
+            ..Typed::default()
+        };
+        profile.settings.wifi.as_mut().expect("wifi").security = Some(WpaPsk);
+        sync_wifi_security(&mut profile.settings, &kept);
+        assert_eq!(security(&profile.settings), Some(WpaPsk));
+        // Removing it makes the network open.
+        kept.password_saved = false;
+        sync_wifi_security(&mut profile.settings, &kept);
+        assert_eq!(security(&profile.settings), Some(Open));
+    }
+
+    #[test]
+    fn a_profile_that_comes_in_knows_whether_a_password_is_saved() {
+        let mut profile = Profile::template();
+        assert!(!Typed::read(&profile).password_saved, "wired: no network");
+        profile.settings.wifi = wifi_for("venue");
+        assert!(Typed::read(&profile).password_saved);
+        profile.settings.wifi.as_mut().expect("wifi").security =
+            Some(ck_protocol::WifiSecurity::Open);
+        assert!(!Typed::read(&profile).password_saved);
     }
 
     #[test]

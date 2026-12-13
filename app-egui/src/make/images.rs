@@ -13,7 +13,7 @@ use ck_admin_core::{
     download_hub_image, find_catalog_entry, import_image_cancellable, list_hub_images,
     prepare_hub_image_download, vault,
 };
-use eframe::egui::{Context, Ui};
+use eframe::egui::{Align, Context, Layout, Ui};
 
 use crate::kit;
 use crate::make::apps_picker::Picker;
@@ -49,6 +49,8 @@ pub struct Screen {
     account: u64,
     /// A download or an import is running.
     importing: bool,
+    /// The Hub image that is being downloaded, which shows its progress in its own row.
+    downloading: Option<String>,
     /// Set to stop what is running; none while it cannot be stopped.
     cancel: Option<Arc<AtomicBool>>,
     /// Where what can be stopped writes its image.
@@ -76,6 +78,7 @@ impl Default for Screen {
             loading: false,
             account: 0,
             importing: false,
+            downloading: None,
             cancel: None,
             target: PathBuf::new(),
             picker: Picker::new(default_cache()),
@@ -86,6 +89,27 @@ impl Default for Screen {
             events,
             sender,
         }
+    }
+}
+
+/// The cross that stops a download in its row.
+fn stop_button(ui: &mut Ui, cancel: Option<&AtomicBool>) {
+    let Some(cancel) = cancel else {
+        return;
+    };
+    let stopping = cancel.load(Ordering::Relaxed);
+    let label = if stopping {
+        "Cancelling\u{2026}"
+    } else {
+        "Cancel the download"
+    };
+    let button = ui
+        .add_enabled_ui(!stopping, |ui| {
+            kit::icon_button(ui, kit::Icon::Close, label)
+        })
+        .inner;
+    if button.clicked() {
+        cancel.store(true, Ordering::Relaxed);
     }
 }
 
@@ -182,6 +206,7 @@ impl Screen {
                 Event::Progress(progress) => self.bar.update(progress, Instant::now()),
                 Event::Finished(result) => {
                     self.importing = false;
+                    self.downloading = None;
                     self.bar.clear();
                     let cancelled = self
                         .cancel
@@ -223,6 +248,10 @@ impl Screen {
         if signed_in && self.hub.is_none() && !self.loading && self.failure.is_empty() {
             self.refresh(ui.ctx().clone());
         }
+        if self.building {
+            self.build_page(ui, locked);
+            return;
+        }
         let mut local: Vec<&Path> = known.iter().map(PathBuf::as_path).collect();
         if let Some(base) = base
             && !local.contains(&base)
@@ -246,6 +275,11 @@ impl Screen {
             };
             widgets::hint(ui, text);
         }
+        let (downloading, summary, cancel) = (
+            self.downloading.clone(),
+            self.bar.summary(),
+            self.cancel.clone(),
+        );
         kit::group(ui, |ui| {
             let mut first = true;
             for path in &local {
@@ -300,20 +334,37 @@ impl Screen {
                 }
                 first = false;
                 let name = format!("{} {}", image.name, image.version);
-                let sub = format!("On the Hub \u{b7} {}", format::bytes(image.size));
+                let running = downloading.as_deref() == Some(image.id.as_str());
+                let progress = summary.filter(|_| running);
+                let sub = match progress {
+                    Some((step, _)) => step.to_owned(),
+                    None => format!("On the Hub \u{b7} {}", format::bytes(image.size)),
+                };
                 let row = kit::ListRow::new(&name, &sub).pick(kit::Pick::Radio);
                 let (response, ()) = row.show(ui, |ui| {
-                    ui.add_enabled_ui(!locked, |ui| {
-                        if kit::icon_button(ui, kit::Icon::Download, "Download and check").clicked()
-                        {
-                            download = Some(image.id.clone());
+                    if running {
+                        stop_button(ui, cancel.as_deref());
+                        if let Some((_, fraction)) = progress {
+                            widgets::hint(ui, &format!("{:.0}%", fraction * 100.0));
+                            ui.scope(|ui| {
+                                ui.set_max_width(120.0);
+                                widgets::progress_bar(ui, fraction);
+                            });
                         }
-                    });
+                    } else {
+                        ui.add_enabled_ui(!locked, |ui| {
+                            if kit::icon_button(ui, kit::Icon::Download, "Download and check")
+                                .clicked()
+                            {
+                                download = Some(image.id.clone());
+                            }
+                        });
+                    }
                     if at == 0 {
                         widgets::pill(ui, Tone::Info, "Recommended");
                     }
                 });
-                if response.clicked() && !locked {
+                if response.clicked() && !locked && !running {
                     download = Some(image.id.clone());
                 }
             }
@@ -338,13 +389,18 @@ impl Screen {
             self.download(id, out, ui.ctx().clone());
         }
         self.delete_question(ui.ctx(), delete);
-        if self.building {
-            widgets::card(ui, |ui| {
-                widgets::title(ui, "Build one here");
-                self.build_ui(ui, locked);
-            });
-        }
         self.running_ui(ui);
+    }
+
+    /// The page "Build here": the apps to add, a Keeper OS patch and the build.
+    fn build_page(&mut self, ui: &mut Ui, locked: bool) {
+        self.build_ui(ui, locked);
+        self.running_ui(ui);
+    }
+
+    /// Whether the page shows the build of an image, which has its own way back.
+    pub fn is_building(&self) -> bool {
+        self.building
     }
 
     /// The file is deleted only after the admin confirms.
@@ -447,7 +503,8 @@ impl Screen {
 
     /// The progress of what runs, and the way to stop it.
     fn running_ui(&mut self, ui: &mut Ui) {
-        if !self.importing {
+        // A download of a Hub image shows its progress and its stop button in its row.
+        if !self.importing || self.downloading.is_some() {
             return;
         }
         self.bar.show(ui);
@@ -470,46 +527,59 @@ impl Screen {
     }
 
     fn build_ui(&mut self, ui: &mut Ui, locked: bool) {
-        self.picker.show(ui, locked);
-        let name = self.patch.as_deref().map_or_else(
-            || "No Keeper OS patch (a plain desktop)".to_owned(),
-            format::file_name,
+        widgets::hint(
+            ui,
+            "The standard contest apps are always installed. Apps you add here come from Ubuntu. Such an image is for your own use, not for publishing.",
         );
-        let full = self.patch.as_ref().map(|path| path.display().to_string());
-        let below: Vec<&str> = full.iter().map(String::as_str).collect();
-        let clicked = widgets::path_row(ui, &name, &below, |ui| {
-            Btn::new("Choose Keeper OS patch\u{2026}")
-                .small()
-                .enabled(!locked)
-                .show(ui)
-                .clicked()
+        self.picker.show(ui, locked);
+        kit::section_label(ui, "Keeper OS patch");
+        let mut choose = false;
+        kit::group(ui, |ui| {
+            let full = self.patch.as_ref().map(|path| path.display().to_string());
+            kit::form_row(ui, "Patch", full.as_deref().unwrap_or(""), |ui, _| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if self.patch.is_some()
+                        && Btn::new("Remove")
+                            .small()
+                            .enabled(!locked)
+                            .show(ui)
+                            .clicked()
+                    {
+                        self.patch = None;
+                    }
+                    choose = Btn::new("Choose patch (.gz)\u{2026}")
+                        .small()
+                        .enabled(!locked)
+                        .show(ui)
+                        .clicked();
+                    let name = self
+                        .patch
+                        .as_deref()
+                        .map_or_else(|| "None: a plain desktop".to_owned(), format::file_name);
+                    widgets::hint(ui, &name);
+                });
+            });
         });
-        if clicked
+        if choose
             && let Some(path) = rfd::FileDialog::new()
                 .add_filter("Keeper OS patch", &["gz"])
                 .pick_file()
         {
             self.patch = Some(path);
         }
-        if self.patch.is_some()
-            && Btn::new("Remove the patch")
-                .small()
-                .enabled(!locked)
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            let button = Btn::new("Build the image\u{2026}").primary().small();
+            if button
+                .enabled(!locked && !self.importing)
                 .show(ui)
                 .clicked()
-        {
-            self.patch = None;
-        }
-        widgets::hint(
-            ui,
-            "Requires 30 GB of free space and takes 15 to 40 minutes.",
-        );
-        let button = Btn::new("Build the image\u{2026}").small();
-        if button.enabled(!locked).show(ui).clicked()
-            && let Some(out) = choose_base_to_save()
-        {
-            self.build(out, ui.ctx().clone());
-        }
+                && let Some(out) = choose_base_to_save()
+            {
+                self.build(out, ui.ctx().clone());
+            }
+            widgets::hint(ui, "Needs 30 GB free and 15 to 40 minutes.");
+        });
     }
 
     fn build(&mut self, out: PathBuf, ctx: Context) {
@@ -594,6 +664,7 @@ impl Screen {
 
     fn download(&mut self, id: String, out: PathBuf, ctx: Context) {
         self.start();
+        self.downloading = Some(id.clone());
         let cancel = self.stoppable(&out);
         let sender = self.sender.clone();
         thread::spawn(move || {
@@ -641,6 +712,24 @@ impl Screen {
 impl Screen {
     pub(super) fn sample_hub(&mut self, images: Vec<HubImage>) {
         self.hub = Some(images);
+    }
+
+    /// A download of the Hub image `id` that is `done` of `total` bytes along.
+    pub(super) fn sample_download(&mut self, id: &str, done: u64, total: u64) {
+        self.importing = true;
+        self.downloading = Some(id.to_owned());
+        self.cancel = Some(Arc::new(AtomicBool::new(false)));
+        let progress = Progress {
+            phase: "downloading",
+            done,
+            total,
+            checked: 0,
+        };
+        self.bar.update(progress, Instant::now());
+    }
+
+    pub(super) fn sample_apps(&mut self, apps: &[(&str, &str, &str)], chosen: &[&str]) {
+        self.picker.sample(apps, chosen);
     }
 
     pub(super) fn sample_adopt(&mut self, path: PathBuf) {

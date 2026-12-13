@@ -12,9 +12,10 @@ use crate::contest::forms::{self, Typed};
 use crate::contest::hub_profiles::{Outcome, Panel};
 use crate::contest::preview::{self, Asked, Picture};
 use crate::folder::Local;
+use crate::kit;
 use crate::state::AppState;
 use crate::theme::tokens;
-use crate::widgets::{self, Btn, Tone};
+use crate::widgets::{Btn, Tone};
 
 mod pages;
 
@@ -305,6 +306,14 @@ impl Screen {
             .then(|| "Please wait until the Hub request has finished.".to_owned());
     }
 
+    /// The Hub's answers as the pictures of the window show them, without asking it.
+    #[cfg(test)]
+    pub fn sample_hub(&mut self, email: &str, contests: Vec<ck_admin_core::HubContest>) {
+        self.listed_for = Some(email.to_owned());
+        self.hub_profiles = Some(Vec::new());
+        self.hub_contests = Some(contests);
+    }
+
     fn take(&mut self, ctx: &egui::Context, outcome: Outcome, state: &mut AppState) {
         match outcome {
             Outcome::Listed(profiles) => {
@@ -472,13 +481,18 @@ impl Screen {
 
     /// The card with the wallpaper, the welcome text and the bookmarks.
     pub(super) fn desktop(&mut self, ui: &mut Ui, state: &mut AppState) {
-        ui.spacing_mut().item_spacing.y = tokens(ui.ctx()).s.gap;
-        widgets::title(ui, "Desktop");
         let Some(profile) = &mut state.profile else {
             return;
         };
-        let name = profile.settings.branding.wallpaper.as_deref();
-        match preview::picker(ui, &self.picture, name, &self.wallpaper_failure) {
+        let name = profile.settings.branding.wallpaper.clone();
+        let mut asked = None;
+        kit::section_label(ui, "Desktop");
+        kit::group(ui, |ui| {
+            asked = preview::picker(ui, &self.picture, name.as_deref(), &self.wallpaper_failure);
+            kit::separator(ui);
+            forms::welcome_text(ui, &mut profile.settings);
+        });
+        match asked {
             Some(Asked::Remove) => profile.settings.branding.wallpaper = None,
             Some(Asked::Choose) => {
                 self.wallpaper_failure.clear();
@@ -492,7 +506,7 @@ impl Screen {
             None => {}
         }
         if let Some(profile) = &mut state.profile {
-            forms::welcome_and_bookmarks(ui, &mut profile.settings);
+            forms::bookmarks(ui, &mut profile.settings);
         }
     }
 

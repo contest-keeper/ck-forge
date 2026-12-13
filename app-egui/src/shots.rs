@@ -76,6 +76,93 @@ pub fn wheel(harness: &mut Harness<'_>, scroll: f32) {
     harness.run_steps(60);
 }
 
+/// The Hub's files as the pictures show them.
+fn sample_docs() -> Vec<ck_admin_core::LibraryDoc> {
+    let doc = |id: &str, name: &str, file: &str, size: u64, languages: &[&str], text: &str| {
+        ck_admin_core::LibraryDoc {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            filename: file.to_owned(),
+            size,
+            languages: languages.iter().map(|l| (*l).to_owned()).collect(),
+            description: (!text.is_empty()).then(|| text.to_owned()),
+        }
+    };
+    vec![
+        doc(
+            "start",
+            "Start here: Keeper OS",
+            "start.html",
+            2000,
+            &[],
+            "Open files, the terminal, saving, submitting.",
+        ),
+        doc(
+            "cpp",
+            "C++",
+            "cpp.pdf",
+            1000,
+            &["C++"],
+            "Edit, compile with g++, run with input.",
+        ),
+        doc(
+            "python",
+            "Python",
+            "python.pdf",
+            1000,
+            &["Python"],
+            "Edit, run with python3, read input.",
+        ),
+        doc("java", "Java", "java.txt", 1000, &["Java"], ""),
+        doc(
+            "rules",
+            "rules.pdf",
+            "rules.pdf",
+            212_000,
+            &[],
+            "Uploaded for ONI 2026.",
+        ),
+        doc(
+            "tools",
+            "Offline tools",
+            "tools.tar.zst",
+            4_000_000,
+            &[],
+            "",
+        ),
+    ]
+}
+
+/// A window that is signed in, with the Hub's files and the picks of `contest` as the Hub answered.
+pub fn signed_in(forge: &mut Forge, contest: &str) {
+    let email = "admin@example.org";
+    forge.hub.state = crate::side::hub_sign_in::State::SignedIn(email.to_owned());
+    forge.state.hub_email = Some(email.to_owned());
+    if let Some(profile) = &mut forge.state.profile {
+        contest.clone_into(&mut profile.settings.contest.name);
+    }
+    forge
+        .files
+        .sample(email, contest, sample_docs(), &["start", "cpp", "rules"]);
+    let round = ck_admin_core::HubRound {
+        judge: "codeforces".to_owned(),
+        round_id: 1985,
+    };
+    let finals = ck_admin_core::HubContest {
+        name: "ONI 2026 \u{b7} Finals".to_owned(),
+        rounds: vec![round],
+        admin_password: None,
+        starts_at: None,
+        ends_at: None,
+        notice_language: None,
+    };
+    forge.contest.sample_hub(email, vec![finals]);
+    if let Some(profile) = &mut forge.state.profile {
+        profile.settings.contest.platform = ck_protocol::Platform::Codeforces;
+        profile.settings.contest.contest_id = "1985".to_owned();
+    }
+}
+
 /// The pages of the redesign, one picture each: `CK_SHOTS_DIR=<folder> cargo test shots_of_the_pages -- --ignored`
 #[test]
 #[ignore = "writes pictures; needs CK_SHOTS_DIR and a graphics adapter"]
@@ -109,6 +196,7 @@ fn shots_of_the_pages() {
         ("settings", SETTINGS),
     ];
     for (name, tab) in [
+        ("general", Tab::General),
         ("branding", Tab::Branding),
         ("network", Tab::Network),
         ("recording", Tab::Recording),
@@ -118,11 +206,26 @@ fn shots_of_the_pages() {
             forge.state = crate::state::AppState::load(Some(data.path().to_owned()));
             forge.step = EDIT;
             forge.tab = tab;
+            signed_in(forge, "ONI 2026 \u{b7} Finals");
+            if let Some(profile) = &mut forge.state.profile {
+                profile.settings.wifi = Some(ck_protocol::Wifi {
+                    ssid: "ONI-Contest".to_owned(),
+                    password: None,
+                    security: None,
+                    hidden: false,
+                });
+            }
         });
     }
+    capture("page-settings-advanced", 0.0, |forge| {
+        forge.state = crate::state::AppState::load(Some(data.path().to_owned()));
+        forge.step = SETTINGS;
+        forge.settings_advanced = true;
+        signed_in(forge, "");
+    });
     capture("page-upgrade", 0.0, |forge| {
         forge.state = crate::state::AppState::load(Some(data.path().to_owned()));
-        forge.hub.state = crate::side::hub_sign_in::State::SignedIn("admin@example.org".to_owned());
+        signed_in(forge, "");
         let mut banner = crate::side::update_prompt::Banner::offering(false);
         banner.later();
         forge.update = banner;
@@ -132,8 +235,7 @@ fn shots_of_the_pages() {
         |forge| {
             forge.state = crate::state::AppState::load(Some(data.path().to_owned()));
             forge.step = PROFILE;
-            forge.hub.state =
-                crate::side::hub_sign_in::State::SignedIn("admin@example.org".to_owned());
+            signed_in(forge, "");
         },
         |harness| {
             use eframe::egui::accesskit::Role;
@@ -148,8 +250,7 @@ fn shots_of_the_pages() {
         capture(&format!("page-{name}"), 0.0, |forge| {
             forge.state = crate::state::AppState::load(Some(data.path().to_owned()));
             forge.step = step;
-            forge.hub.state =
-                crate::side::hub_sign_in::State::SignedIn("admin@example.org".to_owned());
+            signed_in(forge, "ONI 2026 \u{b7} Finals");
         });
     }
 }

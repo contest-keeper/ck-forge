@@ -31,6 +31,7 @@ pub enum Icon {
     Gear,
     ChevronRight,
     ChevronDown,
+    Close,
 }
 
 /// Paints an icon about 14 points across, centred on `c`, as a few strokes.
@@ -58,6 +59,10 @@ pub fn paint_icon(painter: &egui::Painter, icon: Icon, c: Pos2, color: Color32) 
                 stroke,
             ));
             poly(&[v(3.0, -6.5), v(5.8, -3.2), v(2.0, -2.4)], false);
+        }
+        Icon::Close => {
+            line(v(-4.5, -4.5), v(4.5, 4.5));
+            line(v(-4.5, 4.5), v(4.5, -4.5));
         }
         Icon::Plus => {
             line(v(-5.5, 0.0), v(5.5, 0.0));
@@ -239,6 +244,28 @@ pub fn section_label(ui: &mut Ui, text: &str) {
                 .font(font(Weight::Semibold, t.s.hint))
                 .color(t.c.muted),
         );
+    });
+}
+
+/// `section_label` with a note at the right edge.
+pub fn section_label_note(ui: &mut Ui, text: &str, note: &str) {
+    let t = tokens(ui.ctx());
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        ui.add_space(2.0);
+        ui.label(
+            egui::RichText::new(text)
+                .font(font(Weight::Semibold, t.s.hint))
+                .color(t.c.muted),
+        );
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.add_space(2.0);
+            ui.label(
+                egui::RichText::new(note)
+                    .font(font(Weight::Regular, t.s.hint))
+                    .color(t.c.muted),
+            );
+        });
     });
 }
 
@@ -475,6 +502,17 @@ pub fn form_row<R>(
     hint: &str,
     control: impl FnOnce(&mut Ui, egui::Id) -> R,
 ) -> R {
+    form_row_error(ui, label, hint, None, control)
+}
+
+/// `form_row`, where a problem with the value replaces the hint, in red.
+pub fn form_row_error<R>(
+    ui: &mut Ui,
+    label: &str,
+    hint: &str,
+    error: Option<&str>,
+    control: impl FnOnce(&mut Ui, egui::Id) -> R,
+) -> R {
     let t = tokens(ui.ctx());
     let label_id = ui.next_auto_id().with("form-label");
     let width = ui.available_width();
@@ -482,28 +520,113 @@ pub fn form_row<R>(
         .inner_margin(egui::Margin::symmetric(12, 6))
         .show(ui, |ui| {
             ui.set_width(width - 24.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_top(|ui| {
                 let left = ((width - 24.0) * 0.42).min(330.0);
-                ui.allocate_ui_with_layout(vec2(left, 0.0), Layout::top_down(Align::Min), |ui| {
-                    ui.set_width(left);
-                    ui.spacing_mut().item_spacing.y = 1.0;
-                    let galley =
-                        widgets::paragraph(ui, label, Weight::Semibold, t.s.rem, t.c.text, 1.25);
-                    let _ = galley;
-                    if !hint.is_empty() {
-                        widgets::paragraph(ui, hint, Weight::Regular, t.s.hint, t.c.muted, 1.25);
-                    }
-                });
-                ui.allocate_ui_with_layout(
-                    vec2(ui.available_width(), 0.0),
-                    Layout::left_to_right(Align::Center),
-                    |ui| control(ui, label_id),
-                )
-                .inner
+                let top = ui.cursor().min;
+                let label_box = ui.allocate_ui_with_layout(
+                    vec2(left, 0.0),
+                    Layout::top_down(Align::Min),
+                    |ui| {
+                        ui.set_width(left);
+                        ui.spacing_mut().item_spacing.y = 1.0;
+                        let galley = widgets::paragraph(
+                            ui,
+                            label,
+                            Weight::Semibold,
+                            t.s.rem,
+                            t.c.text,
+                            1.25,
+                        );
+                        let _ = galley;
+                        if let Some(error) = error {
+                            widgets::paragraph(
+                                ui,
+                                error,
+                                Weight::Semibold,
+                                t.s.hint,
+                                t.c.danger_text,
+                                1.25,
+                            );
+                        } else if !hint.is_empty() {
+                            widgets::paragraph(
+                                ui,
+                                hint,
+                                Weight::Regular,
+                                t.s.hint,
+                                t.c.muted,
+                                1.25,
+                            );
+                        }
+                    },
+                );
+                // The control sits in a box as high as the label: without a fixed box a layout
+                // that centres or right-aligns takes all the height there is.
+                let height = label_box.response.rect.height().max(t.s.input);
+                let room = Rect::from_min_size(
+                    pos2(top.x + left + ui.spacing().item_spacing.x, top.y),
+                    vec2(ui.available_width(), height),
+                );
+                let builder = egui::UiBuilder::new()
+                    .max_rect(room)
+                    .layout(Layout::left_to_right(Align::Center));
+                ui.scope_builder(builder, |ui| control(ui, label_id)).inner
             })
             .inner
         })
         .inner
+}
+
+/// A row that opens to show more: a chevron, the title, a note at the right edge.
+pub fn disclosure_row(ui: &mut Ui, id: &str, title: &str, note: &str, body: impl FnOnce(&mut Ui)) {
+    let t = tokens(ui.ctx());
+    let key = ui.make_persistent_id(id);
+    let open = ui.data(|data| data.get_temp::<bool>(key)).unwrap_or(false);
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
+    response.widget_info(|| WidgetInfo::selected(Role::Button, true, open, title));
+    if response.hovered() {
+        ui.painter().rect_filled(rect, t.s.radius, t.c.soft);
+    }
+    paint_icon(
+        ui.painter(),
+        if open {
+            Icon::ChevronDown
+        } else {
+            Icon::ChevronRight
+        },
+        pos2(rect.left() + 20.0, rect.center().y),
+        t.c.muted,
+    );
+    ui.painter().text(
+        pos2(rect.left() + 40.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        title,
+        font(Weight::Semibold, t.s.rem),
+        t.c.text,
+    );
+    ui.painter().text(
+        pos2(rect.right() - 12.0, rect.center().y),
+        egui::Align2::RIGHT_CENTER,
+        note,
+        font(Weight::Regular, t.s.hint),
+        t.c.muted,
+    );
+    if response.clicked() {
+        ui.data_mut(|data| data.insert_temp(key, !open));
+    }
+    if open {
+        Frame::new()
+            .inner_margin(egui::Margin {
+                left: 40,
+                right: 12,
+                top: 0,
+                bottom: 8,
+            })
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                body(ui);
+            });
+    }
+    response.on_hover_cursor(CursorIcon::PointingHand);
 }
 
 /// An on/off switch.

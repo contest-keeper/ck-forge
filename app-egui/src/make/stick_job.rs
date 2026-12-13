@@ -352,7 +352,10 @@ fn keep_wifi_password_in_hub(session: Option<&HubSession>, profile: &mut Profile
         profile.hub_id.as_deref(),
         profile.settings.wifi.as_ref(),
     ) {
-        (Some(session), Some(id), Some(wifi)) => {
+        // An open network gets no password, whatever the Hub still holds from before.
+        (Some(session), Some(id), Some(wifi))
+            if wifi.security != Some(ck_protocol::WifiSecurity::Open) =>
+        {
             sync_wifi_password(HUB_URL, session, id, &wifi.ssid, None)
         }
         _ => Ok(None),

@@ -320,6 +320,7 @@ impl Forge {
         });
         ui.data_mut(|d| d.insert_temp(open_id, open));
         self.sign_out_question(ui.ctx());
+        self.hub.dialog(ui.ctx());
     }
 
     /// One stray press must not end the session: ask first.
@@ -385,6 +386,20 @@ impl Forge {
                     .color(t.c.text),
             );
         };
+        if matches!(self.step, MAKE | IMAGES) && self.make.is_building() {
+            if kit::icon_button(ui, Icon::Back, "Back to the images").clicked() {
+                self.make.open_build();
+            }
+            title(ui, &format!("{} \u{b7} Build here", STEPS[self.step].title));
+            return;
+        }
+        if self.step == SETTINGS && self.settings_advanced {
+            if kit::icon_button(ui, Icon::Back, "Back to the settings").clicked() {
+                self.settings_advanced = false;
+            }
+            title(ui, "Settings \u{b7} Advanced");
+            return;
+        }
         if self.step != EDIT {
             title(ui, STEPS[self.step].title);
             return;
@@ -434,6 +449,7 @@ impl Forge {
                 }
             }
             EDIT => self.contest.editor_tools(ui, &mut self.state),
+            MAKE | IMAGES if self.make.is_building() => {}
             MAKE | IMAGES => {
                 let signed = self.state.hub_email.is_some();
                 let items = [
@@ -524,6 +540,10 @@ impl Forge {
 
     /// The settings page: the account, the look, updates and the rest.
     pub(super) fn settings_page(&mut self, ui: &mut Ui, t: &Tokens) {
+        if self.settings_advanced {
+            self.settings_advanced_page(ui);
+            return;
+        }
         kit::section_label(ui, "Hub account");
         let account = self.hub.account();
         kit::group(ui, |ui| {
@@ -622,19 +642,16 @@ impl Forge {
         });
         kit::section_label(ui, "More");
         kit::group(ui, |ui| {
-            let mut dev = self.state.dev_tools();
-            kit::form_row(
-                ui,
-                "Developer tools",
-                "Write into a file and to virtual disks, for testing.",
-                |ui, _| {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if kit::switch(ui, &mut dev, "Developer tools").changed() {
-                            self.state.set_dev_tools(dev);
-                        }
-                    });
-                },
-            );
+            let (title, hint) = ("Advanced", "Developer tools, Forge folder, log file");
+            let open = kit::form_row(ui, title, hint, |ui, _| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    Btn::new("Open").small().show(ui).clicked()
+                })
+                .inner
+            });
+            if open {
+                self.settings_advanced = true;
+            }
             kit::separator(ui);
             let version = format!("Keeper Forge {}", crate::update::VERSION);
             kit::form_row(
@@ -645,5 +662,114 @@ impl Forge {
             );
         });
         let _ = t;
+    }
+}
+
+impl Forge {
+    /// The page "Settings · Advanced": developer tools, where Forge keeps its files, and the reset.
+    fn settings_advanced_page(&mut self, ui: &mut Ui) {
+        kit::section_label(ui, "Developer tools");
+        kit::group(ui, |ui| {
+            let mut dev = self.state.dev_tools();
+            kit::form_row(
+                ui,
+                "Developer tools",
+                "Write into a file, and show virtual disks (Sticks step).",
+                |ui, _| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if kit::switch(ui, &mut dev, "Developer tools").changed() {
+                            self.state.set_dev_tools(dev);
+                        }
+                    });
+                },
+            );
+        });
+        kit::section_label(ui, "Files on this computer");
+        kit::group(ui, |ui| {
+            let folder = self.state.data().map(std::path::Path::to_path_buf);
+            let shown = folder.as_deref().map_or_else(
+                || "Not available".to_owned(),
+                |path| path.display().to_string(),
+            );
+            kit::form_row(
+                ui,
+                "Forge folder",
+                "Profiles, wallpapers and window.json.",
+                |ui, _| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if let Some(folder) = &folder
+                            && kit::icon_button(ui, Icon::Folder, "Show in folder").clicked()
+                        {
+                            let _ = open::that(folder);
+                        }
+                        widgets::mono(ui, &shown);
+                    });
+                },
+            );
+            kit::separator(ui);
+            let log = crate::log::path();
+            let name = log
+                .file_name()
+                .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+            kit::form_row(
+                ui,
+                "Log file",
+                "One line per step; never holds passwords. Send it when asked.",
+                |ui, _| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if Btn::new("Show in folder").small().show(ui).clicked() {
+                            let _ = open::that(log.parent().unwrap_or(&log));
+                        }
+                        widgets::mono(ui, &name);
+                    });
+                },
+            );
+            kit::separator(ui);
+            let image = self.state.base_path().map(crate::make::format::file_name);
+            kit::form_row(
+                ui,
+                "Remembered base image",
+                "Used for the next stick until you choose another.",
+                |ui, _| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if image.is_some() && Btn::new("Forget").small().show(ui).clicked() {
+                            self.state.set_base_path(None);
+                        }
+                        widgets::mono(ui, image.as_deref().unwrap_or("None"));
+                    });
+                },
+            );
+        });
+        kit::section_label(ui, "Reset");
+        kit::group(ui, |ui| {
+            let asking = ui.make_persistent_id("reset-window-ask");
+            let mut ask = ui.data(|d| d.get_temp::<bool>(asking)).unwrap_or(false);
+            kit::form_row(
+                ui,
+                "Appearance and choices",
+                "Theme, mode, developer tools and the remembered image. Profiles are not touched.",
+                |ui, _| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        // Asked first: the choices are lost for good.
+                        if ask {
+                            if Btn::new("Cancel").small().show(ui).clicked() {
+                                ask = false;
+                            }
+                            if Btn::new("Reset").small().danger().show(ui).clicked() {
+                                self.state.reset_window();
+                                ask = false;
+                            }
+                        } else if Btn::new("Reset window settings\u{2026}")
+                            .small()
+                            .show(ui)
+                            .clicked()
+                        {
+                            ask = true;
+                        }
+                    });
+                },
+            );
+            ui.data_mut(|d| d.insert_temp(asking, ask));
+        });
     }
 }

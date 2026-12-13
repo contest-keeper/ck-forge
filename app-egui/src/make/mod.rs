@@ -127,6 +127,11 @@ impl Page {
         self.images.open_build();
     }
 
+    /// Whether the page shows the build of an image.
+    pub fn is_building(&self) -> bool {
+        self.images.is_building()
+    }
+
     pub fn pick_image_file(&mut self, ctx: &Context) {
         self.images.pick_file(ctx);
     }
@@ -273,7 +278,7 @@ impl Page {
             );
             return;
         }
-        widgets::card(ui, |ui| self.sticks.show(ui, self.locked()));
+        self.sticks.show(ui, self.locked());
     }
 }
 
@@ -297,6 +302,7 @@ mod tests {
 
     #[test]
     #[ignore = "writes pictures; needs CK_SHOTS_DIR and a graphics adapter"]
+    #[allow(clippy::too_many_lines)]
     fn shots_of_make() {
         use ck_admin_core::{HubImage, HubStick};
 
@@ -329,12 +335,58 @@ mod tests {
         };
         capture("make-image", 0.0, |forge| {
             setup(forge, MAKE);
-            forge.state.hub_email = Some("admin@example.org".to_owned());
+            crate::shots::signed_in(forge, "");
+            forge.make.email.clone_from(&forge.state.hub_email);
             forge.make.images.sample_hub(vec![hub_image()]);
+        });
+        capture("make-image-download", 0.0, |forge| {
+            setup(forge, MAKE);
+            crate::shots::signed_in(forge, "");
+            forge.make.email.clone_from(&forge.state.hub_email);
+            forge.make.images.sample_hub(vec![hub_image()]);
+            forge
+                .make
+                .images
+                .sample_download("i1", 1_344_000_000, 3_200_000_000);
+        });
+        capture("make-retire", 0.0, |forge| {
+            let stick = |id: &str, team: &str, number: u32, writes: u32| -> HubStick {
+                serde_json::from_str(&format!(
+                    r#"{{"stick_id":"{id}","team":"{team}","site":"Hall A","machine_number":{number},
+                        "hardware":{{"id":"0a0b0c0d","write_count":{writes}}}}}"#
+                ))
+                .expect("stick")
+            };
+            setup(forge, crate::app::RETIRE);
+            crate::shots::signed_in(forge, "");
+            forge.make.email.clone_from(&forge.state.hub_email);
+            let sticks = &mut forge.make.sticks;
+            sticks.previous = vec![stick("03c9f556", "Team Alpha", 7, 2)];
+            sticks.others = Some(vec![
+                stick("03c9f556", "Team Alpha", 7, 2),
+                stick("a41be0d2", "Team Beta", 2, 1),
+                stick("77d0c19b", "Team Gamma", 4, 1),
+            ]);
+            sticks.asking = Some("03c9f556".to_owned());
         });
         capture("make-image-build", 0.0, |forge| {
             setup(forge, IMAGES);
+            crate::shots::signed_in(forge, "");
+            forge.make.email.clone_from(&forge.state.hub_email);
+            forge.make.images.sample_hub(vec![hub_image()]);
             forge.make.images.open_build();
+            forge.make.images.sample_apps(
+                &[
+                    ("geany", "Geany", "Small text editor and IDE"),
+                    ("codeblocks", "Code::Blocks", "C and C++ IDE"),
+                    (
+                        "idle-python3.12",
+                        "Python 3 IDLE",
+                        "Python shell and editor",
+                    ),
+                ],
+                &["geany", "idle-python3.12", "htop"],
+            );
         });
         let stick: HubStick = serde_json::from_str(
             r#"{"stick_id":"03c9f556","team":"Team Alpha","site":"Hall A","machine_number":7,

@@ -4,11 +4,12 @@
 use eframe::egui::{self, Align, Layout, Rect, Sense, Stroke, Ui, vec2};
 
 use super::{Entry, PendingDiscard, RowAction, Screen, checked, is_open, merged, summary};
-use crate::contest::{Ask, Tab, forms};
+use crate::contest::{Ask, Library, Tab, forms};
 use crate::kit::{self, Icon, ListRow, Pick};
 use crate::state::AppState;
 use crate::theme::{Weight, font, tokens};
 use crate::widgets::{self, Btn, Tone};
+use ck_admin_core::HUB_URL;
 
 /// Rows of the list shown before "+n more".
 const SHOWN: usize = 4;
@@ -284,7 +285,13 @@ impl Screen {
     }
 
     /// The editor: the tabs at the left, the form of the chosen tab at the right.
-    pub fn show_editor(&mut self, ui: &mut Ui, state: &mut AppState, tab: &mut Tab) -> Option<Ask> {
+    pub fn show_editor(
+        &mut self,
+        ui: &mut Ui,
+        state: &mut AppState,
+        tab: &mut Tab,
+        library: &mut Library,
+    ) -> Option<Ask> {
         if self.hub.busy() {
             ui.disable();
         }
@@ -313,7 +320,7 @@ impl Screen {
             ui.allocate_ui_with_layout(vec2(rest, 0.0), Layout::top_down(Align::Min), |ui| {
                 ui.set_width(rest);
                 ui.spacing_mut().item_spacing.y = tokens(ui.ctx()).s.gap;
-                self.tab_page(ui, state, *tab);
+                self.tab_page(ui, state, *tab, library);
             });
         });
         if self.delete_question(ui.ctx(), state) {
@@ -322,7 +329,7 @@ impl Screen {
         ask
     }
 
-    fn tab_page(&mut self, ui: &mut Ui, state: &mut AppState, tab: Tab) {
+    fn tab_page(&mut self, ui: &mut Ui, state: &mut AppState, tab: Tab, library: &mut Library) {
         let Some(profile) = &state.profile else {
             return;
         };
@@ -330,6 +337,7 @@ impl Screen {
         widgets::messages(ui, &problems, &warnings);
         match tab {
             Tab::General => {
+                let stored = self.stored_text(state);
                 if let Some(profile) = &mut state.profile {
                     forms::contest(
                         ui,
@@ -338,11 +346,11 @@ impl Screen {
                         self.hub_contests.as_deref(),
                         // Signed in and the Hub is answering: the list is on its way.
                         state.hub_email.is_some() && self.hub_contests.is_none() && self.hub.busy(),
+                        Some(&stored),
                     );
-                    forms::identity_card(ui, &mut profile.settings);
                 }
             }
-            Tab::Branding => widgets::card(ui, |ui| self.desktop(ui, state)),
+            Tab::Branding => self.desktop(ui, state),
             Tab::Network => {
                 if let Some(profile) = &mut state.profile {
                     forms::connectivity(ui, &mut profile.settings, &mut self.typed);
@@ -354,10 +362,30 @@ impl Screen {
                 }
             }
             Tab::Advanced => {
-                widgets::card(ui, |ui| self.files.show(ui, state));
-                self.other_places(ui, state);
+                if let Some(profile) = &mut state.profile {
+                    forms::stick_identity(ui, &mut profile.settings);
+                }
+                self.files.show(ui, state);
+                library.picker(ui, state, &ui.ctx().clone());
+                if let Some(profile) = &state.profile {
+                    let settings = profile.settings.clone();
+                    forms::more(ui, &settings, HUB_URL, |ui| self.other_places(ui, state));
+                }
             }
         }
+    }
+
+    /// Where the open profile is kept, and the contests that start from it.
+    fn stored_text(&self, state: &AppState) -> String {
+        let entries = merged(&self.local, self.hub_profiles.as_deref());
+        let Some(entry) = entries.into_iter().find(|entry| is_open(state, entry)) else {
+            return "Not saved yet".to_owned();
+        };
+        let mut text = kept_text(&entry).to_owned();
+        if !entry.default_for.is_empty() {
+            text = format!("{text} \u{b7} default for {}", entry.default_for.join(", "));
+        }
+        text
     }
 
     /// Check profile, Save and the file actions, from the right edge in.
