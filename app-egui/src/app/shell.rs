@@ -1,0 +1,649 @@
+//! The Modern shell: the sidebar with its three groups and the account card, the title bar with the
+//! tools of the page, the foot with Back and Continue, and the settings page.
+
+// The sidebar, the settings and the tools are long lists of rows.
+#![allow(clippy::too_many_lines)]
+
+use eframe::egui::{
+    self, Align, Align2, Frame, Layout, Margin, Panel, Rect, Role, Sense, Stroke, Ui, WidgetInfo,
+    pos2, vec2,
+};
+
+use super::{
+    ADD, EDIT, FILES, Forge, IMAGES, MAKE, PROFILE, PROFILES, RETIRE, SETTINGS, STEPS, STICKS,
+    WRITE,
+};
+use crate::contest::{Ask, Tab};
+use crate::kit::{self, Icon};
+use crate::theme::{Mode, Theme, Tokens, Weight, font};
+use crate::widgets::{self, Btn};
+
+const SIDEBAR_MODERN: f32 = 210.0;
+
+/// What a sidebar row shows at its left.
+enum Lead {
+    Number(usize, bool),
+    Icon(Icon),
+}
+
+fn nav_row(
+    ui: &mut Ui,
+    t: &Tokens,
+    lead: &Lead,
+    text: &str,
+    count: Option<usize>,
+    on: bool,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
+    response.widget_info(|| WidgetInfo::selected(Role::Button, true, on, text));
+    if on {
+        ui.painter().rect_filled(rect, t.s.radius, t.c.accent_soft);
+    } else if response.hovered() {
+        ui.painter().rect_filled(rect, t.s.radius, t.c.soft);
+    }
+    let centre = pos2(rect.left() + 17.0, rect.center().y);
+    let ink = if on { t.c.selected_text } else { t.c.text };
+    match lead {
+        Lead::Number(number, done) => {
+            let fill = if on { t.c.accent } else { t.c.pushed };
+            ui.painter().circle_filled(centre, 9.0, fill);
+            let mark = if on { t.c.accent_text } else { t.c.muted };
+            if *done && !on {
+                ui.painter().circle_filled(centre, 9.0, t.c.ok_bg);
+                kit::paint_icon(ui.painter(), Icon::Check, centre, t.c.ok);
+            } else if *done {
+                kit::paint_icon(ui.painter(), Icon::Check, centre, mark);
+            } else {
+                ui.painter().text(
+                    centre,
+                    Align2::CENTER_CENTER,
+                    number + 1,
+                    font(Weight::Semibold, 11.0),
+                    mark,
+                );
+            }
+        }
+        Lead::Icon(icon) => kit::paint_icon(
+            ui.painter(),
+            *icon,
+            centre,
+            if on { t.c.accent } else { t.c.muted },
+        ),
+    }
+    ui.painter().text(
+        pos2(rect.left() + 34.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        text,
+        font(Weight::Semibold, t.s.rem),
+        ink,
+    );
+    if let Some(count) = count {
+        ui.painter().text(
+            pos2(rect.right() - 10.0, rect.center().y),
+            Align2::RIGHT_CENTER,
+            count,
+            font(Weight::Regular, t.s.hint),
+            t.c.muted,
+        );
+    }
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            rect,
+            t.s.radius,
+            Stroke::new(2.0, t.c.accent),
+            egui::StrokeKind::Inside,
+        );
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn group_label(ui: &mut Ui, t: &Tokens, text: &str, first: bool) {
+    ui.add_space(if first { 2.0 } else { 12.0 });
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 18.0), Sense::hover());
+    ui.painter().text(
+        pos2(rect.left() + 8.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        text,
+        font(Weight::Semibold, t.s.hint),
+        t.c.muted,
+    );
+}
+
+impl Forge {
+    /// The plus of the profile pages: a new profile, in the editor.
+    pub(super) fn new_profile(&mut self, ctx: &egui::Context) {
+        if self.contest.start_new(&mut self.state) {
+            self.open_editor(ctx);
+        }
+    }
+
+    pub(super) fn open_editor(&mut self, ctx: &egui::Context) {
+        if self.step != EDIT {
+            self.edit_from = self.step;
+        }
+        self.tab = Tab::General;
+        self.go(EDIT, ctx);
+    }
+
+    /// What a profile page asked for.
+    pub(super) fn after_pick(&mut self, ask: Option<Ask>, ctx: &egui::Context) {
+        match ask {
+            Some(Ask::Edit) => self.open_editor(ctx),
+            // The profile is gone: leaving must not save what is left of it.
+            Some(Ask::Leave) => self.step = self.edit_from,
+            None => {}
+        }
+    }
+
+    pub(super) fn sidebar_modern(&mut self, ui: &mut Ui, t: &Tokens) {
+        let shown = Panel::left("side")
+            .exact_size(SIDEBAR_MODERN)
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(
+                Frame::new()
+                    .fill(t.c.side_bg)
+                    .inner_margin(Margin::symmetric(6, 10)),
+            )
+            .show(ui, |ui| {
+                Panel::bottom("side-foot")
+                    .resizable(false)
+                    .show_separator_line(false)
+                    .frame(Frame::new().inner_margin(Margin::symmetric(0, 2)))
+                    .show(ui, |ui| self.account_card(ui, t));
+                ui.spacing_mut().item_spacing.y = 1.0;
+                let saved = self.state.profile_path.is_some();
+                let done = [
+                    saved,
+                    self.state.base_path().is_some(),
+                    self.step == WRITE,
+                    self.state.written,
+                ];
+                group_label(ui, t, "Make a stick", true);
+                for (at, done) in done.into_iter().enumerate() {
+                    let done = done && self.step != at;
+                    let row = nav_row(
+                        ui,
+                        t,
+                        &Lead::Number(at, done),
+                        STEPS[at].title,
+                        None,
+                        self.step == at,
+                    );
+                    if row.clicked() {
+                        self.go(at, ui.ctx());
+                    }
+                }
+                group_label(ui, t, "Library", false);
+                let counts = [self.contest.count(), None, self.files.count()];
+                let library = [
+                    (PROFILES, Icon::Document),
+                    (IMAGES, Icon::Disc),
+                    (FILES, Icon::Document),
+                ];
+                for ((at, icon), count) in library.into_iter().zip(counts) {
+                    let on = self.step == at
+                        || (at == PROFILES && self.step == EDIT && self.edit_from == PROFILES);
+                    if nav_row(ui, t, &Lead::Icon(icon), STEPS[at].title, count, on).clicked() {
+                        self.go(at, ui.ctx());
+                    }
+                }
+                group_label(ui, t, "Other", false);
+                for (at, icon, text) in [
+                    (ADD, Icon::Plus, "Add sticks to Hub\u{2026}"),
+                    (RETIRE, Icon::Trash, "Retire old sticks\u{2026}"),
+                ] {
+                    if nav_row(ui, t, &Lead::Icon(icon), text, None, self.step == at).clicked() {
+                        self.go(at, ui.ctx());
+                    }
+                }
+            });
+        let rect = shown.response.rect;
+        ui.painter().rect_filled(
+            Rect::from_min_size(
+                pos2(rect.right() - 1.0, rect.top()),
+                vec2(1.0, rect.height()),
+            ),
+            0.0,
+            t.c.line,
+        );
+    }
+
+    /// The Upgrade button, and the account card that expands into Settings and Sign out.
+    fn account_card(&mut self, ui: &mut Ui, t: &Tokens) {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 4.0;
+        self.hub.activity(ui);
+        if let Some(version) = self.update.waiting_version().map(str::to_owned) {
+            let label = format!("Upgrade to {version}");
+            if Btn::new(&label).primary().full_width().show(ui).clicked() {
+                self.update.reopen();
+            }
+            ui.vertical_centered(|ui| widgets::hint(ui, "New version available"));
+        }
+        let account = self.hub.account();
+        let open_id = egui::Id::unique("account-open");
+        let mut open = ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
+        let frame = Frame::new()
+            .fill(t.c.panel)
+            .stroke(Stroke::new(1.0, if open { t.c.text } else { t.c.line }))
+            .corner_radius(t.s.radius_lg)
+            .inner_margin(Margin::symmetric(4, 4));
+        frame.show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            if open {
+                if self.step == SETTINGS {
+                    ui.painter().rect_filled(
+                        ui.available_rect_before_wrap(),
+                        0.0,
+                        egui::Color32::TRANSPARENT,
+                    );
+                }
+                if nav_row(
+                    ui,
+                    t,
+                    &Lead::Icon(Icon::Gear),
+                    "Settings",
+                    None,
+                    self.step == SETTINGS,
+                )
+                .clicked()
+                {
+                    self.go(SETTINGS, ui.ctx());
+                }
+                if account.signed_in {
+                    if nav_row(ui, t, &Lead::Icon(Icon::SignOut), "Sign out", None, false).clicked()
+                    {
+                        ui.data_mut(|d| d.insert_temp(egui::Id::unique("sign-out-ask"), true));
+                    }
+                } else if nav_row(ui, t, &Lead::Icon(Icon::SignOut), "Sign in", None, false)
+                    .clicked()
+                {
+                    self.hub.begin_sign_in(ui.ctx(), &self.state);
+                }
+                let line = ui
+                    .allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover())
+                    .0;
+                ui.painter().rect_filled(line, 0.0, t.c.line);
+            }
+            let (rect, response) =
+                ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click());
+            response.widget_info(|| {
+                WidgetInfo::labeled(Role::Button, true, format!("Account: {}", account.title))
+            });
+            kit::avatar(
+                ui.painter(),
+                t,
+                pos2(rect.left() + 18.0, rect.center().y),
+                12.0,
+                &account.initials,
+                account.signed_in,
+            );
+            ui.painter().text(
+                pos2(rect.left() + 38.0, rect.center().y - 8.0),
+                Align2::LEFT_CENTER,
+                &account.subtitle,
+                font(Weight::Semibold, t.s.rem),
+                t.c.text,
+            );
+            let dot = if account.signed_in {
+                t.c.ok
+            } else {
+                t.c.disabled
+            };
+            ui.painter()
+                .circle_filled(pos2(rect.left() + 42.0, rect.center().y + 9.0), 3.0, dot);
+            ui.painter().text(
+                pos2(rect.left() + 50.0, rect.center().y + 9.0),
+                Align2::LEFT_CENTER,
+                if account.signed_in {
+                    "Keeper Hub"
+                } else {
+                    "Not signed in"
+                },
+                font(Weight::Regular, t.s.hint),
+                t.c.muted,
+            );
+            kit::paint_icon(
+                ui.painter(),
+                if open {
+                    Icon::ChevronDown
+                } else {
+                    Icon::ChevronRight
+                },
+                pos2(rect.right() - 12.0, rect.center().y),
+                t.c.muted,
+            );
+            if response.clicked() {
+                open = !open;
+            }
+        });
+        ui.data_mut(|d| d.insert_temp(open_id, open));
+        self.sign_out_question(ui.ctx());
+    }
+
+    /// One stray press must not end the session: ask first.
+    fn sign_out_question(&mut self, ctx: &egui::Context) {
+        let id = egui::Id::unique("sign-out-ask");
+        if !ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false) {
+            return;
+        }
+        let (choice, _) = widgets::dialog(ctx, "sign-out", 380.0, |ui| {
+            widgets::dialog_title(ui, "Sign out of the Hub?");
+            let mut out = None;
+            ui.horizontal(|ui| {
+                if Btn::new("Cancel").show(ui).clicked() {
+                    out = Some(false);
+                }
+                if Btn::new("Sign out").danger().show(ui).clicked() {
+                    out = Some(true);
+                }
+            });
+            out
+        });
+        match choice {
+            Some(true) => {
+                self.hub.end_session();
+                ctx.data_mut(|d| d.insert_temp(id, false));
+            }
+            Some(false) => {
+                ctx.data_mut(|d| d.insert_temp(id, false));
+            }
+            None => {}
+        }
+    }
+
+    /// The title bar of a page, with the tools of that page at the right.
+    pub(super) fn head_modern(&mut self, ui: &mut Ui, t: &Tokens) {
+        Panel::top("head")
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(
+                Frame::new()
+                    .fill(t.c.bg)
+                    .inner_margin(Margin::symmetric(16, 8)),
+            )
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.set_min_height(28.0);
+                ui.horizontal(|ui| {
+                    self.title_modern(ui, t);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        self.tools(ui);
+                    });
+                });
+            });
+        let rect = ui.min_rect();
+        let _ = rect;
+    }
+
+    fn title_modern(&mut self, ui: &mut Ui, t: &Tokens) {
+        let title = |ui: &mut Ui, text: &str| {
+            ui.label(
+                egui::RichText::new(text)
+                    .font(font(Weight::Semibold, t.s.h1))
+                    .color(t.c.text),
+            );
+        };
+        if self.step != EDIT {
+            title(ui, STEPS[self.step].title);
+            return;
+        }
+        if kit::icon_button(ui, Icon::Back, "Back").clicked() {
+            self.go(self.edit_from, ui.ctx());
+        }
+        let from = STEPS[self.edit_from].title;
+        ui.label(
+            egui::RichText::new(from)
+                .font(font(Weight::Regular, t.s.rem))
+                .color(t.c.muted),
+        );
+        ui.label(egui::RichText::new("\u{203a}").color(t.c.muted));
+        let name = self
+            .state
+            .profile
+            .as_ref()
+            .map(|p| p.name.clone())
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| "New profile".to_owned());
+        title(ui, &name);
+        if self.state.is_unsaved() || self.state.profile_path.is_none() {
+            widgets::pill(ui, widgets::Tone::Info, "Unsaved");
+        }
+    }
+
+    /// The icon buttons and buttons at the right of the title, from the right edge in.
+    fn tools(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        match self.step {
+            PROFILE | PROFILES => {
+                if self.step == PROFILES && Btn::new("Make a stick").primary().show(ui).clicked() {
+                    self.go(MAKE, &ctx);
+                }
+                let signed = self.state.hub_email.is_some();
+                match kit::icon_group(
+                    ui,
+                    &[
+                        (Icon::Plus, "New profile", true),
+                        (Icon::Refresh, "Refresh from the Hub", signed),
+                    ],
+                ) {
+                    Some(0) => self.new_profile(&ctx),
+                    Some(1) => self.contest.refresh_hub(&ctx),
+                    _ => {}
+                }
+            }
+            EDIT => self.contest.editor_tools(ui, &mut self.state),
+            MAKE | IMAGES => {
+                let signed = self.state.hub_email.is_some();
+                let items = [
+                    (Icon::Plus, "Build one here", true),
+                    (Icon::Folder, "Use an image file from this computer", true),
+                    (Icon::Refresh, "Check the Hub for images", signed),
+                ];
+                match kit::icon_group(ui, &items) {
+                    Some(0) => self.make.open_build(),
+                    Some(1) => self.make.pick_image_file(&ctx),
+                    Some(2) => self.make.refresh_images(&ctx),
+                    _ => {}
+                }
+            }
+            STICKS => {
+                if kit::icon_group(ui, &[(Icon::Refresh, "Find sticks again", true)]) == Some(0) {
+                    self.make.refresh_disks(&ctx);
+                }
+            }
+            FILES => {
+                let items = [(
+                    Icon::Refresh,
+                    "Refresh from the Hub",
+                    self.state.hub_email.is_some(),
+                )];
+                if kit::icon_group(ui, &items) == Some(0) {
+                    self.files.refresh(&ctx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Back and Continue under the make steps. The last step has its own button.
+    pub(super) fn foot_modern(&mut self, ui: &mut Ui, t: &Tokens) {
+        let shown = Panel::bottom("foot")
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(
+                Frame::new()
+                    .fill(t.c.bg)
+                    .inner_margin(Margin::symmetric(16, 8)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if self.step > PROFILE && Btn::new("Back").show(ui).clicked() {
+                        self.go(self.step - 1, ui.ctx());
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        match self.step {
+                            STICKS => {
+                                let enabled = self.make.can_ask_erase(&self.state);
+                                if Btn::new("Erase and write\u{2026}")
+                                    .primary()
+                                    .enabled(enabled)
+                                    .show(ui)
+                                    .clicked()
+                                {
+                                    self.make.ask_erase();
+                                }
+                            }
+                            WRITE => {}
+                            _ => {
+                                let ready = self.state.profile.is_some();
+                                if Btn::new("Continue")
+                                    .primary()
+                                    .enabled(ready)
+                                    .show(ui)
+                                    .clicked()
+                                {
+                                    self.go(self.step + 1, ui.ctx());
+                                }
+                            }
+                        }
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            self.footer_message(ui, t);
+                        });
+                    });
+                });
+            });
+        let rect = shown.response.rect;
+        ui.painter().rect_filled(
+            Rect::from_min_size(rect.left_top(), vec2(rect.width(), 1.0)),
+            0.0,
+            t.c.line,
+        );
+    }
+
+    /// The settings page: the account, the look, updates and the rest.
+    pub(super) fn settings_page(&mut self, ui: &mut Ui, t: &Tokens) {
+        kit::section_label(ui, "Hub account");
+        let account = self.hub.account();
+        kit::group(ui, |ui| {
+            kit::form_row(
+                ui,
+                &account.subtitle,
+                if account.signed_in {
+                    "Keeper Hub \u{b7} signed in"
+                } else {
+                    "Not signed in"
+                },
+                |ui, _| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if account.signed_in {
+                            if Btn::new("Sign out").small().show(ui).clicked() {
+                                ui.data_mut(|d| {
+                                    d.insert_temp(egui::Id::unique("sign-out-ask"), true)
+                                });
+                            }
+                        } else if Btn::new("Sign in").small().show(ui).clicked() {
+                            self.hub.begin_sign_in(ui.ctx(), &self.state);
+                        }
+                    });
+                },
+            );
+        });
+        kit::section_label(ui, "Appearance");
+        let look = self.state.look();
+        kit::group(ui, |ui| {
+            kit::form_row(ui, "Look", "", |ui, _| {
+                let mut theme = look.theme;
+                if kit::segmented(
+                    ui,
+                    &mut theme,
+                    &[(Theme::Modern, "Default"), (Theme::Classic, "Classic")],
+                ) {
+                    self.state.set_theme(theme);
+                }
+            });
+            kit::separator(ui);
+            kit::form_row(ui, "Mode", "", |ui, _| {
+                let current = if self.state.follows_system() {
+                    None
+                } else {
+                    Some(look.mode)
+                };
+                let mut choice = current;
+                let changed = kit::segmented(
+                    ui,
+                    &mut choice,
+                    &[
+                        (None, "System"),
+                        (Some(Mode::Light), "Light"),
+                        (Some(Mode::Dark), "Dark"),
+                    ],
+                );
+                if changed {
+                    match choice {
+                        None => {
+                            self.state.clear_mode();
+                            if let Some(system) = ui.ctx().system_theme() {
+                                self.state.follow_system(system == egui::Theme::Dark);
+                            }
+                        }
+                        Some(mode) => self.state.set_mode(mode),
+                    }
+                }
+            });
+        });
+        kit::section_label(ui, "Updates");
+        let waiting = self.update.waiting_version().map(str::to_owned);
+        kit::group(ui, |ui| {
+            let (title, hint) = match &waiting {
+                Some(version) => (
+                    format!("Keeper Forge {version} is available"),
+                    "Updated builds are checked for their signature.",
+                ),
+                None => (
+                    "Keeper Forge is up to date".to_owned(),
+                    "Forge looks for updates when it starts.",
+                ),
+            };
+            kit::form_row(ui, &title, hint, |ui, _| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if waiting.is_some()
+                        && Btn::new("Install\u{2026}")
+                            .primary()
+                            .small()
+                            .show(ui)
+                            .clicked()
+                    {
+                        self.update.reopen();
+                    }
+                });
+            });
+        });
+        kit::section_label(ui, "More");
+        kit::group(ui, |ui| {
+            let mut dev = self.state.dev_tools();
+            kit::form_row(
+                ui,
+                "Developer tools",
+                "Write into a file and to virtual disks, for testing.",
+                |ui, _| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if kit::switch(ui, &mut dev, "Developer tools").changed() {
+                            self.state.set_dev_tools(dev);
+                        }
+                    });
+                },
+            );
+            kit::separator(ui);
+            let version = format!("Keeper Forge {}", crate::update::VERSION);
+            kit::form_row(
+                ui,
+                &version,
+                "Language: English (no other language yet).",
+                |_, _| {},
+            );
+        });
+        let _ = t;
+    }
+}

@@ -6,6 +6,7 @@
 mod app;
 mod contest;
 mod folder;
+mod kit;
 mod log;
 mod make;
 #[cfg(test)]

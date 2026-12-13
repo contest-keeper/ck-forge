@@ -223,6 +223,91 @@ impl StickDocs {
     }
 }
 
+const MAX_LIBRARY_BYTES: u64 = 512 * 1024;
+const MAX_LIBRARY_DOCS: usize = 500;
+
+/// A file of the Hub's library of documents for sticks, as its catalog lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LibraryDoc {
+    pub id: String,
+    pub name: String,
+    pub filename: String,
+    pub size: u64,
+    pub languages: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct Catalog {
+    packages: Vec<CatalogDoc>,
+}
+
+#[derive(Deserialize)]
+struct CatalogDoc {
+    id: String,
+    name: String,
+    filename: String,
+    size: u64,
+    #[serde(default)]
+    languages: Vec<String>,
+}
+
+/// Reads the catalog the Hub answers with. Anything that is not a plain list of valid entries is
+/// refused, so a wrong answer is not shown as a library.
+fn parse_library(bytes: &[u8]) -> Result<Vec<LibraryDoc>, Error> {
+    let invalid = || Error::Hub("The Hub returned an invalid list of documents.".into());
+    let catalog: Catalog = serde_json::from_slice(bytes).map_err(|_| invalid())?;
+    if catalog.packages.len() > MAX_LIBRARY_DOCS {
+        return Err(invalid());
+    }
+    let mut ids = HashSet::new();
+    let mut docs = Vec::new();
+    for doc in catalog.packages {
+        if !is_valid_doc_name(&doc.id)
+            || !is_valid_stick_file_name(&doc.filename)
+            || doc.name.is_empty()
+            || doc.name.len() > 200
+            || doc.languages.len() > 20
+            || !ids.insert(doc.id.clone())
+        {
+            return Err(invalid());
+        }
+        docs.push(LibraryDoc {
+            id: doc.id,
+            name: doc.name,
+            filename: doc.filename,
+            size: doc.size,
+            languages: doc.languages,
+        });
+    }
+    Ok(docs)
+}
+
+/// The files the Hub offers for sticks: curated documents and the ones the organization uploaded.
+pub fn list_library(hub: &str, session: &HubSession) -> Result<Vec<LibraryDoc>, Error> {
+    let hub = checked_base(hub)?;
+    let url = session.org_url(hub, "/docs")?;
+    let root = url
+        .strip_prefix(hub)
+        .ok_or_else(|| Error::Hub("The Hub returned an invalid list of documents.".into()))?;
+    let answer = hub_get(hub, session, root)?;
+    if answer.status() != StatusCode::OK {
+        return Err(hub_status(answer.status(), "list the documents"));
+    }
+    let mut bytes = Vec::new();
+    answer
+        .into_body()
+        .into_reader()
+        .take(MAX_LIBRARY_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Error::Hub("The Hub returned an invalid list of documents.".into()))?;
+    if bytes.len() as u64 > MAX_LIBRARY_BYTES {
+        return Err(Error::Hub(
+            "The Hub returned an invalid list of documents.".into(),
+        ));
+    }
+    parse_library(&bytes)
+}
+
 fn list_picks(hub: &str, session: &HubSession, url: &str) -> Result<Option<Vec<Pick>>, Error> {
     let invalid = || Error::Hub("The Hub returned an invalid list of contest documents.".into());
     let root = url.strip_prefix(hub).ok_or_else(invalid)?;
@@ -625,4 +710,25 @@ fn check_room(bytes: u64, room: u64) -> Result<(), Error> {
         )));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod library_tests {
+    use super::*;
+
+    #[test]
+    fn the_library_list_refuses_anything_but_valid_entries() {
+        let good = r#"{"packages":[{"id":"abc","name":"C++","filename":"cpp.tar.zst","size":5,"languages":["C++"]}]}"#;
+        let docs = parse_library(good.as_bytes()).expect("valid");
+        assert_eq!(docs[0].name, "C++");
+        for bad in [
+            "[]",
+            r#"{"packages":[{"id":"../x","name":"n","filename":"a.pdf","size":1}]}"#,
+            r#"{"packages":[{"id":"a","name":"","filename":"a.pdf","size":1}]}"#,
+            r#"{"packages":[{"id":"a","name":"n","filename":"../a.pdf","size":1}]}"#,
+            r#"{"packages":[{"id":"a","name":"n","filename":"a.pdf","size":1},{"id":"a","name":"n","filename":"b.pdf","size":2}]}"#,
+        ] {
+            assert!(parse_library(bad.as_bytes()).is_err(), "{bad}");
+        }
+    }
 }

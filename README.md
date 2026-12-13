@@ -61,6 +61,11 @@ Keeper Forge prepares USB sticks for a contest. You fill in the contest, its net
 pick a Keeper OS image and write it to as many sticks as you need. Each stick is read back and
 checked, and registered with the Hub, so you can see it when the contest starts.
 
+The window is written in Rust with [egui](https://github.com/emilk/egui) (the `app-egui/` folder). Its
+sidebar has three groups: **Make a stick** (profile, base image, sticks to write, erase and write),
+**Library** (profiles, images, files) and **Other** (add sticks to the Hub, retire old sticks). Your
+account and Settings are at the bottom left.
+
 ## How it fits
 
 ```mermaid

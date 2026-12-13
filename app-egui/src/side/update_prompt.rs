@@ -117,9 +117,12 @@ impl Banner {
         }
     }
 
-    /// An update was found and is not on screen now: the account menu can bring it back.
-    pub fn waiting_offer(&self) -> bool {
-        self.deferred.is_some() && matches!(self.state, State::Quiet)
+    /// The version of an update that was found and put off, for the sidebar's Upgrade button.
+    pub fn waiting_version(&self) -> Option<&str> {
+        self.deferred
+            .as_ref()
+            .filter(|_| matches!(self.state, State::Quiet))
+            .map(|update| update.version.as_str())
     }
 
     /// Puts the dialog of the update that was found back on screen.
@@ -256,7 +259,7 @@ impl Banner {
     }
 
     /// Puts the update off until the next check. A mandatory one cannot be put off.
-    fn later(&mut self) {
+    pub(crate) fn later(&mut self) {
         if self.pending.as_ref().is_some_and(|u| u.mandatory) {
             return;
         }
@@ -508,7 +511,7 @@ mod tests {
     use egui_kittest::kittest::{NodeT, Queryable};
 
     use super::*;
-    use crate::app::{CONTEST, Forge, MAKE};
+    use crate::app::{Forge, MAKE, PROFILE};
     use crate::theme::Theme;
 
     /// A window that saves into `data`, so that leaving the profile works.
@@ -547,7 +550,7 @@ mod tests {
 
         let mut blocked = window(data.path(), Banner::offering(true));
         try_to_leave(&mut blocked);
-        assert_eq!(blocked.state().step, CONTEST);
+        assert_eq!(blocked.state().step, PROFILE);
         blocked.key_press(Key::Escape);
         blocked.run_steps(3);
         assert!(blocked.query_by_label("Close dialog").is_none());
@@ -566,20 +569,20 @@ mod tests {
             .click();
         harness.state_mut().update = Banner::offering(true);
         harness.run_steps(4);
-        assert_eq!(harness.state().step, CONTEST);
+        assert_eq!(harness.state().step, PROFILE);
     }
 
     #[test]
     fn an_update_put_off_can_be_brought_back_and_a_skipped_one_cannot() {
         let mut banner = Banner::offering(false);
         banner.later();
-        assert!(banner.waiting_offer());
+        assert!(banner.waiting_version().is_some());
         banner.reopen();
-        assert!(!banner.waiting_offer());
+        assert!(banner.waiting_version().is_none());
         assert!(banner.pending.is_some());
         banner.later();
         banner.deferred = None;
-        assert!(!banner.waiting_offer());
+        assert!(banner.waiting_version().is_none());
     }
 
     #[test]
@@ -599,7 +602,7 @@ mod tests {
             harness.get_by_label("Close dialog").click();
             harness.run_steps(3);
             assert!(harness.query_by_label("Close dialog").is_none());
-            assert!(harness.state().update.waiting_offer());
+            assert!(harness.state().update.waiting_version().is_some());
             assert_eq!(update::skipped_version(data.path()), None);
 
             let harness = show(Banner::offering(true));
