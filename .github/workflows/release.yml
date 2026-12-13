@@ -335,6 +335,31 @@ jobs:
       tag_name: ${{ needs.release-please.outputs.tag_name }}
       artifact_name: forge-release
 
+  # Puts a short Download block at the top of the release notes, so people who land on the release find the files.
+  notes:
+    needs: [release-please, publish]
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release-please.outputs.tag_name }}
+        run: |
+          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
+          body=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body -q .body)
+          case "$body" in "## Download"*) exit 0 ;; esac
+          {
+            echo "## Download"
+            echo
+            echo "- **Windows 10 or newer:** [keeper-forge-setup-x64.exe]($base/keeper-forge-setup-x64.exe). If Windows warns, choose More info, then Run anyway."
+            echo "- **macOS (Intel and Apple silicon):** [keeper-forge-macos-universal.dmg]($base/keeper-forge-macos-universal.dmg). If macOS will not open it, choose Open Anyway in System Settings, Privacy & Security."
+            echo
+            echo "$body"
+          } > notes.md
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
+
   # The production Hub links to these from its private storage.
   azure:
     needs: [release-please, prepare, publish]
