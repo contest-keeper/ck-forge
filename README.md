@@ -20,7 +20,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/contest-keeper/ck-forge/releases/tag/dev">Download</a> ·
+  <a href="#download">Download</a> ·
   <a href="https://github.com/contest-keeper">Contest Keeper</a> ·
   <a href="#how-it-fits">How it fits</a> ·
   <a href="docs/cli.md">Command line</a>
@@ -32,9 +32,34 @@
   <sub>The window, with sample data.</sub>
 </p>
 
-Keeper Forge is a window and a command line (`ck-forge`) that do the same work through the same code
-(`crates/ck-admin-core`, `crates/ck-writer`). It is for contest organizers who prepare the sticks. It is a
-work in progress: see [Known limits](#known-limits).
+## Download
+
+| Your computer | Download |
+|---|---|
+| Windows 10 or newer (64-bit) | [**keeper-forge-setup-x64.exe**](https://github.com/contest-keeper/ck-forge/releases/latest/download/keeper-forge-setup-x64.exe) (about 6 MB) |
+| macOS (Intel and Apple silicon) | [**keeper-forge-macos-universal.dmg**](https://github.com/contest-keeper/ck-forge/releases/latest/download/keeper-forge-macos-universal.dmg) (about 17 MB) |
+
+These links always give the newest release. All files and the checksums are on the
+[releases page](https://github.com/contest-keeper/ck-forge/releases/latest).
+
+**Windows.** Open the installer. Windows may say it "protected your PC", because the file is not
+code-signed yet. Choose **More info**, then **Run anyway**. It installs for all users and asks for
+administrator rights once.
+
+**macOS.** Open the disk image and drag Keeper Forge to Applications. If macOS will not open it,
+open **System Settings > Privacy & Security** and choose **Open Anyway**.
+
+**What you need.** A USB stick you can erase, a Keeper OS image (the window downloads one from the
+Hub after you sign in) and a Keeper Hub account. Keep about 30 GB free for the image.
+
+Once installed, Keeper Forge offers new versions itself. Want to check a download first? See
+[docs/releasing.md](docs/releasing.md).
+
+## What it does
+
+Keeper Forge prepares USB sticks for a contest. You fill in the contest, its network and branding,
+pick a Keeper OS image and write it to as many sticks as you need. Each stick is read back and
+checked, and registered with the Hub, so you can see it when the contest starts.
 
 ## How it fits
 
@@ -66,35 +91,6 @@ flowchart LR
 
 Each stick gets its own identity. Sticks made while signed out reach the Hub later with
 **Add sticks to Hub**.
-
-## Download
-
-The tagged releases have no files yet: signing them needs the production Azure setup, which is not
-in place (see [docs/releasing.md](docs/releasing.md)). Until then, take the preview build of
-`develop` from the [`dev` pre-release](https://github.com/contest-keeper/ck-forge/releases/tag/dev).
-It is replaced on every merge and signs in to the develop Hub (`hub.dev.contestkeeper.com`). The names never change, so
-`.../releases/download/dev/<file>` gives the newest preview:
-
-| File | What it is |
-|---|---|
-| `keeper-forge-setup-x64.exe` | Windows installer (Windows 10 or newer, installs for all users) |
-| `ck-forge-windows-x64.exe` | The command line tool alone |
-| `keeper-forge-macos-universal.dmg` | The window for macOS (Intel and Apple silicon), when the macOS build of that preview succeeded |
-| `SHA256SUMS.txt` | The checksum of every file |
-
-The Windows files are not code-signed yet, so SmartScreen may warn ("More info", then "Run anyway").
-The macOS image is signed and notarized when the pipeline has the Apple credentials (`CK_APPLE_*`, see
-`tools/make-macos-dmg.sh`). Without them it is signed ad hoc, and you allow it once in System Settings >
-Privacy & Security. Check a download before running it:
-
-```powershell
-(Get-FileHash .\keeper-forge-setup-x64.exe -Algorithm SHA256).Hash   # compare with SHA256SUMS.txt
-gh attestation verify .\keeper-forge-setup-x64.exe --repo contest-keeper/ck-forge --signer-repo contest-keeper/.github
-```
-
-The second command proves the file was built and attested by this repository's workflows (the attesting
-step is shared, in `contest-keeper/.github`). Installed copies offer new builds themselves; see
-[docs/releasing.md](docs/releasing.md).
 
 ## The window
 
@@ -134,7 +130,7 @@ computer runs from. Making a base image and writing several sticks at once are i
 
 ## First use
 
-1. Install the preview build (above) and sign in to the Hub from the window.
+1. Install Keeper Forge (above) and sign in to the Hub from the window.
 2. Fill in the profile and the contest.
 3. Under **Base image**, import a file, download one from the Hub or create one. Base images are not
    distributed here; creating one is described in [docs/cli.md](docs/cli.md).
@@ -156,19 +152,23 @@ computer runs from. Making a base image and writing several sticks at once are i
 
 | Problem | Check |
 |---|---|
-| Windows or macOS refuses to start it | The files are not code-signed yet: see [Download](#download). |
+| Windows or macOS refuses to start it | The Windows installer is not code-signed yet, and the macOS one may need **Open Anyway**: see [Download](#download). |
 | A disk is not offered | Only external USB disks are listed. `ck-forge stick list` says which may be written. |
 | A stick is missing in the Hub | Sign in and use **Add sticks to Hub**, or `ck-forge registry push --hub <address> --user <you>` (add `--registry <file>` for another registry file). |
 | Added files do not show on the stick | They need a recent Keeper OS image. |
 
 ## Known limits
 
-- The tagged releases have no files; only the `dev` preview can be downloaded, and it signs in to the
-  develop Hub.
 - No Windows code signing. macOS signing and notarization need the Apple credentials in the pipeline.
+- The `dev` pre-release is a preview of `develop` for testers; it signs in to the develop Hub.
 - Not tested end to end on a real stick and contest computer.
 
-## Build and test
+## For developers
+
+Keeper Forge is a window and a command line (`ck-forge`) that do the same work through the same code
+(`crates/ck-admin-core`, `crates/ck-writer`).
+
+### Build and test
 
 On Windows, with the toolchain in `ck-os/docs/dev-setup.md`:
 
