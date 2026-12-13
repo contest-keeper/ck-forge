@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.8.0](https://github.com/contest-keeper/ck-forge/compare/v0.7.1...v0.8.0) (2026-12-13)
+
+
+### Features
+
+* finish the forge window redesign ([#266](https://github.com/contest-keeper/ck-forge/issues/266)) ([1aadff5](https://github.com/contest-keeper/ck-forge/commit/1aadff51b56d4d66242526f1760bea133548db9a))
+* redesign the forge window ([#264](https://github.com/contest-keeper/ck-forge/issues/264)) ([bee5162](https://github.com/contest-keeper/ck-forge/commit/bee51620620c9f5f06d519c49b98bbf00c4cc736))
+
 ## [0.7.1](https://github.com/contest-keeper/ck-forge/compare/v0.7.0...v0.7.1) (2026-12-13)
 
 
