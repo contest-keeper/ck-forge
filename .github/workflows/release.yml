@@ -310,9 +310,11 @@ jobs:
       # Only these files may ever reach the release. SHA256SUMS.txt is added later by the shared publish workflow.
       - name: Fail if the upload folder holds an unexpected file
         run: |
-          allowed=" keeper-forge-setup-x64.exe keeper-forge-macos-universal.dmg update.json THIRD-PARTY-LICENSES.txt SHA256SUMS.txt "
           for f in out/*; do
-            [[ "$allowed" == *" $(basename "$f") "* ]] || { echo "::error::unexpected release file: $f"; exit 1; }
+            case "$(basename "$f")" in
+              keeper-forge-setup-x64.exe|keeper-forge-macos-universal.dmg|update.json|THIRD-PARTY-LICENSES.txt|SHA256SUMS.txt) ;;
+              *) echo "::error::unexpected release file: $f"; exit 1 ;;
+            esac
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
