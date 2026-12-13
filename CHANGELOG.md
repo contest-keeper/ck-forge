@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.1](https://github.com/contest-keeper/ck-forge/compare/v0.7.0...v0.7.1) (2026-12-13)
+
+
+### Bug Fixes
+
+* enter the wi-fi password only in the network tab ([#259](https://github.com/contest-keeper/ck-forge/issues/259)) ([c5ca92f](https://github.com/contest-keeper/ck-forge/commit/c5ca92f3ce63890a9f53fd6776163224a1124e61))
+
 ## [0.7.0](https://github.com/contest-keeper/ck-forge/compare/v0.6.0...v0.7.0) (2026-12-11)
 
 
