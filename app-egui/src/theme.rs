@@ -38,8 +38,6 @@ pub struct Colors {
     pub bg: Color32,
     pub side_bg: Color32,
     pub panel: Color32,
-    /// The bar at the bottom.
-    pub foot_bg: Color32,
     pub soft: Color32,
     /// Classic: a button that is pushed in.
     pub pushed: Color32,
@@ -96,9 +94,7 @@ pub struct Sizes {
     pub h1: f32,
     pub h2: f32,
     pub pill: f32,
-    pub head_pad: egui::Margin,
     pub body_pad: egui::Margin,
-    pub foot_pad: egui::Margin,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -152,7 +148,6 @@ fn modern(mode: Mode) -> Colors {
         bg,
         side_bg: pick(0x00ff_ffff, 0x0018_1b20),
         panel: pick(0x00ff_ffff, 0x001d_2026),
-        foot_bg: pick(0x00ff_ffff, 0x001d_2026),
         soft: pick(0x00f3_f4f7, 0x0026_2930),
         pushed: pick(0x00e4_e6eb, 0x0031_363d),
         text: pick(0x001a_2b49, 0x00da_dee6),
@@ -191,7 +186,6 @@ fn classic(mode: Mode) -> Colors {
         bg: face,
         side_bg: face,
         panel: face,
-        foot_bg: face,
         soft: pick(0x00df_dfdf, 0x001c_1c1c),
         pushed: pick(0x00d4_d0c8, 0x003c_3c3c),
         text: pick(0x0000_0000, 0x00e6_e6e6),
@@ -251,9 +245,7 @@ pub fn tokens_for(look: Look) -> Tokens {
                 h1: 16.0,
                 h2: 13.0,
                 pill: 11.0,
-                head_pad: margin(16, 16, 10, 8),
                 body_pad: margin(16, 16, 14, 14),
-                foot_pad: margin(16, 16, 8, 8),
             },
         ),
         Theme::Classic => (
@@ -277,9 +269,7 @@ pub fn tokens_for(look: Look) -> Tokens {
                 h1: 18.0,
                 h2: 15.0,
                 pill: 11.0,
-                head_pad: margin(18, 18, 14, 10),
                 body_pad: margin(18, 18, 0, 14),
-                foot_pad: margin(18, 18, 8, 8),
             },
         ),
     };

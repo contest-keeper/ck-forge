@@ -2,14 +2,14 @@
 //! below. The rules are those of `App.svelte` of the earlier web window.
 
 use eframe::egui::{
-    self, Align, Color32, Frame, Layout, Margin, Panel, Rect, Role, ScrollArea, Sense, Stroke,
-    StrokeKind, TextFormat, Ui, WidgetInfo, pos2, text::LayoutJob, vec2,
+    self, Color32, Frame, Margin, Panel, Rect, Role, ScrollArea, Sense, Stroke, StrokeKind,
+    TextFormat, Ui, WidgetInfo, pos2, text::LayoutJob, vec2,
 };
 
 use crate::side::{hub_sign_in, settings, update_prompt};
 use crate::state::AppState;
 use crate::theme::{self, Tokens, Weight, font, tokens};
-use crate::widgets::{self, Bevel, Btn, Tone};
+use crate::widgets::{self, Bevel, Tone};
 use crate::{contest, make};
 
 mod shell;
@@ -19,64 +19,52 @@ const SIDEBAR: f32 = 248.0;
 struct Step {
     title: &'static str,
     hint: &'static str,
-    blurb: &'static str,
 }
 
 const STEPS: [Step; 11] = [
     Step {
         title: "Profile",
         hint: "Choose the settings to write",
-        blurb: "",
     },
     Step {
         title: "Base image",
         hint: "The Keeper OS image to write",
-        blurb: "",
     },
     Step {
         title: "Sticks to write",
         hint: "Find the USB sticks",
-        blurb: "",
     },
     Step {
         title: "Erase and write",
         hint: "Review, confirm, write",
-        blurb: "",
     },
     Step {
         title: "Profiles",
         hint: "Saved profiles",
-        blurb: "",
     },
     Step {
         title: "Images",
         hint: "Base images",
-        blurb: "",
     },
     Step {
         title: "Files",
         hint: "Files the Hub offers for sticks",
-        blurb: "",
     },
     Step {
         title: "Add sticks to Hub",
         hint: "Sticks written while offline",
-        blurb: "",
     },
     Step {
         title: "Retire old sticks",
         hint: "Old keys of rewritten sticks",
-        blurb: "",
     },
     Step {
         title: "Profile",
         hint: "",
-        blurb: "",
     },
     Step {
         title: "Settings",
         hint: "",
-        blurb: "",
     },
 ];
 
@@ -152,11 +140,6 @@ impl Forge {
             tab: contest::Tab::General,
             edit_from: PROFILE,
         }
-    }
-
-    /// Moves to the next step, by the same rule as the sidebar.
-    fn next(&mut self, ctx: &egui::Context) {
-        self.go(self.step + 1, ctx);
     }
 
     /// Moves to a step. The profile is saved once, in the Forge folder when it has no file yet, and
@@ -247,15 +230,13 @@ impl Forge {
         let window = ui.available_rect_before_wrap();
         if t.classic() {
             self.sidebar(ui, &t);
-            self.footer(ui, &t);
-            header(ui, &t, self.step);
         } else {
             self.sidebar_modern(ui, &t);
-            if self.step <= WRITE {
-                self.foot_modern(ui, &t);
-            }
-            self.head_modern(ui, &t);
         }
+        if self.step <= WRITE {
+            self.foot_modern(ui, &t);
+        }
+        self.head_modern(ui, &t);
         self.body(ui, &t);
         if t.classic() {
             // `.win`: light along the top and left, dark along the bottom and right.
@@ -343,87 +324,6 @@ impl Forge {
             .unwrap_or("No profile yet");
         widgets::paragraph(ui, name, Weight::Bold, t.rem(0.82), t.c.text, 1.35);
         self.settings.show(ui, &mut self.state);
-    }
-
-    fn footer(&mut self, ui: &mut Ui, t: &Tokens) {
-        let shown = Panel::bottom("foot")
-            .resizable(false)
-            .show_separator_line(false)
-            .frame(Frame::new().fill(t.c.foot_bg).inner_margin(t.s.foot_pad))
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.x = 12.0;
-                ui.horizontal(|ui| {
-                    // Room for a message of several lines before the button is centred beside it.
-                    let mut height = t.s.button;
-                    for _ in self.leave_failure.lines().skip(1).take(4) {
-                        height += t.s.rem * 1.35;
-                    }
-                    ui.set_min_height(height);
-                    if self.step > PROFILE
-                        && Btn::new(if t.classic() { "Back" } else { "Previous" })
-                            .show(ui)
-                            .clicked()
-                    {
-                        let back = if self.step >= PROFILES {
-                            self.before_retire.unwrap_or(MAKE)
-                        } else {
-                            self.step - 1
-                        };
-                        self.go(back, ui.ctx());
-                    }
-                    // In the footer so it is reachable from every step: retiring needs the Hub
-                    // only, and a profile with problems must not stand in its way.
-                    if self.step != RETIRE && t.classic() {
-                        let retire = Btn::new("Retire old sticks…")
-                            .small()
-                            .enabled(self.state.hub_email.is_some())
-                            .show(ui)
-                            .on_disabled_hover_text(
-                                "Please sign in to the Hub to retire old sticks.",
-                            );
-                        if retire.clicked() {
-                            self.go(RETIRE, ui.ctx());
-                        }
-                    }
-                    if self.step != ADD && t.classic() {
-                        let add = Btn::new("Add sticks to Hub…").small().show(ui);
-                        if add.clicked() {
-                            self.go(ADD, ui.ctx());
-                        }
-                    }
-                    // The button takes its place first; the message gets what is left.
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if self.step < WRITE {
-                            let ready = self.state.profile.is_some();
-                            if Btn::new(if t.classic() {
-                                "Save and continue"
-                            } else {
-                                "Next"
-                            })
-                            .primary()
-                            .enabled(ready)
-                            .show(ui)
-                            .clicked()
-                            {
-                                self.next(ui.ctx());
-                            }
-                        }
-                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                            self.footer_message(ui, t);
-                        });
-                    });
-                });
-            });
-        let top = shown.response.rect.top();
-        let color = if t.classic() { t.c.edge_hi } else { t.c.line };
-        ui.painter().rect_filled(
-            Rect::from_min_size(
-                pos2(shown.response.rect.left(), top),
-                vec2(shown.response.rect.width(), 1.0),
-            ),
-            0.0,
-            color,
-        );
     }
 
     /// Why the window stayed on the profile, or else what the profile's file holds.
@@ -567,45 +467,6 @@ fn side_foot_frame(t: &Tokens) -> Frame {
         .fill(t.c.input_bg)
         .corner_radius(t.s.radius)
         .inner_margin(12)
-}
-
-fn header(ui: &mut Ui, t: &Tokens, at: usize) {
-    let step = &STEPS[at];
-    Panel::top("head")
-        .resizable(false)
-        .show_separator_line(false)
-        .frame(Frame::new().fill(t.c.bg).inner_margin(t.s.head_pad))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y = 4.0;
-            let (weight, spacing, height) = if t.classic() {
-                (Weight::Regular, 0.0, 1.35)
-            } else {
-                (Weight::Semibold, -0.01, 1.25)
-            };
-            let format = TextFormat {
-                font_id: font(weight, t.s.h1),
-                color: t.c.text,
-                extra_letter_spacing: spacing * t.s.h1,
-                line_height: Some(height * t.s.h1),
-                ..TextFormat::default()
-            };
-            ui.horizontal(|ui| {
-                ui.label(LayoutJob::single_section(step.title.to_owned(), format));
-            });
-            if !step.blurb.is_empty() {
-                ui.scope(|ui| {
-                    ui.set_max_width(600.0);
-                    widgets::paragraph(ui, step.blurb, Weight::Regular, t.s.rem, t.c.muted, 1.5);
-                });
-            }
-            if !t.classic() {
-                ui.add_space(8.0);
-                let (rect, _) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-                ui.painter().rect_filled(rect, 0.0, t.c.line);
-            }
-        });
 }
 
 /// One step in the sidebar: its number, or a tick when done, its title and a hint.

@@ -259,7 +259,7 @@ impl Banner {
     }
 
     /// Puts the update off until the next check. A mandatory one cannot be put off.
-    fn later(&mut self) {
+    pub(crate) fn later(&mut self) {
         if self.pending.as_ref().is_some_and(|u| u.mandatory) {
             return;
         }

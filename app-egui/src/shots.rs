@@ -83,6 +83,7 @@ fn shots_of_the_pages() {
     use crate::app::{
         ADD, EDIT, FILES, IMAGES, PROFILE, PROFILES, RETIRE, SETTINGS, STICKS, WRITE,
     };
+    use crate::contest::Tab;
     let data = tempfile::tempdir().expect("folder");
     for (name, site) in [
         ("ONI 2026 \u{b7} Finals", "Hall A"),
@@ -107,6 +108,42 @@ fn shots_of_the_pages() {
         ("retire", RETIRE),
         ("settings", SETTINGS),
     ];
+    for (name, tab) in [
+        ("branding", Tab::Branding),
+        ("network", Tab::Network),
+        ("recording", Tab::Recording),
+        ("advanced", Tab::Advanced),
+    ] {
+        capture(&format!("page-edit-{name}"), 0.0, |forge| {
+            forge.state = crate::state::AppState::load(Some(data.path().to_owned()));
+            forge.step = EDIT;
+            forge.tab = tab;
+        });
+    }
+    capture("page-upgrade", 0.0, |forge| {
+        forge.state = crate::state::AppState::load(Some(data.path().to_owned()));
+        forge.hub.state = crate::side::hub_sign_in::State::SignedIn("admin@example.org".to_owned());
+        let mut banner = crate::side::update_prompt::Banner::offering(false);
+        banner.later();
+        forge.update = banner;
+    });
+    capture_then(
+        "page-account",
+        |forge| {
+            forge.state = crate::state::AppState::load(Some(data.path().to_owned()));
+            forge.step = PROFILE;
+            forge.hub.state =
+                crate::side::hub_sign_in::State::SignedIn("admin@example.org".to_owned());
+        },
+        |harness| {
+            use eframe::egui::accesskit::Role;
+            use egui_kittest::kittest::Queryable;
+            harness
+                .get_by_role_and_label(Role::Button, "Account: admin@example.org")
+                .click();
+            harness.run_steps(3);
+        },
+    );
     for (name, step) in pages {
         capture(&format!("page-{name}"), 0.0, |forge| {
             forge.state = crate::state::AppState::load(Some(data.path().to_owned()));
