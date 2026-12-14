@@ -14,7 +14,6 @@ use crate::widgets;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
-    Refresh,
     Plus,
     Folder,
     Trash,
@@ -48,18 +47,6 @@ pub fn paint_icon(painter: &egui::Painter, icon: Icon, c: Pos2, color: Color32) 
     };
     let v = |x: f32, y: f32| vec2(x, y);
     match icon {
-        Icon::Refresh => {
-            painter.add(egui::Shape::line(
-                (0..=14_u8)
-                    .map(|i| {
-                        let angle = -0.5 + f32::from(i) * 0.38;
-                        c + vec2(angle.cos(), angle.sin()) * 5.5
-                    })
-                    .collect(),
-                stroke,
-            ));
-            poly(&[v(3.0, -6.5), v(5.8, -3.2), v(2.0, -2.4)], false);
-        }
         Icon::Close => {
             line(v(-4.5, -4.5), v(4.5, 4.5));
             line(v(-4.5, 4.5), v(4.5, -4.5));
