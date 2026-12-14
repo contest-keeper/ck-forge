@@ -258,7 +258,7 @@ fn a_new_profile_prefills_nothing_and_a_stick_always_allows_the_anti_bot_check()
             .allowed_domains
             .contains(&"challenges.cloudflare.com".to_owned())
     );
-    assert_eq!(built.branding.bookmarks.len(), 1);
+    assert_eq!(built.branding.bookmarks.len(), 2, "the language's two");
 
     choose(&mut profile, Platform::Codeforces, "2042");
     let bookmarks = profile.stick_settings().branding.bookmarks;
@@ -303,7 +303,7 @@ fn choosing_a_platform_and_contest_adds_its_page_as_the_first_bookmark_and_the_h
         branding.bookmarks[0].url,
         "https://vjudge.net/contest/871412"
     );
-    assert_eq!(branding.bookmarks.len(), 2, "moved, not added");
+    assert_eq!(branding.bookmarks.len(), 3, "moved, not added");
     assert_eq!(
         branding.home_page.as_deref(),
         Some("https://vjudge.net/contest/871412")
@@ -322,7 +322,7 @@ fn choosing_a_platform_and_contest_adds_its_page_as_the_first_bookmark_and_the_h
         "https://vjudge.net/contest/8714123"
     );
     choose(&mut profile, Platform::Vjudge, "");
-    assert_eq!(profile.settings.branding.bookmarks.len(), 1);
+    assert_eq!(profile.settings.branding.bookmarks.len(), 2);
     assert_eq!(profile.settings.branding.home_page, None);
 }
 
@@ -353,7 +353,7 @@ fn what_the_admin_changed_is_not_touched_again() {
     choose(&mut other, Platform::Codeforces, "1");
     other.settings.branding.bookmarks.remove(0);
     choose(&mut other, Platform::Codeforces, "12");
-    assert_eq!(other.settings.branding.bookmarks.len(), 1);
+    assert_eq!(other.settings.branding.bookmarks.len(), 2);
 }
 
 #[test]
@@ -367,7 +367,7 @@ fn a_removed_or_changed_bookmark_stays_theirs_across_an_empty_id_a_new_one_and_a
     choose(&mut removed, Platform::Vjudge, "999");
     assert_eq!(
         removed.settings.branding.bookmarks.len(),
-        1,
+        2,
         "not brought back"
     );
     assert!(
@@ -406,7 +406,7 @@ fn a_removed_or_changed_bookmark_stays_theirs_across_an_empty_id_a_new_one_and_a
     let mut loaded = Profile::load(&path).expect("load");
     choose(&mut loaded, Platform::Vjudge, "");
     choose(&mut loaded, Platform::Vjudge, "42");
-    assert_eq!(loaded.settings.branding.bookmarks.len(), 1);
+    assert_eq!(loaded.settings.branding.bookmarks.len(), 2);
 }
 
 #[test]
@@ -668,7 +668,7 @@ fn a_contest_typed_while_signed_out_is_trimmed_and_needs_no_hub_values() {
     assert_eq!(built.admin_password_hash, None);
     assert_eq!(
         built.branding.bookmarks.len(),
-        1,
+        2,
         "no judge page without a round"
     );
 }

@@ -13,6 +13,7 @@ mod hub_docs;
 mod hub_images;
 mod hub_profile;
 mod image;
+mod language;
 mod profile;
 mod registry;
 mod stick;
@@ -62,6 +63,7 @@ pub use image::{
     configure_image, enrolment_config_sha256, image_configuration, requires_signed_settings,
     show_image, stick_config_sha256, supports_enrolment,
 };
+pub use language::{LANGUAGES, Language, bookmark_tag, language_name, set_language};
 pub use profile::{
     ContestBookmark, ContestChoice, Profile, StickKeyWindow, added_sites, contest_url,
     follow_contest, site_of,
