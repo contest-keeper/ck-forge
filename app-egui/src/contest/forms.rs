@@ -603,6 +603,8 @@ pub fn general(ui: &mut Ui, profile: &mut Profile, stored: Option<&str>) {
             "Only for you. Saved with the profile.",
             &mut profile.name,
         );
+        kit::separator(ui);
+        language_row(ui, &mut profile.settings);
         if let Some(stored) = stored {
             kit::separator(ui);
             value_row(ui, "Stored", "", stored, true);
@@ -610,6 +612,32 @@ pub fn general(ui: &mut Ui, profile: &mut Profile, stored: Option<&str>) {
     });
     computer_name(ui, &mut profile.settings);
     identity_card(ui, &mut profile.settings);
+}
+
+/// The programming language, C++ first. It decides which bookmarks come with the profile.
+fn language_row(ui: &mut Ui, settings: &mut Settings) {
+    let mut options: Vec<(Option<usize>, &str)> = (ck_admin_core::LANGUAGES.iter().enumerate())
+        .map(|(at, language)| (Some(at), language.name))
+        .collect();
+    options.push((None, "None"));
+    let mut chosen = ck_admin_core::LANGUAGES
+        .iter()
+        .position(|language| Some(language.code) == settings.language.as_deref());
+    kit::form_row(
+        ui,
+        "Language",
+        "Adds its bookmarks. Chosen documents are set in Base image.",
+        |ui, id| {
+            narrow(ui, |ui| {
+                let before = chosen;
+                widgets::select(ui, "language", &mut chosen, &options).labelled_by(id);
+                if chosen != before {
+                    let code = chosen.map(|at| ck_admin_core::LANGUAGES[at].code);
+                    ck_admin_core::set_language(settings, code);
+                }
+            });
+        },
+    );
 }
 
 /// The pattern of the computer name, with a preview made from the default team and site.
@@ -654,19 +682,21 @@ pub fn welcome_text(ui: &mut Ui, settings: &mut Settings) {
 
 /// The bookmarks group. The house beside a bookmark makes it the home page.
 pub fn bookmarks(ui: &mut Ui, settings: &mut Settings) {
+    let language = settings.language.as_deref();
     let branding = &mut settings.branding;
     kit::section_label_note(ui, "Bookmarks", "House icon: start page");
-    kit::group(ui, |ui| bookmark_rows(ui, branding));
+    kit::group(ui, |ui| bookmark_rows(ui, branding, language));
 }
 
-fn bookmark_rows(ui: &mut Ui, branding: &mut ck_protocol::Branding) {
+fn bookmark_rows(ui: &mut Ui, branding: &mut ck_protocol::Branding, language: Option<&str>) {
     let mut add = false;
     let mut remove = None;
     for at in 0..branding.bookmarks.len() {
         let was_home = is_home(branding.home_page.as_deref(), &branding.bookmarks[at].url);
         let before = branding.bookmarks[at].url.clone();
         ui.push_id(("bookmark", at), |ui| {
-            let row = bookmark_row(ui, &mut branding.bookmarks[at], was_home);
+            let tag = ck_admin_core::bookmark_tag(language, &branding.bookmarks[at].url);
+            let row = bookmark_row(ui, &mut branding.bookmarks[at], was_home, tag);
             remove = remove.or(row.remove.then_some(at));
             if row.toggle_home {
                 let url = &branding.bookmarks[at].url;
@@ -808,11 +838,15 @@ fn house(ui: &mut Ui, on: bool) -> egui::Response {
         .on_hover_text("Home page")
 }
 
+/// The room of the tag after the address: the language's name, or "Added".
+const TAG_WIDTH: f32 = 56.0;
+
 /// House, title and address in the proportion 1 to 2, then the button.
-fn bookmark_row(ui: &mut Ui, bookmark: &mut Bookmark, home: bool) -> Row {
+fn bookmark_row(ui: &mut Ui, bookmark: &mut Bookmark, home: bool, tag: &str) -> Row {
     let t = tokens(ui.ctx());
     let button = t.s.button_small;
-    let third = (ui.available_width() - 24.0 - button - t.s.button_small - 3.0 * t.s.gap) / 3.0;
+    let third =
+        (ui.available_width() - 24.0 - button - t.s.button_small - TAG_WIDTH - 4.0 * t.s.gap) / 3.0;
     ui.add_space(4.0);
     let row = ui.horizontal(|ui| {
         ui.add_space(12.0);
@@ -828,6 +862,9 @@ fn bookmark_row(ui: &mut Ui, bookmark: &mut Bookmark, home: bool) -> Row {
             .width(2.0 * third)
             .show(ui);
         name_for_readers(ui, &url, "Bookmark address");
+        ui.allocate_ui(vec2(TAG_WIDTH, button), |ui| {
+            ui.centered_and_justified(|ui| widgets::hint(ui, tag));
+        });
         let remove = icon_button(ui, Glyph::Trash, "Remove bookmark").clicked();
         Row {
             remove,

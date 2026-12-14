@@ -48,6 +48,8 @@ pub struct Library {
     picks: Picks,
     /// The ids ticked in the picker; none while nothing was changed.
     draft: Option<Vec<String>>,
+    /// The documents of the profile's language were ticked for the contest already.
+    preticked: bool,
     saving: bool,
     /// What the last save did.
     saved: String,
@@ -68,6 +70,7 @@ impl Default for Library {
             picks_for: None,
             picks: Picks::Waiting,
             draft: None,
+            preticked: false,
             saving: false,
             saved: String::new(),
             save_failure: String::new(),
@@ -163,6 +166,7 @@ impl Library {
                 self.refresh(ctx);
             }
         }
+        self.pretick(state);
         let wanted = (
             state.hub_email.clone(),
             contest_of(state).unwrap_or_default(),
@@ -173,10 +177,30 @@ impl Library {
         }
     }
 
+    /// A contest with no picks yet starts with the documents of the profile's language ticked, to
+    /// be saved or changed by the admin. Only once, so ticking everything off sticks.
+    fn pretick(&mut self, state: &AppState) {
+        let language = state
+            .profile
+            .as_ref()
+            .and_then(|p| p.settings.language.as_deref())
+            .map(ck_admin_core::language_name);
+        if let (Picks::Known(ids), Some(docs), Some(language)) = (&self.picks, &self.docs, language)
+            && ids.is_empty()
+            && !self.preticked
+            && self.draft.is_none()
+        {
+            self.preticked = true;
+            let ticked = docs_of_language(docs, &language);
+            self.draft = (!ticked.is_empty()).then_some(ticked);
+        }
+    }
+
     /// Asks the Hub for the picks of the contest in `picks_for`.
     fn ask_picks(&mut self, ctx: &Context) {
         self.picks = Picks::Waiting;
         self.draft = None;
+        self.preticked = false;
         self.saved.clear();
         self.save_failure.clear();
         let Some((Some(_), contest)) = self.picks_for.clone().filter(|(_, c)| !c.is_empty()) else {
@@ -479,6 +503,15 @@ impl Library {
     }
 }
 
+/// The ids of the files made for `language`, at most as many as a stick takes.
+fn docs_of_language(docs: &[LibraryDoc], language: &str) -> Vec<String> {
+    docs.iter()
+        .filter(|doc| doc.languages.iter().any(|l| l == language))
+        .take(MAX_DOC_PACKAGES)
+        .map(|doc| doc.id.clone())
+        .collect()
+}
+
 /// The positions of the files under their first language, in the order the languages first appear;
 /// a file for every language goes under "All languages".
 fn by_language(docs: &[LibraryDoc]) -> Vec<(String, Vec<usize>)> {
@@ -517,6 +550,25 @@ fn row_text(ui: &mut Ui, text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_contest_without_picks_starts_with_the_documents_of_the_language() {
+        let doc = |id: &str, languages: &[&str]| LibraryDoc {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            filename: format!("{id}.pdf"),
+            size: 1,
+            languages: languages.iter().map(|l| (*l).to_owned()).collect(),
+            description: None,
+        };
+        let docs = [
+            doc("guide", &["C++"]),
+            doc("start", &[]),
+            doc("py", &["Python"]),
+        ];
+        assert_eq!(docs_of_language(&docs, "C++"), ["guide"]);
+        assert_eq!(docs_of_language(&docs, "Rust").len(), 0);
+    }
 
     #[test]
     fn files_are_grouped_under_their_first_language() {
