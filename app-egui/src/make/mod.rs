@@ -113,7 +113,6 @@ impl Page {
         }
         self.follow(ui.ctx(), state);
         let dev = state.dev_tools();
-        contest_pick::team_and_site(ui, &mut state.pick, !locked);
         self.write.sticks_ui(ui, locked, dev);
         self.write.dialog_ui(ui.ctx(), Self::profile_name(state));
     }
