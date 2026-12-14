@@ -45,8 +45,8 @@ pub use hub::{
     upload_profile, wait_for_pairing, watch_pairing,
 };
 pub use hub_docs::{
-    LibraryDoc, StickDocs, contest_doc_url, contest_picks, download_library_doc, list_library,
-    save_contest_picks,
+    LibraryDoc, MAX_UPLOAD_BYTES, StickDocs, contest_doc_url, contest_picks, download_library_doc,
+    list_library, save_contest_picks, upload_library_doc,
 };
 pub use hub_images::{
     HubImage, HubImageDownload, HubImageStep, download_hub_image, list_hub_images,

@@ -387,6 +387,51 @@ mod contest_docs {
     }
 
     #[test]
+    fn a_file_from_this_computer_goes_to_the_org_library_with_the_session_in_the_header() {
+        use ck_admin_core::upload_library_doc;
+        let dir = TempDir::new().expect("temp directory");
+        let notes = dir.path().join("notes.md");
+        std::fs::write(&notes, "# Notes").expect("file");
+        let langs = vec!["cpp".to_owned()];
+        let (hub, seen) = fake_hub(vec![me(), reply("201 Created", "", "{}")]);
+        upload_library_doc(&hub, &session(), &notes, " Notes ", &langs).expect("uploaded");
+        let sent = seen.join().expect("hub").join("\n");
+        assert!(
+            sent.contains("POST /api/v1/orgs/acm/docs/file HTTP/1.1"),
+            "{sent}"
+        );
+        assert!(sent.contains("Bearer fixture-bearer"));
+        assert!(
+            sent.contains(r#""title": "Notes""#) && sent.contains("IyBOb3Rlcw=="),
+            "{sent}"
+        );
+
+        // An old Hub has no such route: a plain sentence, not a crash.
+        let (hub, _seen) = fake_hub(vec![me(), reply("404 Not Found", "", "")]);
+        let why = upload_library_doc(&hub, &session(), &notes, "Notes", &langs)
+            .unwrap_err()
+            .to_string();
+        assert!(why.contains("needs an update"), "{why}");
+
+        // Nothing is sent for a file or title the Hub would refuse (no fake Hub to answer).
+        let exe = dir.path().join("run.exe");
+        std::fs::write(&exe, "x").expect("file");
+        let big = dir.path().join("big.txt");
+        std::fs::write(&big, vec![b'a'; 8 * 1024 * 1024 + 1]).expect("file");
+        for (path, title, languages) in [
+            (&exe, "t", langs.clone()),
+            (&big, "t", langs.clone()),
+            (&notes, "", langs.clone()),
+            (&notes, "t", vec!["rust".to_owned()]),
+            (&dir.path().join("missing.md"), "t", langs.clone()),
+        ] {
+            let result =
+                upload_library_doc("http://127.0.0.1:9", &session(), path, title, &languages);
+            assert!(result.is_err());
+        }
+    }
+
+    #[test]
     fn a_missing_document_list_stops_the_stick_unless_the_admin_accepted_it() {
         let dir = TempDir::new().expect("temp directory");
         let image = crate::support::make_image_with_config_size(&dir, "docs.img", 576);
