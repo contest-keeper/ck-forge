@@ -60,7 +60,7 @@ impl Files {
             })
             .unwrap_or_default();
         let note = format!(
-            "{} of {MAX_STICK_FILES} files \u{b7} {} of {} MB",
+            "{} of {MAX_STICK_FILES} files \u{b7} {} of {} MB. Handouts, input data, templates: they stay on this computer and need a recent Keeper OS image.",
             profile.files.len(),
             size_text(used),
             MAX_STICK_FILES_TOTAL_BYTES / (1024 * 1024)
@@ -96,6 +96,16 @@ impl Files {
                             asked = Some(Asked::Remove(file.name.clone()));
                         }
                         widgets::hint(ui, &format!("{folder} \u{b7} {size}"));
+                        // Only what a viewer shows: opening a program here would run it.
+                        let copy = state
+                            .profile_path
+                            .as_deref()
+                            .map(|path| copy_of(path, file));
+                        if let Some(copy) = copy.filter(|copy| is_viewable(copy))
+                            && kit::icon_button(ui, Icon::Eye, "Open the file").clicked()
+                        {
+                            let _ = open::that(copy);
+                        }
                     });
                 });
                 ui.add_space(4.0);
@@ -114,10 +124,6 @@ impl Files {
             });
             ui.add_space(4.0);
         });
-        widgets::hint(
-            ui,
-            "Handouts, input data, templates. They stay on this computer. Needs a recent Keeper OS image.",
-        );
         widgets::note(ui, Tone::Error, &self.failure);
 
         match asked {
@@ -197,6 +203,18 @@ fn copy_of(profile_path: &std::path::Path, file: &ProfileFile) -> PathBuf {
     ck_admin_core::folder_of(profile_path)
         .join(ck_admin_core::FILES_FOLDER)
         .join(&file.name)
+}
+
+/// Whether the system viewer only shows the file: a page, a PDF, text or a picture.
+fn is_viewable(path: &std::path::Path) -> bool {
+    let extension = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase);
+    matches!(
+        extension.as_deref(),
+        Some("pdf" | "html" | "htm" | "txt" | "md" | "png" | "jpg" | "jpeg")
+    )
 }
 
 fn size_text(bytes: u64) -> String {
@@ -300,6 +318,16 @@ mod tests {
         // Another profile that has a file of the same name.
         state.profile_path = Some(data.path().join("other").join("contest-profile.json"));
         assert!(!asks(&files, &state));
+    }
+
+    #[test]
+    fn only_files_a_viewer_shows_get_an_eye() {
+        for name in ["a.PDF", "b.html", "c.txt", "d.png"] {
+            assert!(is_viewable(std::path::Path::new(name)), "{name}");
+        }
+        for name in ["run.exe", "x.bat", "noext", "p.tar.zst"] {
+            assert!(!is_viewable(std::path::Path::new(name)), "{name}");
+        }
     }
 
     #[test]

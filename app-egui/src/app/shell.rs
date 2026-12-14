@@ -23,6 +23,8 @@ const SIDEBAR_MODERN: f32 = 210.0;
 /// What a sidebar row shows at its left.
 enum Lead {
     Number(usize, bool),
+    /// A download runs: how far it is, 0 to 1.
+    Downloading(f32),
     Icon(Icon),
 }
 
@@ -62,6 +64,19 @@ fn nav_row(
                     mark,
                 );
             }
+        }
+        Lead::Downloading(fraction) => {
+            ui.painter().circle_filled(centre, 9.0, t.c.pushed);
+            let sweep = std::f32::consts::TAU * fraction.clamp(0.0, 1.0);
+            let ring = (0..=32_u8)
+                .map(|at| {
+                    let angle = -std::f32::consts::FRAC_PI_2 + sweep * f32::from(at) / 32.0;
+                    centre + vec2(angle.cos(), angle.sin()) * 8.5
+                })
+                .collect();
+            ui.painter()
+                .add(egui::Shape::line(ring, Stroke::new(2.0, t.c.accent)));
+            kit::paint_icon(ui.painter(), Icon::Download, centre, t.c.accent);
         }
         Lead::Icon(icon) => kit::paint_icon(
             ui.painter(),
@@ -152,24 +167,23 @@ impl Forge {
                     .frame(Frame::new().inner_margin(Margin::symmetric(0, 2)))
                     .show(ui, |ui| self.account_card(ui, t));
                 ui.spacing_mut().item_spacing.y = 1.0;
-                let saved = self.state.profile_path.is_some();
-                let done = [
-                    saved,
-                    self.state.base_path().is_some(),
-                    self.step == WRITE,
-                    self.state.written,
-                ];
                 group_label(ui, t, "Make a stick", true);
-                for (at, done) in done.into_iter().enumerate() {
-                    let done = done && self.step != at;
-                    let row = nav_row(
-                        ui,
-                        t,
-                        &Lead::Number(at, done),
-                        STEPS[at].title,
-                        None,
-                        self.step == at,
-                    );
+                for (at, step) in STEPS.iter().enumerate().take(WRITE + 1) {
+                    let download = self.make.download_progress().filter(|_| at == MAKE);
+                    let lead = match download {
+                        Some(fraction) => Lead::Downloading(fraction),
+                        None => Lead::Number(at, self.step_done(at)),
+                    };
+                    // The profile editor is the first step's page.
+                    let on = self.step == at
+                        || (at == PROFILE && self.step == EDIT && self.edit_from == PROFILE);
+                    let mut row = nav_row(ui, t, &lead, step.title, None, on);
+                    if let Some(fraction) = download {
+                        row = row.on_hover_text(format!(
+                            "Downloading Keeper OS: {:.0}%",
+                            fraction * 100.0
+                        ));
+                    }
                     if row.clicked() {
                         self.go(at, ui.ctx());
                     }
@@ -464,11 +478,6 @@ impl Forge {
                     _ => {}
                 }
             }
-            STICKS => {
-                if kit::icon_group(ui, &[(Icon::Refresh, "Find sticks again", true)]) == Some(0) {
-                    self.make.refresh_disks(&ctx);
-                }
-            }
             FILES => {
                 let items = [(
                     Icon::Refresh,
@@ -495,8 +504,14 @@ impl Forge {
             )
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
+                    let editing = self.step == EDIT;
                     if self.step > PROFILE && Btn::new("Back").show(ui).clicked() {
-                        self.go(self.step - 1, ui.ctx());
+                        let back = if editing {
+                            self.edit_from
+                        } else {
+                            self.step - 1
+                        };
+                        self.go(back, ui.ctx());
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         match self.step {
@@ -520,7 +535,8 @@ impl Forge {
                                     .show(ui)
                                     .clicked()
                                 {
-                                    self.go(self.step + 1, ui.ctx());
+                                    let next = if editing { MAKE } else { self.step + 1 };
+                                    self.go(next, ui.ctx());
                                 }
                             }
                         }

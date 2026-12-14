@@ -4,7 +4,8 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 
 use ck_admin_core::{
-    HUB_URL, LibraryDoc, contest_doc_url, contest_picks, list_library, save_contest_picks, vault,
+    HUB_URL, LibraryDoc, contest_picks, download_library_doc, list_library, save_contest_picks,
+    vault,
 };
 use ck_protocol::MAX_DOC_PACKAGES;
 use eframe::egui::{Context, Ui};
@@ -20,6 +21,8 @@ enum Event {
     /// The picks of a contest; none when the Hub has no such contest.
     Picks(String, Result<Option<Vec<String>>, String>),
     Saved(String, Result<(), String>),
+    /// A file downloaded for the system viewer.
+    Previewed(Result<std::path::PathBuf, String>),
 }
 
 /// What is known about the files picked for the open profile's contest.
@@ -127,6 +130,12 @@ impl Library {
                         };
                     }
                 }
+                Event::Previewed(Ok(path)) => {
+                    if let Err(error) = open::that(&path) {
+                        self.failure = format!("The file could not be opened: {error}");
+                    }
+                }
+                Event::Previewed(Err(why)) => self.failure = why,
                 Event::Saved(contest, answer) => {
                     self.saving = false;
                     match answer {
@@ -204,17 +213,33 @@ impl Library {
         self.picks = Picks::Known(picked.iter().map(|id| (*id).to_owned()).collect());
     }
 
-    /// Opens a file the contest has picked in the browser, which has the Hub's session.
-    fn preview(&mut self, contest: &str, id: &str) {
-        let Some(session) = vault::load() else {
-            "Please sign in to the Hub first.".clone_into(&mut self.failure);
-            return;
+    /// Downloads a file with the Forge's own Hub session and opens it in the viewer of this
+    /// computer, so the session never appears in an address.
+    fn preview(&mut self, doc: LibraryDoc, ctx: &Context) {
+        self.failure.clear();
+        let folder = std::env::temp_dir().join("ck-forge-preview");
+        ask_hub(
+            ctx,
+            &self.sender,
+            move |session| download_library_doc(HUB_URL, session, &doc, &folder),
+            Event::Previewed,
+        );
+    }
+
+    /// The eye of a row: opens the file in the viewer; archives cannot be read here.
+    fn eye(&mut self, ui: &mut Ui, doc: &LibraryDoc, ctx: &Context) {
+        let label = if doc.can_preview() {
+            "Open the file"
+        } else {
+            "Archives cannot be previewed"
         };
-        match contest_doc_url(HUB_URL, &session, contest, id) {
-            Ok(url) => {
-                let _ = open::that(url);
-            }
-            Err(error) => self.failure = error.to_string(),
+        let eye = ui
+            .add_enabled_ui(doc.can_preview(), |ui| {
+                kit::icon_button(ui, Icon::Eye, label)
+            })
+            .inner;
+        if eye.clicked() {
+            self.preview(doc.clone(), ctx);
         }
     }
 
@@ -240,38 +265,16 @@ impl Library {
             widgets::hint(ui, "The Hub offers no files yet.");
             return;
         }
-        let contest = contest_of(state);
-        let picked: &[String] = match &self.picks {
-            Picks::Known(ids) => ids,
-            _ => &[],
-        };
-        let mut preview = None;
+        let docs = docs.clone();
+        let ctx = ui.ctx().clone();
         kit::group(ui, |ui| {
             for (at, doc) in docs.iter().enumerate() {
                 if at > 0 {
                     kit::row_line(ui);
                 }
                 let sub = doc.description.as_deref().unwrap_or(&doc.filename);
-                let open_with = contest
-                    .as_deref()
-                    .filter(|_| doc.can_preview() && picked.contains(&doc.id));
                 let (_, ()) = ListRow::new(&doc.name, sub).show(ui, |ui| {
-                    let (label, enabled) = match open_with {
-                        Some(_) => ("Open in the browser", true),
-                        None if doc.can_preview() => (
-                            "Pick this file for the contest of the open profile to read it here",
-                            false,
-                        ),
-                        None => ("Archives cannot be read in the browser", false),
-                    };
-                    let eye = ui
-                        .add_enabled_ui(enabled, |ui| kit::icon_button(ui, Icon::Eye, label))
-                        .inner;
-                    if eye.clicked()
-                        && let Some(contest) = open_with
-                    {
-                        preview = Some((contest.to_owned(), doc.id.clone()));
-                    }
+                    self.eye(ui, doc, &ctx);
                     ui.add_space(8.0);
                     widgets::hint(ui, &format::bytes(doc.size));
                     ui.add_space(12.0);
@@ -284,13 +287,6 @@ impl Library {
                 });
             }
         });
-        if let Some((contest, id)) = preview {
-            self.preview(&contest, &id);
-        }
-        widgets::hint(
-            ui,
-            "Pick which files go on a stick in the profile, on its Advanced tab.",
-        );
     }
 
     /// The picker of the profile's Advanced tab: the Hub's files, ticked for the profile's contest.
@@ -300,7 +296,7 @@ impl Library {
             (Picks::Known(ids), draft) => format!("{} picked", draft.as_ref().unwrap_or(ids).len()),
             _ => String::new(),
         };
-        kit::section_label_note(ui, "Files from the Hub library", &note);
+        kit::section_label_note(ui, "Documents", &note);
         kit::group(ui, |ui| {
             if let Some(why) = self.cannot_pick(state, contest.as_deref()) {
                 row_text(ui, &why);
@@ -350,11 +346,11 @@ impl Library {
     /// Why files cannot be picked now, in words, or none.
     fn cannot_pick(&self, state: &AppState, contest: Option<&str>) -> Option<String> {
         if state.hub_email.is_none() {
-            return Some("Sign in to the Hub to pick files from its library.".to_owned());
+            return Some("Sign in to the Hub to pick documents.".to_owned());
         }
         if contest.is_none() {
             return Some(
-                "Choose a contest on the Sticks to write page. Files are picked for a contest."
+                "Choose a contest in the first step. Documents are picked for a contest."
                     .to_owned(),
             );
         }
@@ -376,7 +372,9 @@ impl Library {
         };
         let mut ids = self.draft.clone().unwrap_or_else(|| known.clone());
         let changed_from = known.clone();
-        let Some(docs) = &self.docs else { return };
+        let Some(docs) = self.docs.clone() else {
+            return;
+        };
         let full = ids.len() >= MAX_DOC_PACKAGES;
         let mut toggled = None;
         for (at, doc) in docs.iter().enumerate() {
@@ -391,6 +389,8 @@ impl Library {
                 .selected(on)
                 .dim(full && !on)
                 .show(ui, |ui| {
+                    self.eye(ui, doc, ctx);
+                    ui.add_space(8.0);
                     widgets::hint(ui, &format::bytes(doc.size));
                 });
             if response.clicked() && (on || !full) {

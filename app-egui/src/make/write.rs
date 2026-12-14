@@ -561,7 +561,7 @@ impl Screen {
         if self.listing {
             widgets::hint(ui, "Looking for disks\u{2026}");
         } else if !self.has_listed && idle && (self.ready() || !CAN_WRITE) {
-            // The list is there on arriving; the refresh button asks again.
+            // The list is there on arriving; "Find sticks" asks again.
             self.list(ui.ctx().clone());
         }
         if !self.ready() {
@@ -571,19 +571,12 @@ impl Screen {
             );
         }
         self.disks_ui(ui, idle && CAN_WRITE);
+        let can_find = idle && (self.ready() || !CAN_WRITE) && !self.listing;
+        if Btn::new("Find sticks").enabled(can_find).show(ui).clicked() {
+            self.list(ui.ctx().clone());
+        }
         kit::section_label(ui, "Write options");
         kit::group(ui, |ui| {
-            kit::form_row(
-                ui,
-                "Verify after write",
-                "Every stick is read back and compared before it is registered.",
-                |ui, _| {
-                    ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                        widgets::hint(ui, "Always: read back and checked");
-                    });
-                },
-            );
-            kit::separator(ui);
             kit::form_row(
                 ui,
                 "Write without contest documents",
@@ -611,13 +604,6 @@ impl Screen {
                 });
             }
         });
-    }
-
-    /// Looks for sticks again, as the button of the page does.
-    pub fn find_sticks(&mut self, ctx: &Context) {
-        if self.job.is_none() && !self.listing && (self.ready() || !CAN_WRITE) {
-            self.list(ctx.clone());
-        }
     }
 
     /// What every page that offers a write must do first: withdraw the virtual-disk allowance when the
