@@ -30,6 +30,7 @@ pub enum Icon {
     Gear,
     ChevronRight,
     ChevronDown,
+    ChevronUp,
     Close,
 }
 
@@ -109,6 +110,7 @@ pub fn paint_icon(painter: &egui::Painter, icon: Icon, c: Pos2, color: Color32) 
         Icon::Back => poly(&[v(2.5, -5.0), v(-2.5, 0.0), v(2.5, 5.0)], false),
         Icon::ChevronRight => poly(&[v(-2.0, -4.0), v(2.0, 0.0), v(-2.0, 4.0)], false),
         Icon::ChevronDown => poly(&[v(-4.0, -2.0), v(0.0, 2.0), v(4.0, -2.0)], false),
+        Icon::ChevronUp => poly(&[v(-4.0, 2.0), v(0.0, -2.0), v(4.0, 2.0)], false),
         Icon::Document => {
             poly(
                 &[
