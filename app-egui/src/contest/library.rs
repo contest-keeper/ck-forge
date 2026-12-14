@@ -300,6 +300,10 @@ impl Library {
         kit::group(ui, |ui| {
             if let Some(why) = self.cannot_pick(state, contest.as_deref()) {
                 row_text(ui, &why);
+                // Without a contest the list can still be read, and its files opened.
+                if contest.is_none() && state.hub_email.is_some() {
+                    self.browse(ui, ctx);
+                }
                 return;
             }
             let Some(contest) = contest else { return };
@@ -366,6 +370,28 @@ impl Library {
         }
     }
 
+    /// The files grouped by language, to read and open but not to pick.
+    fn browse(&mut self, ui: &mut Ui, ctx: &Context) {
+        let Some(docs) = self.docs.clone() else {
+            return;
+        };
+        for (language, members) in by_language(&docs) {
+            kit::row_line(ui);
+            group_title(ui, &language);
+            for (at, doc) in members.into_iter().map(|at| &docs[at]).enumerate() {
+                if at > 0 {
+                    kit::row_line(ui);
+                }
+                let sub = doc.description.as_deref().unwrap_or(&doc.filename);
+                let (_, ()) = ListRow::new(&doc.name, sub).show(ui, |ui| {
+                    self.eye(ui, doc, ctx);
+                    ui.add_space(8.0);
+                    widgets::hint(ui, &format::bytes(doc.size));
+                });
+            }
+        }
+    }
+
     fn tick_list(&mut self, ui: &mut Ui, contest: &str, ctx: &Context) {
         let Picks::Known(known) = &self.picks else {
             return;
@@ -377,24 +403,32 @@ impl Library {
         };
         let full = ids.len() >= MAX_DOC_PACKAGES;
         let mut toggled = None;
-        for (at, doc) in docs.iter().enumerate() {
-            if at > 0 {
+        let mut first = true;
+        for (language, members) in by_language(&docs) {
+            if !first {
                 kit::row_line(ui);
             }
-            let on = ids.contains(&doc.id);
-            let sub = doc.description.as_deref().unwrap_or(&doc.filename);
-            // A full list can only lose files.
-            let (response, ()) = ListRow::new(&doc.name, sub)
-                .pick(Pick::Box)
-                .selected(on)
-                .dim(full && !on)
-                .show(ui, |ui| {
-                    self.eye(ui, doc, ctx);
-                    ui.add_space(8.0);
-                    widgets::hint(ui, &format::bytes(doc.size));
-                });
-            if response.clicked() && (on || !full) {
-                toggled = Some(doc.id.clone());
+            first = false;
+            group_title(ui, &language);
+            for (at, doc) in members.into_iter().map(|at| &docs[at]).enumerate() {
+                if at > 0 {
+                    kit::row_line(ui);
+                }
+                let on = ids.contains(&doc.id);
+                let sub = doc.description.as_deref().unwrap_or(&doc.filename);
+                // A full list can only lose files.
+                let (response, ()) = ListRow::new(&doc.name, sub)
+                    .pick(Pick::Box)
+                    .selected(on)
+                    .dim(full && !on)
+                    .show(ui, |ui| {
+                        self.eye(ui, doc, ctx);
+                        ui.add_space(8.0);
+                        widgets::hint(ui, &format::bytes(doc.size));
+                    });
+                if response.clicked() && (on || !full) {
+                    toggled = Some(doc.id.clone());
+                }
             }
         }
         if let Some(id) = toggled {
@@ -441,6 +475,32 @@ impl Library {
     }
 }
 
+/// The positions of the files under their first language, in the order the languages first appear;
+/// a file for every language goes under "All languages".
+fn by_language(docs: &[LibraryDoc]) -> Vec<(String, Vec<usize>)> {
+    let mut groups: Vec<(String, Vec<usize>)> = Vec::new();
+    for (at, doc) in docs.iter().enumerate() {
+        let language = doc
+            .languages
+            .first()
+            .map_or("All languages", String::as_str);
+        match groups.iter_mut().find(|(name, _)| name == language) {
+            Some((_, members)) => members.push(at),
+            None => groups.push((language.to_owned(), vec![at])),
+        }
+    }
+    groups
+}
+
+fn group_title(ui: &mut Ui, language: &str) {
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.add_space(12.0);
+        widgets::strong(ui, language);
+    });
+    ui.add_space(2.0);
+}
+
 fn row_text(ui: &mut Ui, text: &str) {
     ui.add_space(6.0);
     ui.horizontal(|ui| {
@@ -448,4 +508,35 @@ fn row_text(ui: &mut Ui, text: &str) {
         widgets::hint(ui, text);
     });
     ui.add_space(6.0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn files_are_grouped_under_their_first_language() {
+        let doc = |name: &str, languages: &[&str]| LibraryDoc {
+            id: name.to_owned(),
+            name: name.to_owned(),
+            filename: format!("{name}.pdf"),
+            size: 1,
+            languages: languages.iter().map(|l| (*l).to_owned()).collect(),
+            description: None,
+        };
+        let docs = [
+            doc("a", &["C++"]),
+            doc("b", &[]),
+            doc("c", &["Python", "C++"]),
+            doc("d", &["C++"]),
+        ];
+        assert_eq!(
+            by_language(&docs),
+            [
+                ("C++".to_owned(), vec![0, 3]),
+                ("All languages".to_owned(), vec![1]),
+                ("Python".to_owned(), vec![2]),
+            ]
+        );
+    }
 }

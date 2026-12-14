@@ -461,6 +461,7 @@ impl Forge {
                                         ui,
                                         &mut self.state,
                                         &mut self.tab,
+                                        &mut self.files,
                                     );
                                     self.after_pick(ask, ui.ctx());
                                 }

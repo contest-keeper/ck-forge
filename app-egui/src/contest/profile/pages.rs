@@ -4,7 +4,7 @@
 use eframe::egui::{self, Align, Layout, Rect, Sense, Stroke, Ui, vec2};
 
 use super::{Entry, PendingDiscard, RowAction, Screen, checked, is_open, merged, summary};
-use crate::contest::{Ask, Tab, forms};
+use crate::contest::{Ask, Library, Tab, forms};
 use crate::kit::{self, Icon, ListRow, Pick};
 use crate::state::AppState;
 use crate::theme::{Weight, font, tokens};
@@ -303,7 +303,13 @@ impl Screen {
     }
 
     /// The editor: the tabs at the left, the form of the chosen tab at the right.
-    pub fn show_editor(&mut self, ui: &mut Ui, state: &mut AppState, tab: &mut Tab) -> Option<Ask> {
+    pub fn show_editor(
+        &mut self,
+        ui: &mut Ui,
+        state: &mut AppState,
+        tab: &mut Tab,
+        library: &mut Library,
+    ) -> Option<Ask> {
         if self.hub.busy() {
             ui.disable();
         }
@@ -332,7 +338,7 @@ impl Screen {
             ui.allocate_ui_with_layout(vec2(rest, 0.0), Layout::top_down(Align::Min), |ui| {
                 ui.set_width(rest);
                 ui.spacing_mut().item_spacing.y = tokens(ui.ctx()).s.gap;
-                self.tab_page(ui, state, *tab);
+                self.tab_page(ui, state, *tab, library);
             });
         });
         if self.delete_question(ui.ctx(), state) {
@@ -341,7 +347,7 @@ impl Screen {
         ask
     }
 
-    fn tab_page(&mut self, ui: &mut Ui, state: &mut AppState, tab: Tab) {
+    fn tab_page(&mut self, ui: &mut Ui, state: &mut AppState, tab: Tab, library: &mut Library) {
         let Some(profile) = &state.profile else {
             return;
         };
@@ -375,6 +381,7 @@ impl Screen {
                     forms::stick_identity(ui, &mut profile.settings);
                 }
                 self.files.show(ui, state);
+                library.picker(ui, state, &ui.ctx().clone());
                 if let Some(profile) = &state.profile {
                     let settings = profile.settings.clone();
                     forms::more(ui, &settings, HUB_URL, |ui| self.other_places(ui, state));
@@ -604,16 +611,17 @@ mod tests {
                 typed: forms::Typed::read(state.profile.as_ref().expect("profile")),
                 ..Screen::default()
             };
+            let mut library = Library::default();
             let tab = *tab;
             let mut harness = Harness::builder()
                 .with_size([900.0, 3000.0])
                 .with_accessibility_check(false)
                 .build_ui_state(
-                    |ui, (screen, state): &mut (Screen, AppState)| {
+                    |ui, (screen, state, library): &mut (Screen, AppState, Library)| {
                         crate::theme::apply(ui.ctx(), crate::theme::Look::default());
-                        screen.tab_page(ui, state, tab);
+                        screen.tab_page(ui, state, tab, library);
                     },
-                    (screen, state),
+                    (screen, state, std::mem::take(&mut library)),
                 );
             harness.run_steps(4);
             for (other, others) in &tabs {
