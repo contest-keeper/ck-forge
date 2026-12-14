@@ -42,6 +42,7 @@ pub struct Library {
     failure: String,
     /// The account the list was asked for; another account asks again.
     asked_for: Option<String>,
+    asked_org: Option<String>,
     /// The account and contest the picks were asked for.
     picks_for: Option<(Option<String>, String)>,
     picks: Picks,
@@ -63,6 +64,7 @@ impl Default for Library {
             loading: false,
             failure: String::new(),
             asked_for: None,
+            asked_org: None,
             picks_for: None,
             picks: Picks::Waiting,
             draft: None,
@@ -151,8 +153,10 @@ impl Library {
                 }
             }
         }
-        if self.asked_for != state.hub_email {
+        let org = state.hub_org.as_ref().map(|(slug, _)| slug.clone());
+        if self.asked_for != state.hub_email || self.asked_org != org {
             self.asked_for.clone_from(&state.hub_email);
+            self.asked_org = org;
             self.docs = None;
             self.failure.clear();
             if state.hub_email.is_some() {
