@@ -84,18 +84,14 @@ impl Files {
         let Some(profile) = &state.profile else {
             return;
         };
-        let used: u64 = state
-            .profile_path
-            .as_ref()
-            .map(|path| {
-                profile
-                    .files
-                    .iter()
-                    .filter_map(|file| std::fs::metadata(copy_of(path, file)).ok())
-                    .map(|meta| meta.len())
-                    .sum()
-            })
-            .unwrap_or_default();
+        let used: u64 = state.profile_path.as_ref().map_or_default(|path| {
+            profile
+                .files
+                .iter()
+                .filter_map(|file| std::fs::metadata(copy_of(path, file)).ok())
+                .map(|meta| meta.len())
+                .sum()
+        });
         let count = profile.files.len() + library.picked_count();
         let sizes = format!(
             "{count} of {MAX_STICK_FILES} files \u{b7} {} of {} MB",
@@ -177,6 +173,7 @@ impl Files {
             "all-files",
             640.0,
             "Files for contestants",
+            false,
             |ui| {
                 kit::group(ui, |ui| {
                     ui.add_space(6.0);
@@ -303,6 +300,7 @@ impl Files {
             "add-file",
             520.0,
             "Add a file",
+            false,
             |ui| {
                 let mut dialog = dialog.borrow_mut();
                 let dialog = &mut *dialog;

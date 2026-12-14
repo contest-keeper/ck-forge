@@ -171,6 +171,7 @@ fn window(
         "all-rows",
         640.0,
         spec.title,
+        false,
         |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             kit::group(ui, |ui| {

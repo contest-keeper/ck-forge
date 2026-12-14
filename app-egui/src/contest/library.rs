@@ -288,8 +288,7 @@ impl Library {
         };
         let title = path
             .file_stem()
-            .map(|stem| stem.to_string_lossy().into_owned())
-            .unwrap_or_default();
+            .map_or_default(|stem| stem.to_string_lossy().into_owned());
         self.adding = Some(Adding {
             path,
             title,
@@ -308,8 +307,7 @@ impl Library {
         let name = adding
             .path
             .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
+            .map_or_default(|n| n.to_string_lossy().into_owned());
         let busy = adding.busy;
         // One frame behind the typing, which is fine for a button.
         let ready = !busy && !too_big && !adding.title.trim().is_empty();
@@ -827,14 +825,12 @@ fn by_language(docs: &[LibraryDoc]) -> Vec<(String, Vec<usize>)> {
 /// A group's name: small grey capitals on a light band.
 pub(super) fn group_title(ui: &mut Ui, language: &str) {
     let t = crate::theme::tokens(ui.ctx());
-    let (rect, _) = ui.allocate_exact_size(
-        eframe::egui::vec2(ui.available_width(), 24.0),
-        eframe::egui::Sense::hover(),
-    );
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.0), egui::Sense::hover());
     ui.painter().rect_filled(rect, 0.0, t.c.soft);
     ui.painter().text(
-        eframe::egui::pos2(rect.left() + 14.0, rect.center().y),
-        eframe::egui::Align2::LEFT_CENTER,
+        egui::pos2(rect.left() + 14.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
         language.to_uppercase(),
         crate::theme::font(crate::theme::Weight::Semibold, t.s.hint),
         t.c.muted,
