@@ -1322,6 +1322,7 @@ pub fn recording_page(ui: &mut Ui, settings: &mut Settings) {
         kit::form_row(ui, "Upload", "", |ui, _| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let options = [
+                    (UploadMode::Keep, "Don't upload"),
                     (UploadMode::DuringContest, "While it runs"),
                     (UploadMode::AfterContest, "After the contest"),
                 ];
