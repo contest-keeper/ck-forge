@@ -1573,6 +1573,38 @@ pub fn question<A, B>(
     (a, b, closed || dismissed)
 }
 
+/// A question with one hint line, a danger button named `action` and Cancel: Some(true) when the
+/// action was chosen, Some(false) for Cancel, the X or Escape, None while it is still open.
+pub fn confirm(
+    ctx: &egui::Context,
+    id: &str,
+    width: f32,
+    title: &str,
+    hint_text: &str,
+    action: &str,
+) -> Option<bool> {
+    let ((), answer, closed) = question(
+        ctx,
+        id,
+        width,
+        title,
+        |ui| {
+            hint(ui, hint_text);
+        },
+        |ui| {
+            let mut choice = None;
+            if Btn::new(action).danger().show(ui).clicked() {
+                choice = Some(true);
+            }
+            if Btn::new("Cancel").show(ui).clicked() {
+                choice = Some(false);
+            }
+            choice
+        },
+    );
+    answer.or(closed.then_some(false))
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

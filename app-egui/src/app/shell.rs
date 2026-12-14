@@ -451,26 +451,14 @@ impl Forge {
         if !ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false) {
             return;
         }
-        let ((), answer, closed) = widgets::question(
+        let choice = widgets::confirm(
             ctx,
             "sign-out",
             400.0,
             "Sign out of the Hub?",
-            |ui| {
-                widgets::hint(ui, "You can sign in again any time.");
-            },
-            |ui| {
-                let mut choice = None;
-                if Btn::new("Sign out").danger().show(ui).clicked() {
-                    choice = Some(true);
-                }
-                if Btn::new("Cancel").show(ui).clicked() {
-                    choice = Some(false);
-                }
-                choice
-            },
+            "You can sign in again any time.",
+            "Sign out",
         );
-        let choice = answer.or(closed.then_some(false));
         match choice {
             Some(true) => {
                 self.hub.end_session();

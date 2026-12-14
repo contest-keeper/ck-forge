@@ -452,7 +452,11 @@ impl Screen {
                     "This account belongs to several organizations. Forge works in one at a time.",
                 );
                 for found in &self.organizations {
-                    let sub = if found.name.is_empty() { "" } else { &found.slug };
+                    let sub = if found.name.is_empty() {
+                        ""
+                    } else {
+                        &found.slug
+                    };
                     let row = kit::ListRow::new(found.title(), sub)
                         .pick(kit::Pick::Radio)
                         .selected(on.as_deref() == Some(found.slug.as_str()));

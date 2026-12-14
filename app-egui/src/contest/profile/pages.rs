@@ -306,29 +306,14 @@ impl Screen {
     /// "Unsaved changes will be lost": asked before another profile replaces the one being edited.
     fn discard_question(&mut self, ctx: &egui::Context, state: &mut AppState) -> Option<Ask> {
         let pending = self.pending_discard.clone()?;
-        let ((), answer, closed) = widgets::question(
+        let choice = widgets::confirm(
             ctx,
             "discard",
             420.0,
             "Unsaved changes will be lost",
-            |ui| {
-                widgets::hint(
-                    ui,
-                    "The profile you are editing has changes that were not saved.",
-                );
-            },
-            |ui| {
-                let mut choice = None;
-                if Btn::new("Discard changes").danger().show(ui).clicked() {
-                    choice = Some(true);
-                }
-                if Btn::new("Cancel").show(ui).clicked() {
-                    choice = Some(false);
-                }
-                choice
-            },
+            "The profile you are editing has changes that were not saved.",
+            "Discard changes",
         );
-        let choice = answer.or(closed.then_some(false));
         match choice {
             Some(true) => {
                 self.pending_discard = None;
@@ -501,26 +486,14 @@ impl Screen {
         if self.confirm_delete.is_none() {
             return false;
         }
-        let ((), answer, closed) = widgets::question(
+        let choice = widgets::confirm(
             ctx,
             "delete-profile",
             420.0,
             "Delete this profile?",
-            |ui| {
-                widgets::hint(ui, "It is removed from this computer and from the Hub.");
-            },
-            |ui| {
-                let mut choice = None;
-                if Btn::new("Delete profile").danger().show(ui).clicked() {
-                    choice = Some(true);
-                }
-                if Btn::new("Cancel").show(ui).clicked() {
-                    choice = Some(false);
-                }
-                choice
-            },
+            "It is removed from this computer and from the Hub.",
+            "Delete profile",
         );
-        let choice = answer.or(closed.then_some(false));
         match choice {
             Some(true) => {
                 let Some((file, id)) = self.confirm_delete.take() else {
