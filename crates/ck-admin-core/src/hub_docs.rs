@@ -328,7 +328,7 @@ impl LibraryDoc {
     #[must_use]
     pub fn can_preview(&self) -> bool {
         let name = self.filename.to_ascii_lowercase();
-        [".pdf", ".html", ".htm", ".txt"]
+        [".pdf", ".html", ".htm", ".txt", ".md"]
             .iter()
             .any(|suffix| name.ends_with(suffix))
     }
@@ -375,6 +375,88 @@ pub fn download_library_doc(
         return Err(Error::Hub("The file is too big to preview.".into()));
     }
     Ok(path)
+}
+
+/// The most the Hub takes for one file added from this computer.
+pub const MAX_UPLOAD_BYTES: u64 = 8 * 1024 * 1024;
+const UPLOAD_TYPES: [&str; 8] = ["md", "html", "htm", "txt", "pdf", "png", "jpg", "jpeg"];
+
+/// Adds one file from this computer to the organization's shared library on the Hub. The Hub
+/// turns it into a document and checks it again. `languages` are Hub codes (`c`, `cpp`, `python3`).
+///
+/// # Errors
+/// A name, type, title or size the Hub would refuse, a file that cannot be read, a Hub error, or a
+/// Hub too old to take files (said in words).
+pub fn upload_library_doc(
+    hub: &str,
+    session: &HubSession,
+    path: &Path,
+    title: &str,
+    languages: &[String],
+) -> Result<(), Error> {
+    use base64::Engine as _;
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| is_valid_stick_file_name(name))
+        .ok_or_else(|| Error::Hub("This file name cannot be used.".into()))?;
+    let allowed = Path::new(name).extension().is_some_and(|ext| {
+        UPLOAD_TYPES
+            .iter()
+            .any(|allowed| ext.eq_ignore_ascii_case(allowed))
+    });
+    if !allowed {
+        return Err(Error::Hub(
+            "The Hub takes Markdown, HTML, text, PDF, PNG and JPEG files.".into(),
+        ));
+    }
+    let title = title.trim();
+    if title.is_empty() || title.len() > 100 || title.chars().any(char::is_control) {
+        return Err(Error::Hub(
+            "Give the file a title of up to 100 characters.".into(),
+        ));
+    }
+    if languages.len() > 8
+        || !languages
+            .iter()
+            .all(|code| matches!(code.as_str(), "c" | "cpp" | "python3"))
+    {
+        return Err(Error::Hub("A language is not valid.".into()));
+    }
+    let read = |_: io::Error| Error::Hub("The file could not be read.".into());
+    let mut bytes = Vec::new();
+    File::open(path)
+        .map_err(read)?
+        .take(MAX_UPLOAD_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(read)?;
+    if bytes.len() as u64 > MAX_UPLOAD_BYTES {
+        return Err(Error::Hub("The file is bigger than 8 MB.".into()));
+    }
+    let hub = checked_base(hub)?;
+    let url = session.org_url(hub, "/docs/file")?;
+    let body = serde_json::json!({
+        "filename": name, "title": title, "languages": languages,
+        "data_base64": base64::engine::general_purpose::STANDARD.encode(&bytes),
+    });
+    let answer = crate::hub::agent()
+        .post(&url)
+        .header(ureq::http::header::AUTHORIZATION, session.authorization()?)
+        .send_json(body)
+        .map_err(|_| Error::Hub("The Hub could not be reached.".into()))?;
+    match answer.status() {
+        StatusCode::CREATED | StatusCode::OK => Ok(()),
+        StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED => Err(Error::Hub(
+            "This Hub cannot add files from a computer yet. It needs an update first.".into(),
+        )),
+        StatusCode::PAYLOAD_TOO_LARGE => Err(Error::Hub(
+            "The Hub refused the file: it is too big, or the library is full.".into(),
+        )),
+        StatusCode::UNSUPPORTED_MEDIA_TYPE | StatusCode::BAD_REQUEST => Err(Error::Hub(
+            "The Hub refused the file: it is not what its name says.".into(),
+        )),
+        status => Err(hub_status(status, "add files to the library")),
+    }
 }
 
 /// The path of a contest's documents on the Hub, below the organization.

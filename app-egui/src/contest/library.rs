@@ -4,16 +4,16 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 
 use ck_admin_core::{
-    HUB_URL, LibraryDoc, contest_picks, download_library_doc, list_library, save_contest_picks,
-    vault,
+    HUB_URL, LibraryDoc, MAX_UPLOAD_BYTES, contest_picks, download_library_doc, list_library,
+    save_contest_picks, upload_library_doc, vault,
 };
 use ck_protocol::MAX_DOC_PACKAGES;
-use eframe::egui::{Context, Ui};
+use eframe::egui::{self, Context, Ui};
 
 use crate::kit::{self, Icon, ListRow, Pick};
 use crate::make::format;
 use crate::state::AppState;
-use crate::widgets::{self, Btn, Tone};
+use crate::widgets::{self, Btn, Input, Tone};
 
 /// What the Hub answered, from a thread.
 enum Event {
@@ -23,6 +23,20 @@ enum Event {
     Saved(String, Result<(), String>),
     /// A file downloaded for the system viewer.
     Previewed(Result<std::path::PathBuf, String>),
+    /// A file from this computer was added to the library, or the Hub said why not.
+    Added(Result<(), String>),
+}
+
+/// The languages a file can be for, as the Hub names them.
+const LANGUAGES: [(&str, &str); 3] = [("c", "C"), ("cpp", "C++"), ("python3", "Python")];
+
+/// The dialog that asks for a title and languages before a picked file goes to the Hub.
+struct Adding {
+    path: std::path::PathBuf,
+    title: String,
+    languages: [bool; 3],
+    busy: bool,
+    failure: String,
 }
 
 /// What is known about the files picked for the open profile's contest.
@@ -51,9 +65,12 @@ pub struct Library {
     /// The documents of the profile's language were ticked for the contest already.
     preticked: bool,
     saving: bool,
+    /// The file being downloaded for the viewer, so its eye shows it is busy.
+    previewing: Option<String>,
     /// What the last save did.
     saved: String,
     save_failure: String,
+    adding: Option<Adding>,
     events: Receiver<Event>,
     sender: Sender<Event>,
 }
@@ -72,8 +89,10 @@ impl Default for Library {
             draft: None,
             preticked: false,
             saving: false,
+            previewing: None,
             saved: String::new(),
             save_failure: String::new(),
+            adding: None,
             events,
             sender,
         }
@@ -136,11 +155,26 @@ impl Library {
                     }
                 }
                 Event::Previewed(Ok(path)) => {
+                    self.previewing = None;
                     if let Err(error) = open::that(&path) {
                         self.failure = format!("The file could not be opened: {error}");
                     }
                 }
-                Event::Previewed(Err(why)) => self.failure = why,
+                Event::Previewed(Err(why)) => {
+                    self.previewing = None;
+                    self.failure = why;
+                }
+                Event::Added(Ok(())) => {
+                    self.adding = None;
+                    self.loading = false;
+                    self.refresh(ctx);
+                }
+                Event::Added(Err(why)) => {
+                    if let Some(adding) = &mut self.adding {
+                        adding.busy = false;
+                        adding.failure = why;
+                    }
+                }
                 Event::Saved(contest, answer) => {
                     self.saving = false;
                     match answer {
@@ -241,10 +275,108 @@ impl Library {
         self.picks = Picks::Known(picked.iter().map(|id| (*id).to_owned()).collect());
     }
 
+    /// Asks for a file on this computer, then for its title and languages.
+    pub fn add_from_computer(&mut self) {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter(
+                "Documents and pictures",
+                &["md", "html", "htm", "txt", "pdf", "png", "jpg", "jpeg"],
+            )
+            .pick_file()
+        else {
+            return;
+        };
+        let title = path
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.adding = Some(Adding {
+            path,
+            title,
+            languages: [false; 3],
+            busy: false,
+            failure: String::new(),
+        });
+    }
+
+    /// The dialog of a file about to be added to the Hub's library.
+    pub fn dialog(&mut self, ctx: &Context) {
+        let Some(adding) = &mut self.adding else {
+            return;
+        };
+        let too_big = std::fs::metadata(&adding.path).is_ok_and(|m| m.len() > MAX_UPLOAD_BYTES);
+        let name = adding
+            .path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let busy = adding.busy;
+        // One frame behind the typing, which is fine for a button.
+        let ready = !busy && !too_big && !adding.title.trim().is_empty();
+        let (mut upload, mut cancel) = (false, false);
+        let ((), (), closed, _) = widgets::dialog_parts(
+            ctx,
+            "add-library-file",
+            440.0,
+            "Add to the Hub library",
+            false,
+            |ui| {
+                widgets::hint(
+                    ui,
+                    &format!("{name}. It will be shared with every contest of your organization."),
+                );
+                widgets::field(ui, "Title", None, None, |ui, id| {
+                    Input::new(&mut adding.title).show(ui).labelled_by(id);
+                });
+                widgets::strong(ui, "Languages (none means all)");
+                for (on, (_, label)) in adding.languages.iter_mut().zip(LANGUAGES) {
+                    widgets::check(ui, on, label);
+                }
+                if too_big {
+                    widgets::note(ui, Tone::Error, "The Hub takes files up to 8 MB.");
+                }
+                widgets::note(ui, Tone::Error, &adding.failure);
+            },
+            |ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    upload = Btn::new("Upload")
+                        .primary()
+                        .enabled(ready)
+                        .show(ui)
+                        .clicked();
+                    cancel = Btn::new("Cancel").enabled(!busy).show(ui).clicked();
+                });
+            },
+            true,
+        );
+        if (cancel || closed) && !adding.busy {
+            self.adding = None;
+        } else if upload {
+            adding.busy = true;
+            adding.failure.clear();
+            let (path, title) = (adding.path.clone(), adding.title.clone());
+            let languages: Vec<String> = adding
+                .languages
+                .iter()
+                .zip(LANGUAGES)
+                .filter(|(on, _)| **on)
+                .map(|(_, (code, _))| (*code).to_owned())
+                .collect();
+            ask_hub(
+                ctx,
+                &self.sender,
+                move |session| upload_library_doc(HUB_URL, session, &path, &title, &languages),
+                Event::Added,
+            );
+        }
+    }
+
     /// Downloads a file with the Forge's own Hub session and opens it in the viewer of this
     /// computer, so the session never appears in an address.
     fn preview(&mut self, doc: LibraryDoc, ctx: &Context) {
         self.failure.clear();
+        self.previewing = Some(doc.id.clone());
         let folder = std::env::temp_dir().join("ck-forge-preview");
         ask_hub(
             ctx,
@@ -261,8 +393,14 @@ impl Library {
         } else {
             "Archives cannot be previewed"
         };
+        if self.previewing.as_deref() == Some(doc.id.as_str()) {
+            let size = ui.spacing().interact_size.y;
+            ui.add_sized([size, size], egui::Spinner::new().size(14.0))
+                .on_hover_text("Downloading the file");
+            return;
+        }
         let eye = ui
-            .add_enabled_ui(doc.can_preview(), |ui| {
+            .add_enabled_ui(doc.can_preview() && self.previewing.is_none(), |ui| {
                 kit::icon_button(ui, Icon::Eye, label)
             })
             .inner;
@@ -296,23 +434,22 @@ impl Library {
         let docs = docs.clone();
         let ctx = ui.ctx().clone();
         kit::group(ui, |ui| {
-            for (at, doc) in docs.iter().enumerate() {
-                if at > 0 {
+            for (n, (language, members)) in by_language(&docs).into_iter().enumerate() {
+                if n > 0 {
                     kit::row_line(ui);
                 }
-                let sub = doc.description.as_deref().unwrap_or(&doc.filename);
-                let (_, ()) = ListRow::new(&doc.name, sub).show(ui, |ui| {
-                    self.eye(ui, doc, &ctx);
-                    ui.add_space(8.0);
-                    widgets::hint(ui, &format::bytes(doc.size));
-                    ui.add_space(12.0);
-                    let languages = if doc.languages.is_empty() {
-                        "All".to_owned()
-                    } else {
-                        doc.languages.join(", ")
-                    };
-                    widgets::hint(ui, &languages);
-                });
+                group_title(ui, &language);
+                for (at, doc) in members.into_iter().map(|at| &docs[at]).enumerate() {
+                    if at > 0 {
+                        kit::row_line(ui);
+                    }
+                    let sub = doc.description.as_deref().unwrap_or(&doc.filename);
+                    let (_, ()) = ListRow::new(&doc.name, sub).show(ui, |ui| {
+                        self.eye(ui, doc, &ctx);
+                        ui.add_space(8.0);
+                        widgets::hint(ui, &format::bytes(doc.size));
+                    });
+                }
             }
         });
     }

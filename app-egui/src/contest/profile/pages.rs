@@ -145,11 +145,10 @@ impl Screen {
                 first = false;
                 let here = open == Some(at);
                 let mut row = ListRow::new(&entry.name, kept_text(entry)).selected(here);
-                row = if library {
-                    row.icon(Icon::Document)
-                } else {
-                    row.pick(Pick::Radio)
-                };
+                // The library page lists the profiles plainly, as the design has them.
+                if !library {
+                    row = row.pick(Pick::Radio);
+                }
                 let (response, ()) = row.show(ui, |ui| {
                     // The profile the contest chosen for the next write starts from.
                     if entry.hub_id.is_some()
@@ -267,23 +266,29 @@ impl Screen {
     /// "Unsaved changes will be lost": asked before another profile replaces the one being edited.
     fn discard_question(&mut self, ctx: &egui::Context, state: &mut AppState) -> Option<Ask> {
         let pending = self.pending_discard.clone()?;
-        let (choice, _) = widgets::dialog(ctx, "discard", 400.0, |ui| {
-            widgets::dialog_title(ui, "Unsaved changes will be lost");
-            widgets::hint(
-                ui,
-                "The profile you are editing has changes that were not saved.",
-            );
-            let mut choice = None;
-            ui.horizontal(|ui| {
+        let ((), answer, closed) = widgets::question(
+            ctx,
+            "discard",
+            420.0,
+            "Unsaved changes will be lost",
+            |ui| {
+                widgets::hint(
+                    ui,
+                    "The profile you are editing has changes that were not saved.",
+                );
+            },
+            |ui| {
+                let mut choice = None;
+                if Btn::new("Discard changes").danger().show(ui).clicked() {
+                    choice = Some(true);
+                }
                 if Btn::new("Cancel").show(ui).clicked() {
                     choice = Some(false);
                 }
-                if Btn::new("Discard").danger().show(ui).clicked() {
-                    choice = Some(true);
-                }
-            });
-            choice
-        });
+                choice
+            },
+        );
+        let choice = answer.or(closed.then_some(false));
         match choice {
             Some(true) => {
                 self.pending_discard = None;
@@ -452,20 +457,26 @@ impl Screen {
         if self.confirm_delete.is_none() {
             return false;
         }
-        let (choice, _) = widgets::dialog(ctx, "delete-profile", 400.0, |ui| {
-            widgets::dialog_title(ui, "Delete this profile?");
-            widgets::hint(ui, "It is removed from this computer and from the Hub.");
-            let mut choice = None;
-            ui.horizontal(|ui| {
+        let ((), answer, closed) = widgets::question(
+            ctx,
+            "delete-profile",
+            420.0,
+            "Delete this profile?",
+            |ui| {
+                widgets::hint(ui, "It is removed from this computer and from the Hub.");
+            },
+            |ui| {
+                let mut choice = None;
+                if Btn::new("Delete profile").danger().show(ui).clicked() {
+                    choice = Some(true);
+                }
                 if Btn::new("Cancel").show(ui).clicked() {
                     choice = Some(false);
                 }
-                if Btn::new("Delete").danger().show(ui).clicked() {
-                    choice = Some(true);
-                }
-            });
-            choice
-        });
+                choice
+            },
+        );
+        let choice = answer.or(closed.then_some(false));
         match choice {
             Some(true) => {
                 self.confirm_delete = None;

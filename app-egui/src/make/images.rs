@@ -423,20 +423,26 @@ impl Screen {
         let Some(path) = self.deleting.clone() else {
             return;
         };
-        let (choice, _) = widgets::dialog(ctx, "delete-image", 420.0, |ui| {
-            widgets::dialog_title(ui, "Delete this image file?");
-            widgets::hint(ui, &path.display().to_string());
-            let mut choice = None;
-            ui.horizontal(|ui| {
-                if Btn::new("Cancel").show(ui).clicked() {
-                    choice = Some(false);
-                }
+        let ((), answer, closed) = widgets::question(
+            ctx,
+            "delete-image",
+            440.0,
+            "Delete this image file?",
+            |ui| {
+                widgets::hint(ui, &path.display().to_string());
+            },
+            |ui| {
+                let mut choice = None;
                 if Btn::new("Delete").danger().show(ui).clicked() {
                     choice = Some(true);
                 }
-            });
-            choice
-        });
+                if Btn::new("Cancel").show(ui).clicked() {
+                    choice = Some(false);
+                }
+                choice
+            },
+        );
+        let choice = answer.or(closed.then_some(false));
         match choice {
             Some(true) => {
                 self.deleting = None;

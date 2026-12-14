@@ -837,53 +837,56 @@ impl Screen {
         };
         let can_erase = self.can_erase(false);
         let understood = &mut self.understood;
-        let (answer, dismissed) = widgets::dialog(ctx, "erase-question", 420.0, |ui| {
-            let t = tokens(ui.ctx());
-            widgets::paragraph(ui, &title, Weight::Bold, t.s.h2 + 2.0, t.c.text, 1.3);
-            widgets::paragraph(
-                ui,
-                &format!(
-                    "Everything on {} erased and {image} is written with the profile {profile}. This cannot be undone.",
-                    if names.len() == 1 { "it is" } else { "them is" }
-                ),
-                Weight::Regular,
-                t.s.rem,
-                t.c.muted,
-                1.4,
-            );
-            if !before.is_empty() {
-                widgets::note(
+        let ((), answer, dismissed) = widgets::question(
+            ctx,
+            "erase-question",
+            460.0,
+            &title,
+            |ui| {
+                let t = tokens(ui.ctx());
+                widgets::paragraph(
                     ui,
-                    Tone::Warn,
                     &format!(
-                        "Written before as {}. The old key can be retired after the write (Retire old sticks).",
-                        before.join(", ")
+                        "Everything on {} erased and {image} is written with the profile {profile}. This cannot be undone.",
+                        if names.len() == 1 { "it is" } else { "them is" }
                     ),
+                    Weight::Regular,
+                    t.s.rem,
+                    t.c.muted,
+                    1.4,
                 );
-            }
-            widgets::check(
-                ui,
-                understood,
-                "I understand everything on this disk will be erased.",
-            );
-            let mut answer = None;
-            ui.horizontal(|ui| {
-                ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                    if Btn::new("Erase and write")
-                        .danger()
-                        .enabled(can_erase)
-                        .show(ui)
-                        .clicked()
-                    {
-                        answer = Some(true);
-                    }
-                    if Btn::new("Cancel").show(ui).clicked() {
-                        answer = Some(false);
-                    }
-                });
-            });
-            answer
-        });
+                if !before.is_empty() {
+                    widgets::note(
+                        ui,
+                        Tone::Warn,
+                        &format!(
+                            "Written before as {}. The old key can be retired after the write (Retire old sticks).",
+                            before.join(", ")
+                        ),
+                    );
+                }
+                widgets::check(
+                    ui,
+                    understood,
+                    "I understand everything on this disk will be erased.",
+                );
+            },
+            |ui| {
+                let mut answer = None;
+                if Btn::new("Erase and write")
+                    .danger()
+                    .enabled(can_erase)
+                    .show(ui)
+                    .clicked()
+                {
+                    answer = Some(true);
+                }
+                if Btn::new("Cancel").show(ui).clicked() {
+                    answer = Some(false);
+                }
+                answer
+            },
+        );
         match answer {
             Some(true) => {
                 self.press(ctx);
