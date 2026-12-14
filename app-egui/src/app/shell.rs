@@ -20,6 +20,9 @@ use crate::widgets::{self, Btn};
 
 const SIDEBAR_MODERN: f32 = 210.0;
 
+/// The height of the open account menu: two rows, the gaps and the line under them.
+const MENU_HEIGHT: f32 = 28.0 * 2.0 + 2.0 * 2.0 + 1.0;
+
 /// What a sidebar row shows at its left.
 enum Lead {
     Number(usize, bool),
@@ -229,15 +232,32 @@ impl Forge {
         ui.spacing_mut().item_spacing.y = 4.0;
         self.hub.activity(ui);
         if let Some(version) = self.update.waiting_version().map(str::to_owned) {
-            let label = format!("Upgrade to {version}");
-            if Btn::new(&label).primary().full_width().show(ui).clicked() {
-                self.update.reopen();
-            }
-            ui.vertical_centered(|ui| widgets::hint(ui, "New version available"));
+            Frame::new()
+                .fill(t.c.accent_soft)
+                .corner_radius(t.s.radius_lg)
+                .inner_margin(Margin::symmetric(10, 8))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            widgets::strong(ui, "Update available");
+                            widgets::hint(ui, &format!("Version {version}"));
+                        });
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if Btn::new("Update").primary().small().show(ui).clicked() {
+                                self.update.reopen();
+                            }
+                        });
+                    });
+                });
+            ui.add_space(4.0);
         }
         let account = self.hub.account();
         let open_id = egui::Id::unique("account-open");
         let mut open = ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
+        // The menu slides open and shut instead of jumping.
+        let slide = ui.ctx().animate_bool_with_time(open_id, open, 0.15);
         let frame = Frame::new()
             .fill(t.c.panel)
             .stroke(Stroke::new(1.0, if open { t.c.text } else { t.c.line }))
@@ -245,14 +265,21 @@ impl Forge {
             .inner_margin(Margin::symmetric(4, 4));
         frame.show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
-            if open {
-                if self.step == SETTINGS {
-                    ui.painter().rect_filled(
-                        ui.available_rect_before_wrap(),
-                        0.0,
-                        egui::Color32::TRANSPARENT,
-                    );
-                }
+            if slide > 0.0 {
+                let room = ui
+                    .allocate_exact_size(
+                        vec2(ui.available_width(), MENU_HEIGHT * slide),
+                        Sense::hover(),
+                    )
+                    .0;
+                let mut menu = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(room)
+                        .layout(Layout::top_down(Align::Min)),
+                );
+                menu.set_clip_rect(room.intersect(ui.clip_rect()));
+                menu.spacing_mut().item_spacing.y = 2.0;
+                let ui = &mut menu;
                 if nav_row(
                     ui,
                     t,
@@ -293,13 +320,28 @@ impl Forge {
                 &account.initials,
                 account.signed_in,
             );
-            ui.painter().text(
-                pos2(rect.left() + 38.0, rect.center().y - 8.0),
-                Align2::LEFT_CENTER,
-                &account.subtitle,
+            // A long address ends in an ellipsis inside the card; the whole one is on hover.
+            let mut job = egui::text::LayoutJob::simple_singleline(
+                account.subtitle.clone(),
                 font(Weight::Semibold, t.s.rem),
                 t.c.text,
             );
+            job.wrap = egui::text::TextWrapping {
+                max_width: rect.width() - 38.0 - 26.0,
+                max_rows: 1,
+                break_anywhere: true,
+                overflow_character: Some('\u{2026}'),
+            };
+            let galley = ui.painter().layout_job(job);
+            ui.painter().galley(
+                pos2(
+                    rect.left() + 38.0,
+                    rect.center().y - 8.0 - galley.size().y / 2.0,
+                ),
+                galley,
+                t.c.text,
+            );
+            response.clone().on_hover_text(&account.subtitle);
             let dot = if account.signed_in {
                 t.c.ok
             } else {

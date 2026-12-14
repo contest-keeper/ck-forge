@@ -310,14 +310,19 @@ impl Banner {
                 1.35,
             );
         } else {
-            words(
-                ui,
-                &format!(
-                    "Keeper Forge {} is available. You have {}.",
-                    update.version,
-                    update::VERSION
-                ),
-            );
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                widgets::paragraph(
+                    ui,
+                    &format!("Keeper Forge {}", update.version),
+                    Weight::Bold,
+                    t.rem(1.1),
+                    t.c.text,
+                    1.3,
+                );
+                widgets::pill(ui, Tone::Info, "New");
+            });
+            widgets::hint(ui, &format!("You have {}.", update::VERSION));
         }
         if matches!(self.state, State::Opened) {
             words(
@@ -343,7 +348,8 @@ impl Banner {
             );
         }
         let notes = link(ui, "What's new");
-        if first {
+        // The modern look starts without a ring on the link; Tab still reaches it.
+        if first && t.classic() {
             notes.request_focus();
         }
         if notes.clicked() {
