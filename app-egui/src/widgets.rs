@@ -1406,11 +1406,13 @@ pub fn dialog<R>(
 
 /// The dialog of the design: a title bar with a close button, the body, and a grey bar of buttons.
 /// Returns what the body and the footer drew and whether the close button was pressed.
+#[allow(clippy::too_many_arguments)]
 pub fn dialog_parts<A, B>(
     ctx: &egui::Context,
     id: &str,
     width: f32,
     title: &str,
+    icon: bool,
     body: impl FnOnce(&mut Ui) -> A,
     footer: impl FnOnce(&mut Ui) -> B,
     closable: bool,
@@ -1433,6 +1435,9 @@ pub fn dialog_parts<A, B>(
                         .inner_margin(egui::Margin::symmetric(16, 10))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
+                                if icon {
+                                    forge_icon(ui, 28.0);
+                                }
                                 ui.label(rich(title, Weight::Semibold, 14.0, t.c.text));
                                 // Omitted when the caller cannot honour a click on it.
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1477,8 +1482,114 @@ pub fn dialog_parts<A, B>(
     (a, b, closed, dismissed)
 }
 
+const FORGE_ICON: &str = include_str!("../assets/keeper-forge-icon.svg");
+
+/// The pixel icon of Keeper Forge, painted from the rectangles of its SVG (a 32 by 32 grid), so it
+/// stays sharp at any size and needs no texture.
+pub fn forge_icon(ui: &mut Ui, size: f32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
+    let unit = size / 32.0;
+    for (color, paths) in icon_paths(FORGE_ICON) {
+        for [x, y, w, h] in icon_rects(&paths) {
+            let min = rect.min + vec2(x, y) * unit;
+            ui.painter()
+                .rect_filled(Rect::from_min_size(min, vec2(w, h) * unit), 0.0, color);
+        }
+    }
+}
+
+/// The fill and the path data of each `<path>` of the icon.
+fn icon_paths(svg: &str) -> Vec<(Color32, String)> {
+    let mut out = Vec::new();
+    for part in svg.split("<path ").skip(1) {
+        let attr = |name: &str| {
+            let start = part.find(name)? + name.len();
+            part.get(start..)?.split('"').next()
+        };
+        let (Some(fill), Some(d)) = (attr("fill=\""), attr("d=\"")) else {
+            continue;
+        };
+        if let Ok(color) = Color32::from_hex(fill) {
+            out.push((color, d.to_owned()));
+        }
+    }
+    out
+}
+
+/// The rectangles of a path made only of `M x y h w v h z` steps, which is all the icon uses.
+fn icon_rects(d: &str) -> Vec<[f32; 4]> {
+    let mut rects = Vec::new();
+    for piece in d.split('M').skip(1) {
+        let numbers: Vec<f32> = piece
+            .split([' ', 'h', 'v', 'z'])
+            .filter(|n| !n.is_empty())
+            .filter_map(|n| n.parse().ok())
+            .collect();
+        // x y width height, then the way back, which only closes the rectangle.
+        if let [x, y, w, h, ..] = numbers[..] {
+            rects.push([x, y, w, h]);
+        }
+    }
+    rects
+}
+
+/// A question in either look: the title with its X, the body, and the buttons at the right (the
+/// first one drawn is the rightmost). True when the X or Escape asked to close it.
+pub fn question<A, B>(
+    ctx: &egui::Context,
+    id: &str,
+    width: f32,
+    title: &str,
+    body: impl FnOnce(&mut Ui) -> A,
+    footer: impl FnOnce(&mut Ui) -> B,
+) -> (A, B, bool) {
+    if tokens(ctx).classic() {
+        let ((a, b, closed), dismissed) = dialog(ctx, id, width, |ui| {
+            let closed = dialog_title(ui, title);
+            let a = body(ui);
+            let b = ui
+                .with_layout(Layout::right_to_left(Align::Center), |ui| footer(ui))
+                .inner;
+            (a, b, closed)
+        });
+        return (a, b, closed || dismissed);
+    }
+    let (a, b, closed, dismissed) = dialog_parts(
+        ctx,
+        id,
+        width,
+        title,
+        false,
+        body,
+        |ui| {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                footer(ui)
+            })
+            .inner
+        },
+        true,
+    );
+    (a, b, closed || dismissed)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_forge_icon_is_read_into_rectangles_inside_its_grid() {
+        let paths = icon_paths(FORGE_ICON);
+        assert!(paths.len() >= 4);
+        assert_eq!(
+            icon_rects("M1 2h30v1h-30zM3 3h1v1h-1z"),
+            [[1.0, 2.0, 30.0, 1.0], [3.0, 3.0, 1.0, 1.0]]
+        );
+        for (_, d) in paths {
+            for [x, y, w, h] in icon_rects(&d) {
+                assert!(x >= 0.0 && y >= 0.0 && x + w <= 32.0 && y + h <= 32.0);
+            }
+        }
+    }
+
     use egui_kittest::kittest::Queryable;
 
     use super::*;

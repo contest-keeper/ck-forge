@@ -433,19 +433,26 @@ impl Forge {
         if !ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false) {
             return;
         }
-        let (choice, _) = widgets::dialog(ctx, "sign-out", 380.0, |ui| {
-            widgets::dialog_title(ui, "Sign out of the Hub?");
-            let mut out = None;
-            ui.horizontal(|ui| {
-                if Btn::new("Cancel").show(ui).clicked() {
-                    out = Some(false);
-                }
+        let ((), answer, closed) = widgets::question(
+            ctx,
+            "sign-out",
+            400.0,
+            "Sign out of the Hub?",
+            |ui| {
+                widgets::hint(ui, "You can sign in again any time.");
+            },
+            |ui| {
+                let mut choice = None;
                 if Btn::new("Sign out").danger().show(ui).clicked() {
-                    out = Some(true);
+                    choice = Some(true);
                 }
-            });
-            out
-        });
+                if Btn::new("Cancel").show(ui).clicked() {
+                    choice = Some(false);
+                }
+                choice
+            },
+        );
+        let choice = answer.or(closed.then_some(false));
         match choice {
             Some(true) => {
                 self.hub.end_session();

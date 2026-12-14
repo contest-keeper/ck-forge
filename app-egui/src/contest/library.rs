@@ -8,7 +8,7 @@ use ck_admin_core::{
     vault,
 };
 use ck_protocol::MAX_DOC_PACKAGES;
-use eframe::egui::{Context, Ui};
+use eframe::egui::{self, Context, Ui};
 
 use crate::kit::{self, Icon, ListRow, Pick};
 use crate::make::format;
@@ -51,6 +51,8 @@ pub struct Library {
     /// The documents of the profile's language were ticked for the contest already.
     preticked: bool,
     saving: bool,
+    /// The file being downloaded for the viewer, so its eye shows it is busy.
+    previewing: Option<String>,
     /// What the last save did.
     saved: String,
     save_failure: String,
@@ -72,6 +74,7 @@ impl Default for Library {
             draft: None,
             preticked: false,
             saving: false,
+            previewing: None,
             saved: String::new(),
             save_failure: String::new(),
             events,
@@ -136,11 +139,15 @@ impl Library {
                     }
                 }
                 Event::Previewed(Ok(path)) => {
+                    self.previewing = None;
                     if let Err(error) = open::that(&path) {
                         self.failure = format!("The file could not be opened: {error}");
                     }
                 }
-                Event::Previewed(Err(why)) => self.failure = why,
+                Event::Previewed(Err(why)) => {
+                    self.previewing = None;
+                    self.failure = why;
+                }
                 Event::Saved(contest, answer) => {
                     self.saving = false;
                     match answer {
@@ -245,6 +252,7 @@ impl Library {
     /// computer, so the session never appears in an address.
     fn preview(&mut self, doc: LibraryDoc, ctx: &Context) {
         self.failure.clear();
+        self.previewing = Some(doc.id.clone());
         let folder = std::env::temp_dir().join("ck-forge-preview");
         ask_hub(
             ctx,
@@ -261,8 +269,14 @@ impl Library {
         } else {
             "Archives cannot be previewed"
         };
+        if self.previewing.as_deref() == Some(doc.id.as_str()) {
+            let size = ui.spacing().interact_size.y;
+            ui.add_sized([size, size], egui::Spinner::new().size(14.0))
+                .on_hover_text("Downloading the file");
+            return;
+        }
         let eye = ui
-            .add_enabled_ui(doc.can_preview(), |ui| {
+            .add_enabled_ui(doc.can_preview() && self.previewing.is_none(), |ui| {
                 kit::icon_button(ui, Icon::Eye, label)
             })
             .inner;
@@ -296,23 +310,22 @@ impl Library {
         let docs = docs.clone();
         let ctx = ui.ctx().clone();
         kit::group(ui, |ui| {
-            for (at, doc) in docs.iter().enumerate() {
-                if at > 0 {
+            for (n, (language, members)) in by_language(&docs).into_iter().enumerate() {
+                if n > 0 {
                     kit::row_line(ui);
                 }
-                let sub = doc.description.as_deref().unwrap_or(&doc.filename);
-                let (_, ()) = ListRow::new(&doc.name, sub).show(ui, |ui| {
-                    self.eye(ui, doc, &ctx);
-                    ui.add_space(8.0);
-                    widgets::hint(ui, &format::bytes(doc.size));
-                    ui.add_space(12.0);
-                    let languages = if doc.languages.is_empty() {
-                        "All".to_owned()
-                    } else {
-                        doc.languages.join(", ")
-                    };
-                    widgets::hint(ui, &languages);
-                });
+                group_title(ui, &language);
+                for (at, doc) in members.into_iter().map(|at| &docs[at]).enumerate() {
+                    if at > 0 {
+                        kit::row_line(ui);
+                    }
+                    let sub = doc.description.as_deref().unwrap_or(&doc.filename);
+                    let (_, ()) = ListRow::new(&doc.name, sub).show(ui, |ui| {
+                        self.eye(ui, doc, &ctx);
+                        ui.add_space(8.0);
+                        widgets::hint(ui, &format::bytes(doc.size));
+                    });
+                }
             }
         });
     }
