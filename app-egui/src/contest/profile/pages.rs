@@ -652,10 +652,12 @@ mod tests {
                     target: ck_protocol::FileTarget::Desktop,
                 })
                 .collect();
-            let screen = Screen {
+            let mut screen = Screen {
                 typed: forms::Typed::read(state.profile.as_ref().expect("profile")),
                 ..Screen::default()
             };
+            screen.typed.marks.add = "Rules https://example.org/rules".to_owned();
+            screen.typed.sites.add = "example.org".to_owned();
             let mut harness = Harness::builder()
                 .with_size([900.0, 3000.0])
                 .with_accessibility_check(false)
@@ -682,6 +684,33 @@ mod tests {
             assert!(!buttons.is_empty());
             for button in buttons {
                 assert!(button.accesskit_node().is_disabled(), "{add} at the cap");
+            }
+            {
+                let profile = harness.state_mut().1.profile.as_mut().expect("profile");
+                match tab {
+                    Tab::Bookmarks => profile
+                        .settings
+                        .branding
+                        .bookmarks
+                        .truncate(forms::MAX_BOOKMARKS - 1),
+                    Tab::Network => profile
+                        .settings
+                        .network
+                        .allowed_domains
+                        .truncate(ck_protocol::MAX_ALLOWED_SITES - 1),
+                    _ => profile.files.truncate(ck_protocol::MAX_STICK_FILES - 1),
+                }
+            }
+            harness.run_steps(3);
+            let buttons: Vec<_> = harness
+                .query_all_by_role_and_label(Role::Button, add)
+                .collect();
+            assert!(!buttons.is_empty());
+            for button in buttons {
+                assert!(
+                    !button.accesskit_node().is_disabled(),
+                    "{add} below the cap"
+                );
             }
         }
     }

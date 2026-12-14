@@ -25,6 +25,8 @@ pub struct ListInput {
 }
 
 pub struct Spec<'a> {
+    /// Stable id for the "View all" dialog and its scroll area.
+    pub id: &'a str,
     /// The title of the window, and what the list is called.
     pub title: &'a str,
     /// The word after the count: "sites".
@@ -94,7 +96,13 @@ fn add_row(ui: &mut Ui, input: &mut ListInput, spec: &Spec<'_>, full: bool) -> b
             .inner;
         add = ready && (clicked || enter);
     });
-    let line = if full { spec.full } else { input.note.as_str() };
+    let line = if !input.note.is_empty() {
+        input.note.as_str()
+    } else if full {
+        spec.full
+    } else {
+        ""
+    };
     if !line.is_empty() {
         ui.horizontal(|ui| {
             ui.add_space(12.0);
@@ -168,7 +176,7 @@ fn window(
     };
     let ((), done, closed, dismissed) = widgets::dialog_parts(
         ctx,
-        "all-rows",
+        spec.id,
         640.0,
         spec.title,
         false,
@@ -182,7 +190,7 @@ fn window(
                 ui.add_space(6.0);
                 kit::separator(ui);
                 ScrollArea::vertical()
-                    .id_salt("all-rows")
+                    .id_salt(spec.id)
                     .max_height(WINDOW_LIST)
                     .auto_shrink([false, true])
                     .show_rows(ui, ROW, visible.len(), |ui, range| {

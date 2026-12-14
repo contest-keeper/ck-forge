@@ -92,7 +92,9 @@ impl Files {
                 .map(|meta| meta.len())
                 .sum()
         });
-        let count = profile.files.len() + library.picked_count();
+        let local = profile.files.len();
+        let max_picks = MAX_DOC_PACKAGES.min(MAX_STICK_FILES.saturating_sub(local));
+        let count = local + library.picked_count();
         let sizes = format!(
             "{count} of {MAX_STICK_FILES} files \u{b7} {} of {} MB",
             megabytes(used),
@@ -116,7 +118,7 @@ impl Files {
         let ctx = ui.ctx().clone();
         let mut asked = None;
         kit::group(ui, |ui| {
-            library.picker_rows(ui, state, &ctx, "", FIRST_FILES, |ui, budget| {
+            library.picker_rows(ui, state, &ctx, "", FIRST_FILES, max_picks, |ui, budget| {
                 self.local_rows(ui, state, "", budget, &mut asked);
             });
             kit::row_line(ui);
@@ -166,6 +168,8 @@ impl Files {
         sizes: &str,
         asked: &mut Option<Asked>,
     ) {
+        let local = state.profile.as_ref().map_or(0, |p| p.files.len());
+        let max_picks = MAX_DOC_PACKAGES.min(MAX_STICK_FILES.saturating_sub(local));
         let mut search = std::mem::take(&mut self.search);
         let this = &*self;
         let ((), done, closed, dismissed) = widgets::dialog_parts(
@@ -187,9 +191,17 @@ impl Files {
                         .show(ui, |ui| {
                             ui.spacing_mut().item_spacing.y = 0.0;
                             let term = search.clone();
-                            library.picker_rows(ui, state, ctx, &term, usize::MAX, |ui, budget| {
-                                this.local_rows(ui, state, &term, budget, asked);
-                            });
+                            library.picker_rows(
+                                ui,
+                                state,
+                                ctx,
+                                &term,
+                                usize::MAX,
+                                max_picks,
+                                |ui, budget| {
+                                    this.local_rows(ui, state, &term, budget, asked);
+                                },
+                            );
                         });
                     library.picker_footer(ui, state, ctx);
                 });
@@ -289,12 +301,12 @@ impl Files {
         // The body runs before the footer, so the two never hold it at once.
         let dialog = std::cell::RefCell::new(dialog);
         let local = state.profile.as_ref().map_or(0, |p| p.files.len());
-        let room = MAX_STICK_FILES
-            .saturating_sub(local + library.picked_count())
-            .min(MAX_DOC_PACKAGES.saturating_sub(library.picked_count()));
+        let stick_room = MAX_STICK_FILES.saturating_sub(local + library.picked_count());
+        let hub_room = stick_room.min(MAX_DOC_PACKAGES.saturating_sub(library.picked_count()));
         let mut target = self.target;
         let mut choose = false;
         let reason = library.cannot_add(state);
+        let saving = library.is_saving();
         let ((), (cancel, add), closed, dismissed) = widgets::dialog_parts(
             ctx,
             "add-file",
@@ -313,7 +325,17 @@ impl Files {
                     ],
                 );
                 match dialog.tab {
-                    AddTab::Hub => hub_tab(ui, ctx, library, dialog, reason.as_deref(), room),
+                    AddTab::Hub => {
+                        hub_tab(
+                            ui,
+                            ctx,
+                            library,
+                            dialog,
+                            reason.as_deref(),
+                            hub_room,
+                            stick_room,
+                        );
+                    }
                     AddTab::Computer => {
                         choose = computer_tab(ui, dialog.source.as_deref(), &mut target);
                     }
@@ -327,11 +349,12 @@ impl Files {
                         AddTab::Hub => {
                             let n = dialog.ticked.len();
                             let word = if n == 1 { "file" } else { "files" };
-                            (format!("Add {n} {word}"), n > 0)
+                            (format!("Add {n} {word}"), n > 0 && !saving)
                         }
-                        AddTab::Computer => {
-                            ("Add file".to_owned(), dialog.source.is_some() && room > 0)
-                        }
+                        AddTab::Computer => (
+                            "Add file".to_owned(),
+                            dialog.source.is_some() && stick_room > 0,
+                        ),
                     };
                     out.1 = Btn::new(&label).primary().enabled(ready).show(ui).clicked();
                     out.0 = Btn::new("Cancel").show(ui).clicked();
@@ -426,7 +449,8 @@ fn hub_tab(
     library: &mut Library,
     dialog: &mut AddDialog,
     reason: Option<&str>,
-    room: usize,
+    hub_room: usize,
+    stick_room: usize,
 ) {
     if let Some(why) = reason {
         widgets::hint(ui, why);
@@ -444,14 +468,16 @@ fn hub_tab(
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 let term = dialog.search.clone();
-                library.addable_rows(ui, ctx, &term, &mut dialog.ticked, room);
+                library.addable_rows(ui, ctx, &term, &mut dialog.ticked, hub_room);
             });
     });
-    if room == 0 {
-        widgets::hint(
-            ui,
-            &format!("A stick can carry {MAX_STICK_FILES} files at most."),
-        );
+    if hub_room == 0 {
+        let message = if stick_room == 0 {
+            format!("A stick can carry {MAX_STICK_FILES} files at most.")
+        } else {
+            format!("A contest can pick {MAX_DOC_PACKAGES} library files at most.")
+        };
+        widgets::hint(ui, &message);
     }
 }
 

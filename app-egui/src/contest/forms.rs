@@ -23,8 +23,8 @@ const FIELD: f32 = f32::INFINITY;
 #[derive(Default)]
 pub struct Typed {
     /// What is typed beside the allowed sites and the bookmarks.
-    sites: ListInput,
-    marks: ListInput,
+    pub(super) sites: ListInput,
+    pub(super) marks: ListInput,
     ssid: String,
     /// Typed for the network above. It is held here only until the profile is sent to the Hub, which keeps
     /// it encrypted; it never goes into the saved file.
@@ -552,7 +552,7 @@ pub fn general(ui: &mut Ui, profile: &mut Profile, stored: Option<&str>) {
 }
 
 /// The programming language, C++ first. It decides which bookmarks come with the profile.
-fn language_select(ui: &mut Ui, settings: &mut Settings) {
+fn language_select(ui: &mut Ui, settings: &mut Settings, note: &mut String) {
     let mut options: Vec<(Option<usize>, &str)> = (ck_admin_core::LANGUAGES.iter().enumerate())
         .map(|(at, language)| (Some(at), language.name))
         .collect();
@@ -566,7 +566,17 @@ fn language_select(ui: &mut Ui, settings: &mut Settings) {
     });
     if chosen != before {
         let code = chosen.map(|at| ck_admin_core::LANGUAGES[at].code);
-        ck_admin_core::set_language(settings, code);
+        let mut draft = settings.clone();
+        ck_admin_core::set_language(&mut draft, code);
+        let after = draft.branding.bookmarks.len();
+        if after > MAX_BOOKMARKS && after > settings.branding.bookmarks.len() {
+            *note = format!(
+                "Remove some bookmarks first: changing the language would exceed the {MAX_BOOKMARKS}-bookmark limit."
+            );
+        } else {
+            *settings = draft;
+            note.clear();
+        }
     }
 }
 
@@ -704,11 +714,12 @@ pub fn bookmarks_page(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
         ui,
         "Bookmarks",
         "Shown in the browser of every stick. The house marks the start page.",
-        |ui| language_select(ui, settings),
+        |ui| language_select(ui, settings, &mut typed.marks.note),
     );
     let language = settings.language.clone();
     let branding = &mut settings.branding;
     let spec = Spec {
+        id: "all-bookmarks",
         title: "Bookmarks",
         noun: "bookmarks",
         cap: MAX_BOOKMARKS,
@@ -924,6 +935,12 @@ fn site_source(settings: &Settings, site: &str) -> String {
     {
         return "From a bookmark".to_owned();
     }
+    if ck_admin_core::ALWAYS_ALLOWED_DOMAINS
+        .iter()
+        .any(|d| covers(d))
+    {
+        return "Built-in".to_owned();
+    }
     "Added by you".to_owned()
 }
 
@@ -933,7 +950,9 @@ fn site_to_add(settings: &Settings, text: &str) -> Result<String, String> {
     if site.is_empty() {
         return Err("Paste a link or a site name.".to_owned());
     }
-    if settings.network.allowed_domains.contains(&site) {
+    if settings.network.allowed_domains.contains(&site)
+        || ck_admin_core::added_sites(settings).contains(&site)
+    {
         return Err("That site is already in the list.".to_owned());
     }
     ck_protocol::validate_allowed_site(&site).map_err(|error| error.to_string())?;
@@ -957,6 +976,7 @@ fn allowed_sites(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
         .filter(|at| lists::matches(&typed.sites.search, &[&rows[*at].0]))
         .collect();
     let spec = Spec {
+        id: "all-sites",
         title: "Allowed websites",
         noun: "sites",
         cap: ck_protocol::MAX_ALLOWED_SITES,
@@ -1588,5 +1608,16 @@ mod tests {
         assert!(!is_home(Some("https://a.example"), "https://b.example"));
         assert!(!is_home(Some(""), ""));
         assert!(!is_home(None, "https://a.example"));
+    }
+
+    #[test]
+    fn built_in_sites_are_labelled_built_in_and_cannot_be_readded() {
+        let settings = Settings::default();
+        assert_eq!(site_source(&settings, ".hcaptcha.com"), "Built-in");
+        assert_eq!(
+            site_source(&settings, "challenges.cloudflare.com"),
+            "Built-in"
+        );
+        assert!(site_to_add(&settings, "https://hcaptcha.com/check").is_err());
     }
 }

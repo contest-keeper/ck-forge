@@ -20,7 +20,7 @@ enum Event {
     Docs(Result<Vec<LibraryDoc>, String>),
     /// The picks of a contest; none when the Hub has no such contest.
     Picks(String, Result<Option<Vec<String>>, String>),
-    Saved(String, Result<(), String>),
+    Saved(String, Vec<String>, Result<(), String>),
     /// A file downloaded for the system viewer.
     Previewed(Result<std::path::PathBuf, String>),
     /// A file from this computer was added to the library, or the Hub said why not.
@@ -175,14 +175,17 @@ impl Library {
                         adding.failure = why;
                     }
                 }
-                Event::Saved(contest, answer) => {
+                Event::Saved(contest, submitted, answer) => {
                     self.saving = false;
                     match answer {
                         Ok(()) => {
                             self.save_failure.clear();
                             self.saved = format!("Saved the files of {contest}.");
-                            if let Some(ids) = self.draft.take() {
-                                self.picks = Picks::Known(ids);
+                            if self.picks_for.as_ref().map(|(_, c)| c) == Some(&contest) {
+                                self.picks = Picks::Known(submitted.clone());
+                                if self.draft.as_ref() == Some(&submitted) {
+                                    self.draft = None;
+                                }
                             }
                         }
                         Err(why) => self.save_failure = why,
@@ -459,8 +462,10 @@ impl Library {
             _ => String::new(),
         };
         kit::section_label_note(ui, "Documents", &note);
+        let local = state.profile.as_ref().map_or(0, |p| p.files.len());
+        let max_picks = MAX_DOC_PACKAGES.min(ck_protocol::MAX_STICK_FILES.saturating_sub(local));
         kit::group(ui, |ui| {
-            self.picker_rows(ui, state, ctx, "", usize::MAX, |_, _| {});
+            self.picker_rows(ui, state, ctx, "", usize::MAX, max_picks, |_, _| {});
             self.picker_footer(ui, state, ctx);
         });
         self.picker_notes(ui);
@@ -477,6 +482,11 @@ impl Library {
     /// How many Hub files are picked for the stick.
     pub fn picked_count(&self) -> usize {
         self.current_picks().len()
+    }
+
+    /// Whether a save of the contest's picks is in flight.
+    pub fn is_saving(&self) -> bool {
+        self.saving
     }
 
     /// Why the Hub's files cannot be added now, or none.
@@ -556,7 +566,9 @@ impl Library {
 
     /// The rows of the picker of the profile's Advanced tab: the Hub's files, ticked for the
     /// profile's contest, those matching `search`, then what `extra` draws (the files from this
-    /// computer). The caller puts them in a scroll area.
+    /// computer). `max_picks` caps how many Hub files can be ticked (combining the Hub and total
+    /// stick limits). The caller puts them in a scroll area.
+    #[allow(clippy::too_many_arguments)]
     pub fn picker_rows(
         &mut self,
         ui: &mut Ui,
@@ -564,13 +576,23 @@ impl Library {
         ctx: &Context,
         search: &str,
         mut budget: usize,
+        max_picks: usize,
         extra: impl FnOnce(&mut Ui, &mut usize),
     ) {
         let contest = contest_of(state);
-        self.hub_rows(ui, state, contest.as_deref(), ctx, search, &mut budget);
+        self.hub_rows(
+            ui,
+            state,
+            contest.as_deref(),
+            ctx,
+            search,
+            &mut budget,
+            max_picks,
+        );
         extra(ui, &mut budget);
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn hub_rows(
         &mut self,
         ui: &mut Ui,
@@ -579,6 +601,7 @@ impl Library {
         ctx: &Context,
         search: &str,
         budget: &mut usize,
+        max_picks: usize,
     ) {
         if let Some(why) = self.cannot_pick(state, contest) {
             row_text(ui, &why);
@@ -611,7 +634,7 @@ impl Library {
                 });
                 ui.add_space(6.0);
             }
-            Picks::Known(_) => self.tick_rows(ui, ctx, search, budget),
+            Picks::Known(_) => self.tick_rows(ui, ctx, search, budget, max_picks),
         }
     }
 
@@ -692,7 +715,14 @@ impl Library {
         }
     }
 
-    fn tick_rows(&mut self, ui: &mut Ui, ctx: &Context, search: &str, budget: &mut usize) {
+    fn tick_rows(
+        &mut self,
+        ui: &mut Ui,
+        ctx: &Context,
+        search: &str,
+        budget: &mut usize,
+        max_picks: usize,
+    ) {
         let Picks::Known(known) = &self.picks else {
             return;
         };
@@ -701,7 +731,7 @@ impl Library {
         let Some(docs) = self.docs.clone() else {
             return;
         };
-        let full = ids.len() >= MAX_DOC_PACKAGES;
+        let full = ids.len() >= max_picks.min(MAX_DOC_PACKAGES);
         let mut toggled = None;
         for (language, members) in by_language(&docs) {
             let members: Vec<usize> = members
@@ -751,20 +781,24 @@ impl Library {
 
     /// Sends the ticked files of the draft to the Hub as the picks of `contest`.
     fn save_draft(&mut self, ctx: &Context, contest: &str) {
+        if self.saving {
+            return;
+        }
         let Some(ids) = self.draft.clone() else {
             return;
         };
         self.saving = true;
         self.save_failure.clear();
         let name = contest.to_owned();
+        let submitted = ids.clone();
         ask_hub(
             ctx,
             &self.sender,
             {
-                let (name, ids) = (name.clone(), ids);
+                let name = name.clone();
                 move |session| save_contest_picks(HUB_URL, session, &name, &ids)
             },
-            move |answer| Event::Saved(name, answer),
+            move |answer| Event::Saved(name, submitted, answer),
         );
     }
 
@@ -892,6 +926,38 @@ mod tests {
                 ("All languages".to_owned(), vec![1]),
                 ("Python".to_owned(), vec![2]),
             ]
+        );
+    }
+
+    #[test]
+    fn completing_a_save_keeps_newer_draft_edits() {
+        let ctx = Context::default();
+        let mut state = AppState::load(None);
+        state.pick.contest.name = "round-1".to_owned();
+        let mut library = Library {
+            picks_for: Some((None, "round-1".to_owned())),
+            picks: Picks::Known(vec!["a".to_owned()]),
+            draft: Some(vec!["a".to_owned(), "b".to_owned(), "c".to_owned()]),
+            saving: true,
+            ..Library::default()
+        };
+        library
+            .sender
+            .send(Event::Saved(
+                "round-1".to_owned(),
+                vec!["a".to_owned(), "b".to_owned()],
+                Ok(()),
+            ))
+            .expect("send");
+        library.poll(&ctx, &state);
+        assert!(!library.saving);
+        assert_eq!(
+            library.picks,
+            Picks::Known(vec!["a".to_owned(), "b".to_owned()])
+        );
+        assert_eq!(
+            library.draft,
+            Some(vec!["a".to_owned(), "b".to_owned(), "c".to_owned()])
         );
     }
 }
