@@ -115,23 +115,26 @@ fn typed(ui: &mut Ui, choice: &mut ContestChoice, signed_in: bool) {
         },
     );
     choice.platform = Some(platform);
-    kit::separator(ui);
-    let wrong = matches!(platform, Platform::Codeforces | Platform::Vjudge)
-        && !choice.contest_id.chars().all(|c| c.is_ascii_digit());
-    let error = wrong.then_some("Please enter digits only, for example 1985.");
-    kit::form_row_error(
-        ui,
-        "Round",
-        "The number of the judge's contest.",
-        error,
-        |ui, id| {
-            Input::new(&mut choice.contest_id)
-                .invalid(wrong)
-                .width(ui.available_width().min(FIELD))
-                .show(ui)
-                .labelled_by(id);
-        },
-    );
+    if matches!(platform, Platform::Codeforces | Platform::Vjudge) {
+        kit::separator(ui);
+        let wrong = !choice.contest_id.chars().all(|c| c.is_ascii_digit());
+        let error = wrong.then_some("Please enter digits only, for example 1985.");
+        kit::form_row_error(
+            ui,
+            "Round",
+            "The number of the judge's contest.",
+            error,
+            |ui, id| {
+                Input::new(&mut choice.contest_id)
+                    .invalid(wrong)
+                    .width(ui.available_width().min(FIELD))
+                    .show(ui)
+                    .labelled_by(id);
+            },
+        );
+    } else {
+        choice.contest_id.clear();
+    }
     if before
         != (
             choice.name.clone(),
@@ -146,5 +149,37 @@ fn typed(ui: &mut Ui, choice: &mut ContestChoice, signed_in: bool) {
             contest_id: choice.contest_id.clone(),
             ..ContestChoice::default()
         };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
+    use super::*;
+
+    #[test]
+    fn round_is_hidden_for_other_platform_and_shown_for_codeforces() {
+        let mut pick = WritePick::default();
+        pick.contest.platform = Some(Platform::Other);
+        pick.contest.contest_id = "1985".to_owned();
+        let mut harness = Harness::builder()
+            .with_size([700.0, 400.0])
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, pick: &mut WritePick| {
+                    crate::theme::apply(ui.ctx(), crate::theme::Look::default());
+                    contest(ui, pick, None, true);
+                },
+                pick,
+            );
+        harness.run_steps(2);
+        assert!(harness.query_by_label("Round").is_none());
+        assert_eq!(harness.state().contest.contest_id, "");
+
+        harness.state_mut().contest.platform = Some(Platform::Codeforces);
+        harness.run_steps(2);
+        assert!(harness.query_by_label("Round").is_some());
     }
 }
