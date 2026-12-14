@@ -9,8 +9,9 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 
 use ck_admin_core::{HUB_URL, HubSession, HubStick, list_sticks, retire_stick_credential, vault};
-use eframe::egui::{Context, Frame, Margin, ScrollArea, Stroke, Ui, vec2};
+use eframe::egui::{Align, Context, Frame, Layout, Margin, ScrollArea, Stroke, Ui};
 
+use crate::kit::{self, Icon, ListRow};
 use crate::make::format::stick_name;
 use crate::theme::{Weight, tokens};
 use crate::widgets::{self, Btn, Tone};
@@ -22,6 +23,9 @@ pub enum Choice {
     Keep,
     Cancel,
 }
+
+/// A stick of a list: its name, how often it was written and its id.
+type StickRow = (String, Option<String>, String);
 
 /// What a worker thread reports.
 enum Event {
@@ -408,95 +412,112 @@ impl Screen {
         }
     }
 
-    /// The page as the design has it: one list of the sticks and their keys, each with Retire.
+    /// The sticks just written and the ones with a working key, as a name, when and how often
+    /// each was written, and the id.
+    fn rows(&self) -> (Vec<StickRow>, Vec<StickRow>) {
+        let known: Vec<&HubStick> = self
+            .previous
+            .iter()
+            .chain(self.others.iter().flatten())
+            .collect();
+        let row = |stick: &HubStick| {
+            let written = stick.hardware.as_ref().map(|disk| {
+                let times = if disk.write_count == 1 {
+                    "time"
+                } else {
+                    "times"
+                };
+                format!("written {} {times}", disk.write_count)
+            });
+            (
+                stick_name(stick, known.iter().copied()),
+                written,
+                stick.stick_id.clone(),
+            )
+        };
+        let recent = self.previous.iter().map(row).collect();
+        let issued = self.open().into_iter().map(row).collect();
+        (recent, issued)
+    }
+
+    /// The page as the design has it: the sticks just written, every stick with a working key, and
+    /// a pick of any other stick.
     fn show_modern(&mut self, ui: &mut Ui, idle: bool) {
         let mut retire = None;
-        // The sticks just rewritten come first, marked old; then every stick with a working key.
-        // Owned, so the list does not borrow the screen while the buttons change it.
-        let rows: Vec<(String, String, bool)> = {
-            let known: Vec<&HubStick> = self
-                .previous
-                .iter()
-                .chain(self.others.iter().flatten())
-                .collect();
-            let mut rows: Vec<(&HubStick, bool)> =
-                self.previous.iter().map(|s| (s, true)).collect();
-            rows.extend(self.open().into_iter().map(|s| (s, false)));
-            rows.into_iter()
-                .map(|(stick, old)| {
-                    let name = stick_name(stick, known.iter().copied());
-                    (name, stick.stick_id.clone(), old)
-                })
-                .collect()
-        };
-        widgets::card(ui, |ui| {
-            ui.horizontal(|ui| {
-                widgets::title(ui, "Issued sticks and keys");
-                ui.with_layout(
-                    eframe::egui::Layout::right_to_left(eframe::egui::Align::Center),
-                    |ui| {
-                        let label = if self.loading {
-                            "Refreshing\u{2026}"
-                        } else {
-                            "Refresh"
-                        };
-                        if Btn::new(label)
-                            .small()
-                            .enabled(idle && !self.loading)
-                            .show(ui)
-                            .clicked()
-                        {
-                            self.asking = None;
-                            self.refresh(ui.ctx().clone());
-                        }
-                    },
+        // Owned, so the lists do not borrow the screen while the buttons change it.
+        let (recent, issued) = self.rows();
+        kit::section_label(ui, "Recently rewritten on this computer");
+        kit::group(ui, |ui| {
+            if recent.is_empty() {
+                text_row(
+                    ui,
+                    "There are no recently rewritten sticks on this computer.",
                 );
+            }
+            for (at, (name, written, id)) in recent.iter().enumerate() {
+                if at > 0 {
+                    kit::row_line(ui);
+                }
+                let sub = match written {
+                    Some(written) => format!("{name} \u{b7} {written}"),
+                    None => name.clone(),
+                };
+                let title = "The stick that was on a disk you just wrote";
+                retire = self
+                    .stick_row(ui, name, &sub, id, title, idle)
+                    .or(retire.take());
+            }
+        });
+        let loading = self.loading;
+        let mut refresh = false;
+        ui.horizontal(|ui| {
+            kit::section_label(ui, "Issued sticks and keys");
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let label = if loading {
+                    "Refreshing\u{2026}"
+                } else {
+                    "Refresh"
+                };
+                refresh = Btn::new(label)
+                    .small()
+                    .enabled(idle && !loading)
+                    .show(ui)
+                    .clicked();
             });
-            widgets::hint(
-                ui,
-                "Retire old keys after verifying rewritten sticks and finishing uploads. History stays in the Hub.",
-            );
-            if rows.is_empty() {
+        });
+        if refresh {
+            self.asking = None;
+            self.refresh(ui.ctx().clone());
+        }
+        kit::group(ui, |ui| {
+            if issued.is_empty() {
                 if self.loading {
                     widgets::skeleton(ui, &[(1.0, 32.0), (1.0, 32.0), (1.0, 32.0)]);
                 } else {
-                    widgets::hint(ui, "There are no sticks with an active key.");
+                    text_row(ui, "There are no sticks with an active key.");
                 }
             }
-            for (name, id, old) in rows {
-                widgets::path_row(ui, &name, &[id.as_str()], |ui| {
-                    if self.retired.contains(&id) {
-                        widgets::pill(ui, Tone::Ok, "Key retired");
-                        return;
-                    }
-                    let working = self.working.as_ref() == Some(&id);
-                    let label = if working {
-                        "Retiring\u{2026}"
-                    } else {
-                        "Retire"
-                    };
-                    if Btn::new(label).small().enabled(idle).show(ui).clicked() {
-                        self.failure.clear();
-                        self.asking = Some(id.clone());
-                    }
-                    if old {
-                        widgets::pill(ui, Tone::Warn, "Old");
-                    } else {
-                        widgets::pill(ui, Tone::Ok, "In use");
-                    }
-                });
-                if self.asking.as_ref() == Some(&id)
-                    && let Some(sure) = sure(ui, &name, idle)
-                {
-                    if sure {
-                        retire = Some(id.clone());
-                    } else {
-                        self.failure.clear();
-                    }
-                    self.asking = None;
+            for (at, (name, written, id)) in issued.iter().enumerate() {
+                if at > 0 {
+                    kit::row_line(ui);
                 }
+                let sub = match written {
+                    Some(written) => format!("{id} \u{b7} {written}"),
+                    None => id.clone(),
+                };
+                retire = self
+                    .stick_row(ui, name, &sub, id, name, idle)
+                    .or(retire.take());
             }
         });
+        kit::section_label(ui, "Retire the key of another stick");
+        kit::group(ui, |ui| {
+            retire = self.other_ui(ui, idle).or(retire.take());
+        });
+        widgets::hint(
+            ui,
+            "Retire old keys after verifying rewritten sticks and finishing uploads. History stays in the Hub.",
+        );
         // A write may have started since the question was opened.
         if let Some(id) = retire
             && idle
@@ -505,9 +526,50 @@ impl Screen {
         }
     }
 
+    /// One stick of a list: its name, a button to retire its key and, once that is asked, the
+    /// question under it. Returns the id the admin confirmed.
+    fn stick_row(
+        &mut self,
+        ui: &mut Ui,
+        name: &str,
+        sub: &str,
+        id: &str,
+        title: &str,
+        idle: bool,
+    ) -> Option<String> {
+        let (_, ()) = ListRow::new(title, sub).icon(Icon::Usb).show(ui, |ui| {
+            if self.retired.contains(id) {
+                widgets::pill(ui, Tone::Ok, "Key retired");
+                return;
+            }
+            let label = if self.working.as_deref() == Some(id) {
+                "Retiring\u{2026}"
+            } else {
+                "Retire its old key\u{2026}"
+            };
+            if Btn::new(label).small().enabled(idle).show(ui).clicked() {
+                self.failure.clear();
+                self.asking = Some(id.to_owned());
+            }
+        });
+        if self.asking.as_deref() == Some(id)
+            && let Some(sure) = sure(ui, name, idle)
+        {
+            self.asking = None;
+            if sure {
+                return Some(id.to_owned());
+            }
+            self.failure.clear();
+        }
+        None
+    }
+
     /// The pick of any stick by team and machine. Returns the id the admin confirmed to retire.
     fn other_ui(&mut self, ui: &mut Ui, idle: bool) -> Option<String> {
-        widgets::hint(ui, "Pick any stick by team and computer name.");
+        let modern = !tokens(ui.ctx()).classic();
+        if !modern {
+            widgets::hint(ui, "Pick any stick by team and computer name.");
+        }
         let refresh_label = if self.loading {
             "Refreshing\u{2026}"
         } else {
@@ -547,16 +609,14 @@ impl Screen {
             .iter()
             .position(|id| *id == self.other)
             .unwrap_or(usize::MAX);
-        ui.scope(|ui| {
-            ui.set_max_width(420.0);
-            widgets::field(ui, "Stick", None, None, |ui, _| {
-                widgets::select(ui, "other-stick", &mut at, &options);
-            });
-        });
+        stick_select(ui, &options, &mut at);
         self.other = ids.get(at).cloned().unwrap_or_default();
         let chosen = ids.get(at);
         let mut do_refresh = false;
         ui.horizontal(|ui| {
+            if modern {
+                ui.add_space(12.0);
+            }
             let working = chosen.is_some() && self.working.as_ref() == chosen;
             let label = if working {
                 "Retiring\u{2026}"
@@ -592,6 +652,30 @@ impl Screen {
         }
         self.asking = None;
         sure.then(|| id.clone())
+    }
+}
+
+/// The list to choose a stick from, in a form row in the Modern look.
+fn stick_select(ui: &mut Ui, options: &[(usize, &str)], at: &mut usize) {
+    if tokens(ui.ctx()).classic() {
+        ui.scope(|ui| {
+            ui.set_max_width(420.0);
+            widgets::field(ui, "Stick", None, None, |ui, _| {
+                widgets::select(ui, "other-stick", at, options);
+            });
+        });
+    } else {
+        kit::form_row(
+            ui,
+            "Stick",
+            "Pick any stick by team and computer name.",
+            |ui, _| {
+                ui.scope(|ui| {
+                    ui.set_max_width(220.0);
+                    widgets::select(ui, "other-stick", at, options);
+                });
+            },
+        );
     }
 }
 
@@ -631,6 +715,15 @@ fn sure(ui: &mut Ui, name: &str, idle: bool) -> Option<bool> {
     answer
 }
 
+fn text_row(ui: &mut Ui, text: &str) {
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.add_space(12.0);
+        widgets::hint(ui, text);
+    });
+    ui.add_space(6.0);
+}
+
 fn bullet(ui: &mut Ui, text: &str) {
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
@@ -645,47 +738,59 @@ fn bullet(ui: &mut Ui, text: &str) {
 pub fn confirm_retire(ctx: &Context, sticks: &[HubStick]) -> Option<Choice> {
     let one = sticks.len() == 1;
     let pick = |single: &'static str, many: &'static str| if one { single } else { many };
-    let (answer, dismissed) = widgets::dialog(ctx, "retire-old", 660.0, |ui| {
-        let t = tokens(ui.ctx());
-        let heading = pick(
-            "This stick was written before",
-            "These sticks were written before",
-        );
-        widgets::paragraph(ui, heading, Weight::Bold, t.s.h2, t.c.text, 1.35);
-        widgets::text(
-            ui,
-            &format!(
-                "The Hub has {} from your account on {} you are about to erase:",
-                pick("a stick", "sticks"),
-                pick("the disk", "these disks"),
-            ),
-        );
-        ScrollArea::vertical()
-            .id_salt("retire-old-list")
-            .max_height(160.0)
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
-                for stick in sticks {
-                    let name = stick_name(stick, sticks);
-                    bullet(ui, &name);
-                }
-            });
-        widgets::paragraph(
-            ui,
-            &format!(
-                "Retiring permanently ends the old key at the Hub: that stick can no longer \
-                 report, although its history remains visible. Forge does this only after the new \
-                 {} written and checked. A failed write retires nothing.",
-                pick("stick is", "sticks are"),
-            ),
-            Weight::Regular,
-            t.s.hint,
-            t.c.muted,
-            1.45,
-        );
-        let mut answer = None;
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
+    let heading = pick(
+        "This stick was written before",
+        "These sticks were written before",
+    );
+    let ((), answer, closed) = widgets::question(
+        ctx,
+        "retire-old",
+        460.0,
+        heading,
+        |ui| {
+            let t = tokens(ui.ctx());
+            widgets::text(
+                ui,
+                &format!(
+                    "The Hub has {} from your account on {} you are about to erase:",
+                    pick("a stick", "sticks"),
+                    pick("the disk", "these disks"),
+                ),
+            );
+            ScrollArea::vertical()
+                .id_salt("retire-old-list")
+                .max_height(160.0)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    for stick in sticks {
+                        let name = stick_name(stick, sticks);
+                        bullet(ui, &name);
+                    }
+                });
+            widgets::paragraph(
+                ui,
+                &format!(
+                    "Retiring permanently ends the old key at the Hub: that stick can no longer \
+                     report, although its history remains visible. Forge does this only after the new \
+                     {} written and checked. A failed write retires nothing.",
+                    pick("stick is", "sticks are"),
+                ),
+                Weight::Regular,
+                t.s.hint,
+                t.c.muted,
+                1.45,
+            );
+        },
+        |ui| {
+            let mut answer = None;
+            let retire = pick("Write and retire old key", "Write and retire old keys");
+            if Btn::new(retire).danger().show(ui).clicked() {
+                answer = Some(Choice::Retire);
+            }
+            let keep = pick("Write and keep old key", "Write and keep old keys");
+            if Btn::new(keep).show(ui).clicked() {
+                answer = Some(Choice::Keep);
+            }
             let cancel = Btn::new("Cancel").show(ui);
             // The keyboard starts on the answer that erases nothing.
             if ui.memory(|memory| memory.focused().is_none()) {
@@ -694,18 +799,10 @@ pub fn confirm_retire(ctx: &Context, sticks: &[HubStick]) -> Option<Choice> {
             if cancel.clicked() {
                 answer = Some(Choice::Cancel);
             }
-            let keep = pick("Write and keep old key", "Write and keep old keys");
-            if Btn::new(keep).show(ui).clicked() {
-                answer = Some(Choice::Keep);
-            }
-            let retire = pick("Write and retire old key", "Write and retire old keys");
-            if Btn::new(retire).danger().show(ui).clicked() {
-                answer = Some(Choice::Retire);
-            }
-        });
-        answer
-    });
-    answer.or(dismissed.then_some(Choice::Cancel))
+            answer
+        },
+    );
+    answer.or(closed.then_some(Choice::Cancel))
 }
 
 #[cfg(test)]

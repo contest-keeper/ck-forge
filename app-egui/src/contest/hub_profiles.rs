@@ -10,7 +10,7 @@ use ck_protocol::WifiPassword;
 use ck_admin_core::{
     HUB_URL, HubContest, HubNotice, LoadedProfile, Profile, ProfileSummary, delete_profile,
     fetch_privacy_notice, list_contests, list_profiles, load_hub_profile, new_profile_id,
-    peek_hub_profile, save_hub_profile, vault,
+    save_hub_profile, vault,
 };
 
 /// What the profile editor has to do after a request ended.
@@ -23,7 +23,6 @@ pub enum Outcome {
     /// A profile was downloaded into the Forge folder: edit it, from its file.
     Loaded(Box<LoadedProfile>),
     /// The settings of a profile that was only looked at, with its id.
-    Previewed(String, Box<Profile>),
     /// The profile as it was saved on the Hub and in its file.
     Saved(Box<Profile>, PathBuf),
     /// A profile was deleted from the Hub (and its local file removed if requested).
@@ -115,14 +114,6 @@ impl Panel {
         self.start(ctx, move || {
             as_admin(|session| load_hub_profile(HUB_URL, session, &id, &folder))
                 .map(|loaded| Outcome::Loaded(Box::new(loaded)))
-        });
-    }
-
-    /// Reads a profile for the preview, without downloading it into the Forge folder.
-    pub fn peek(&mut self, ctx: &eframe::egui::Context, id: String) {
-        self.start(ctx, move || {
-            as_admin(|session| peek_hub_profile(HUB_URL, session, &id))
-                .map(|profile| Outcome::Previewed(id, Box::new(profile)))
         });
     }
 

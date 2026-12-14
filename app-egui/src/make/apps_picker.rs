@@ -1,14 +1,15 @@
 //! The app search of "Build here": search Ubuntu's apps, see their icons and choose which to add
 //! to the image. The standard contest apps are always there; this adds to them.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 
-use ck_admin_core::{CatalogApp, icons_dir, load_app_catalog, valid_package};
-use eframe::egui::{self, Context, TextureHandle, Ui};
+use ck_admin_core::{CatalogApp, load_app_catalog, valid_package};
+use eframe::egui::{self, Context, Ui};
 
+use crate::kit;
 use crate::widgets::{self, Btn, Input};
 
 /// Most rows drawn at once, so a search for "a" stays fast; the search box narrows it.
@@ -29,7 +30,6 @@ pub struct Picker {
     /// Package names; they are checked again before they reach the install script.
     selected: BTreeSet<String>,
     typed: String,
-    textures: HashMap<String, Option<TextureHandle>>,
     cache: PathBuf,
     events: Receiver<Event>,
     sender: Sender<Event>,
@@ -47,11 +47,26 @@ impl Picker {
             only_selected: false,
             selected: BTreeSet::new(),
             typed: String::new(),
-            textures: HashMap::new(),
             cache,
             events,
             sender,
         }
+    }
+
+    /// A loaded catalog with some apps chosen, for the pictures of the window.
+    #[cfg(test)]
+    pub fn sample(&mut self, apps: &[(&str, &str, &str)], chosen: &[&str]) {
+        self.catalog = Some(
+            apps.iter()
+                .map(|(package, name, summary)| CatalogApp {
+                    package: (*package).to_owned(),
+                    name: (*name).to_owned(),
+                    summary: (*summary).to_owned(),
+                    icon: None,
+                })
+                .collect(),
+        );
+        self.selected = chosen.iter().map(|package| (*package).to_owned()).collect();
     }
 
     pub fn selected(&self) -> Vec<String> {
@@ -89,29 +104,12 @@ impl Picker {
         }
     }
 
-    fn icon(&mut self, ctx: &Context, app: &CatalogApp) -> Option<TextureHandle> {
-        let file = app.icon.as_ref()?;
-        self.textures
-            .entry(file.clone())
-            .or_insert_with(|| {
-                let bytes = std::fs::read(icons_dir(&self.cache).join(file)).ok()?;
-                let picture = image::load_from_memory(&bytes).ok()?.to_rgba8();
-                let size = [picture.width() as usize, picture.height() as usize];
-                let color = egui::ColorImage::from_rgba_unmultiplied(size, picture.as_raw());
-                Some(ctx.load_texture(file, color, egui::TextureOptions::LINEAR))
-            })
-            .clone()
-    }
-
     pub fn show(&mut self, ui: &mut Ui, locked: bool) {
         self.receive();
         if self.catalog.is_none() && !self.loading && self.failure.is_empty() {
             self.load(ui.ctx());
         }
-        widgets::hint(
-            ui,
-            "Added to the standard apps. Such an image is for your own use, not for publishing.",
-        );
+        kit::section_label(ui, "Apps to add");
         if self.loading {
             if !self.status.is_empty() {
                 widgets::hint(ui, &format!("{}\u{2026}", self.status));
@@ -142,9 +140,14 @@ impl Picker {
                 .placeholder("Search apps, for example editor, python, ide")
                 .width((room - 190.0).max(120.0))
                 .show(ui);
-            let label = format!("Selected ({})", self.selected.len());
-            widgets::check(ui, &mut self.only_selected, &label);
+            let selected = format!("Selected ({})", self.selected.len());
+            kit::segmented(
+                ui,
+                &mut self.only_selected,
+                &[(false, "All"), (true, selected.as_str())],
+            );
         });
+        self.list(ui, locked);
         ui.horizontal(|ui| {
             let invalid = !self.typed.is_empty() && !valid_package(self.typed.trim());
             Input::new(&mut self.typed)
@@ -163,7 +166,6 @@ impl Picker {
                 self.typed.clear();
             }
         });
-        self.list(ui, locked);
     }
 
     fn list(&mut self, ui: &mut Ui, locked: bool) {
@@ -197,59 +199,48 @@ impl Picker {
         if rows.is_empty() && extra.is_empty() {
             widgets::hint(ui, "No matching apps were found.");
         }
+        let mut toggled = None;
         egui::ScrollArea::vertical()
             .max_height(320.0)
             .id_salt("app-picker")
             .show(ui, |ui| {
-                for app in &rows {
-                    let texture = self.icon(ui.ctx(), app);
-                    let chosen = self.selected.contains(&app.package);
-                    let clicked = widgets::card(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            match &texture {
-                                Some(t) => ui.add(
-                                    egui::Image::new(t).fit_to_exact_size(egui::vec2(32.0, 32.0)),
-                                ),
-                                None => ui.allocate_response(
-                                    egui::vec2(32.0, 32.0),
-                                    egui::Sense::hover(),
-                                ),
-                            };
-                            ui.vertical(|ui| {
-                                widgets::strong(ui, &app.name);
-                                widgets::hint(ui, &app.summary);
-                            });
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                let mut on = chosen;
-                                ui.add_enabled_ui(!locked, |ui| widgets::check(ui, &mut on, "Add"))
-                                    .inner
-                                    .changed()
-                            })
-                            .inner
-                        })
-                        .inner
-                    });
-                    if clicked {
-                        if chosen {
-                            self.selected.remove(&app.package);
-                        } else {
-                            self.selected.insert(app.package.clone());
+                kit::group(ui, |ui| {
+                    let mut first = true;
+                    for app in &rows {
+                        if !first {
+                            kit::row_line(ui);
+                        }
+                        first = false;
+                        let chosen = self.selected.contains(&app.package);
+                        let row = kit::ListRow::new(&app.name, &app.summary)
+                            .pick(kit::Pick::Box)
+                            .selected(chosen)
+                            .dim(locked);
+                        let (response, ()) = row.show(ui, |_| {});
+                        if response.clicked() && !locked {
+                            toggled = Some(app.package.clone());
                         }
                     }
-                }
-                for package in extra {
-                    ui.horizontal(|ui| {
-                        widgets::strong(ui, &package);
-                        if Btn::new("Remove")
-                            .small()
-                            .enabled(!locked)
-                            .show(ui)
-                            .clicked()
-                        {
-                            self.selected.remove(&package);
+                    for package in &extra {
+                        if !first {
+                            kit::row_line(ui);
                         }
-                    });
-                }
+                        first = false;
+                        let row = kit::ListRow::new(package, "Typed package")
+                            .pick(kit::Pick::Box)
+                            .selected(true)
+                            .dim(locked);
+                        let (response, ()) = row.show(ui, |_| {});
+                        if response.clicked() && !locked {
+                            toggled = Some(package.clone());
+                        }
+                    }
+                });
             });
+        if let Some(package) = toggled
+            && !self.selected.remove(&package)
+        {
+            self.selected.insert(package);
+        }
     }
 }

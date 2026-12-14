@@ -117,9 +117,12 @@ impl Banner {
         }
     }
 
-    /// An update was found and is not on screen now: the account menu can bring it back.
-    pub fn waiting_offer(&self) -> bool {
-        self.deferred.is_some() && matches!(self.state, State::Quiet)
+    /// The version of an update that was found and put off, for the sidebar's Upgrade button.
+    pub fn waiting_version(&self) -> Option<&str> {
+        self.deferred
+            .as_ref()
+            .filter(|_| matches!(self.state, State::Quiet))
+            .map(|update| update.version.as_str())
     }
 
     /// Puts the dialog of the update that was found back on screen.
@@ -129,6 +132,12 @@ impl Banner {
             self.state = State::Offer;
             self.put_off = None;
         }
+    }
+
+    /// The Check for updates button: asks the feed now. A build that was put off is offered again.
+    pub fn check_now(&mut self, ctx: &Context) {
+        self.put_off = None;
+        self.check(ctx.clone());
     }
 
     /// Whether a mandatory update is about to be on screen for the first time.
@@ -216,7 +225,12 @@ impl Banner {
                 ctx,
                 "update",
                 460.0,
-                "Update Keeper Forge",
+                if update.mandatory {
+                    "Update required"
+                } else {
+                    "Update Keeper Forge"
+                },
+                true,
                 |ui| self.body(ui, &update, app.busy, first),
                 |ui| self.footer(ui, &update, app.busy),
                 closable,
@@ -256,7 +270,7 @@ impl Banner {
     }
 
     /// Puts the update off until the next check. A mandatory one cannot be put off.
-    fn later(&mut self) {
+    pub(crate) fn later(&mut self) {
         if self.pending.as_ref().is_some_and(|u| u.mandatory) {
             return;
         }
@@ -307,14 +321,19 @@ impl Banner {
                 1.35,
             );
         } else {
-            words(
-                ui,
-                &format!(
-                    "Keeper Forge {} is available. You have {}.",
-                    update.version,
-                    update::VERSION
-                ),
-            );
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                widgets::paragraph(
+                    ui,
+                    &format!("Keeper Forge {}", update.version),
+                    Weight::Bold,
+                    t.rem(1.1),
+                    t.c.text,
+                    1.3,
+                );
+                widgets::pill(ui, Tone::Info, "New");
+            });
+            widgets::hint(ui, &format!("You have {}.", update::VERSION));
         }
         if matches!(self.state, State::Opened) {
             words(
@@ -340,7 +359,8 @@ impl Banner {
             );
         }
         let notes = link(ui, "What's new");
-        if first {
+        // The modern look starts without a ring on the link; Tab still reaches it.
+        if first && t.classic() {
             notes.request_focus();
         }
         if notes.clicked() {
@@ -508,7 +528,7 @@ mod tests {
     use egui_kittest::kittest::{NodeT, Queryable};
 
     use super::*;
-    use crate::app::{CONTEST, Forge, MAKE};
+    use crate::app::{Forge, MAKE, PROFILE};
     use crate::theme::Theme;
 
     /// A window that saves into `data`, so that leaving the profile works.
@@ -547,7 +567,7 @@ mod tests {
 
         let mut blocked = window(data.path(), Banner::offering(true));
         try_to_leave(&mut blocked);
-        assert_eq!(blocked.state().step, CONTEST);
+        assert_eq!(blocked.state().step, PROFILE);
         blocked.key_press(Key::Escape);
         blocked.run_steps(3);
         assert!(blocked.query_by_label("Close dialog").is_none());
@@ -566,20 +586,20 @@ mod tests {
             .click();
         harness.state_mut().update = Banner::offering(true);
         harness.run_steps(4);
-        assert_eq!(harness.state().step, CONTEST);
+        assert_eq!(harness.state().step, PROFILE);
     }
 
     #[test]
     fn an_update_put_off_can_be_brought_back_and_a_skipped_one_cannot() {
         let mut banner = Banner::offering(false);
         banner.later();
-        assert!(banner.waiting_offer());
+        assert!(banner.waiting_version().is_some());
         banner.reopen();
-        assert!(!banner.waiting_offer());
+        assert!(banner.waiting_version().is_none());
         assert!(banner.pending.is_some());
         banner.later();
         banner.deferred = None;
-        assert!(!banner.waiting_offer());
+        assert!(banner.waiting_version().is_none());
     }
 
     #[test]
@@ -591,7 +611,9 @@ mod tests {
                 harness.state_mut().state.set_theme(theme);
                 harness.run_steps(3);
                 // Only the modern dialog has a title bar, so this proves which look was drawn.
-                let title = harness.query_by_label("Update Keeper Forge");
+                let title = harness
+                    .query_by_label("Update Keeper Forge")
+                    .or_else(|| harness.query_by_label("Update required"));
                 assert_eq!(title.is_some(), theme == Theme::Modern);
                 harness
             };
@@ -599,7 +621,7 @@ mod tests {
             harness.get_by_label("Close dialog").click();
             harness.run_steps(3);
             assert!(harness.query_by_label("Close dialog").is_none());
-            assert!(harness.state().update.waiting_offer());
+            assert!(harness.state().update.waiting_version().is_some());
             assert_eq!(update::skipped_version(data.path()), None);
 
             let harness = show(Banner::offering(true));

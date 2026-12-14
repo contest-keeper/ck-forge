@@ -155,7 +155,6 @@ jobs:
         run: |
           mkdir out
           cp egui-out/keeper-forge-setup-x64.exe out/keeper-forge-setup-x64.exe
-          cp target/release/ck-forge.exe out/ck-forge-windows-x64.exe
         shell: bash
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -341,6 +340,15 @@ jobs:
           CK_UPDATE_SIGNING_KEY: ${{ steps.key.outputs.private-key }}
       # The feed that earlier previews of this window still read.
       - run: cp out/update.json out/update-egui.json
+      # Only these files may ever reach the release. SHA256SUMS.txt is added later by the shared publish workflow.
+      - name: Fail if the upload folder holds an unexpected file
+        run: |
+          for f in out/*; do
+            case "$(basename "$f")" in
+              keeper-forge-setup-x64.exe|keeper-forge-macos-universal.dmg|update.json|update-egui.json|THIRD-PARTY-LICENSES.txt|SHA256SUMS.txt) ;;
+              *) echo "::error::unexpected release file: $f"; exit 1 ;;
+            esac
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: forge-release

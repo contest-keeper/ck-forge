@@ -14,6 +14,9 @@ use crate::theme::{Look, Mode, Theme};
 #[derive(Default, Serialize, Deserialize)]
 struct Remembered {
     base_path: Option<PathBuf>,
+    /// The image files used before, for the list of base images.
+    #[serde(default)]
+    images: Vec<PathBuf>,
     theme: Option<Theme>,
     mode: Option<Mode>,
     /// The developer tools switch of the settings, once it was used: shows virtual disks and the
@@ -24,6 +27,9 @@ struct Remembered {
     #[serde(default, skip_serializing)]
     dev_tools: bool,
 }
+
+/// How many earlier image files the list remembers.
+const MAX_IMAGES: usize = 8;
 
 const REMEMBERED: &str = "window.json";
 
@@ -43,10 +49,16 @@ pub struct AppState {
     /// request that is still writing the file. The contest page sets it every frame.
     pub blocked: Option<String>,
     base_path: Option<PathBuf>,
+    images: Vec<PathBuf>,
     /// A stick was written and read back in this run.
     pub written: bool,
     /// The admin signed in to the Hub: sticks made now report to it.
     pub hub_email: Option<String>,
+    /// The organization (slug and name) the signed-in admin works in. Pages that hold one
+    /// organization's lists drop them when it changes, as they do for another account.
+    pub hub_org: Option<(String, String)>,
+    /// The contest, team and site chosen on the page "Sticks to write".
+    pub pick: WritePick,
     /// Something long is running (an import, a download or a write), so other buttons wait.
     pub busy: bool,
     /// Goes up when a wallpaper file is replaced; replacing keeps the name, so previews watch this.
@@ -83,7 +95,18 @@ const HEARTBEAT_S: u64 = 20;
 fn normalised(mut profile: Profile) -> Profile {
     profile.settings.api.heartbeat_s = HEARTBEAT_S;
     profile.stick_key_window = None;
+    // A profile has no contest, team or site; an older one that still holds them loses them here,
+    // and they leave the file when it is next saved. The sticks page chooses them for each write.
+    profile.without_contest();
     profile
+}
+
+/// What a write takes besides the profile: the contest and the team and site of the sticks.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WritePick {
+    pub contest: ck_admin_core::ContestChoice,
+    pub team: String,
+    pub site: String,
 }
 
 fn text_of(profile: &Profile) -> Option<String> {
@@ -105,8 +128,11 @@ impl AppState {
             profile_revision: 0,
             blocked: None,
             base_path: remembered.base_path,
+            images: remembered.images,
             written: false,
             hub_email: None,
+            hub_org: None,
+            pick: WritePick::default(),
             busy: false,
             wallpaper_revision: 0,
             look: Look {
@@ -171,9 +197,39 @@ impl AppState {
 
     pub fn set_base_path(&mut self, path: Option<PathBuf>) {
         if self.base_path != path {
+            if let Some(path) = &path {
+                self.images.retain(|known| known != path);
+                self.images.insert(0, path.clone());
+                self.images.truncate(MAX_IMAGES);
+            }
             self.base_path = path;
             self.remember();
         }
+    }
+
+    /// The image files used before, newest first.
+    pub fn known_images(&self) -> &[PathBuf] {
+        &self.images
+    }
+
+    /// Drops an image file that was deleted; it stops being the base image too.
+    pub fn forget_image(&mut self, path: &Path) {
+        self.images.retain(|known| known != path);
+        if self.base_path.as_deref() == Some(path) {
+            self.base_path = None;
+        }
+        self.remember();
+    }
+
+    /// Forgets what the window keeps between runs: the look, the mode, the developer tools and the
+    /// base image. Profiles and the files beside them are not touched.
+    pub fn reset_window(&mut self) {
+        self.look.theme = Theme::default();
+        self.mode_chosen = false;
+        self.developer_tools = None;
+        self.base_path = None;
+        self.images.clear();
+        self.remember();
     }
 
     fn remember(&self) {
@@ -182,6 +238,7 @@ impl AppState {
         };
         let remembered = Remembered {
             base_path: self.base_path.clone(),
+            images: self.images.clone(),
             theme: Some(self.look.theme),
             mode: self.mode_chosen.then_some(self.look.mode),
             developer_tools: self.developer_tools,
@@ -211,11 +268,18 @@ impl AppState {
             .is_some_and(|profile| text_of(profile) != self.saved)
     }
 
+    /// Whether there is anything to lose: edits to a saved profile, or changes to a new one.
+    pub fn has_edits(&self) -> bool {
+        if self.profile_path.is_some() {
+            return self.is_unsaved();
+        }
+        self.profile.as_ref().and_then(text_of) != text_of(&normalised(Profile::template()))
+    }
+
     /// Saves the profile being edited and returns where it is. A profile that was saved or opened
     /// is saved to the same file. A new one goes into the Forge folder, in a folder of its own,
     /// and keeps that place from then on. The error says why a profile was not saved.
     pub fn save_profile(&mut self) -> Result<PathBuf, String> {
-        self.keep_recordings();
         if let Some(path) = self.profile_path.clone() {
             self.save_profile_to(path.clone())?;
             return Ok(path);
@@ -234,19 +298,11 @@ impl AppState {
 
     /// Saves the profile to `path` and edits that file from then on.
     pub fn save_profile_to(&mut self, path: PathBuf) -> Result<(), String> {
-        self.keep_recordings();
         let profile = self.saveable()?;
         profile.save(&path).map_err(|e| e.message())?;
         self.saved = text_of(profile);
         self.profile_path = Some(path);
         Ok(())
-    }
-
-    /// Recordings always stay on the stick: an older profile's retention must not be saved.
-    fn keep_recordings(&mut self) {
-        if let Some(profile) = &mut self.profile {
-            profile.settings.recording.retention_days = None;
-        }
     }
 
     /// The profile, when nothing stops it from being saved.
@@ -299,6 +355,21 @@ mod tests {
         let profile = state.profile.as_ref().expect("profile");
         assert_eq!(profile.settings.api.heartbeat_s, 20);
         assert!(profile.stick_key_window.is_none());
+    }
+
+    #[test]
+    fn an_older_profile_loses_its_contest_team_and_site_when_it_is_saved_again() {
+        let data = tempfile::tempdir().expect("folder");
+        let mut state = AppState::load(Some(data.path().to_owned()));
+        let mut old = Profile::template();
+        "Cup".clone_into(&mut old.settings.contest.name);
+        "Alpha".clone_into(&mut old.settings.team);
+        "Hall".clone_into(&mut old.settings.site);
+        state.use_profile(old, None);
+        let path = state.save_profile().expect("saved");
+        let saved = Profile::load(&path).expect("loads");
+        assert_eq!(saved.settings.contest.name, "");
+        assert!(saved.settings.team.is_empty() && saved.settings.site.is_empty());
     }
 
     #[test]
@@ -402,5 +473,57 @@ mod tests {
         assert_eq!(reloaded.look().theme, Theme::Classic);
         reloaded.follow_system(true);
         assert_eq!(reloaded.look().mode, Mode::Dark);
+    }
+
+    #[test]
+    fn resetting_the_window_forgets_its_choices_and_keeps_the_profile() {
+        let data = tempfile::tempdir().expect("folder");
+        let mut state = AppState::load(Some(data.path().to_owned()));
+        state.set_base_path(Some(PathBuf::from("base.img")));
+        state.set_theme(Theme::Classic);
+        state.set_mode(Mode::Light);
+        state.set_dev_tools(!preview_build());
+        state.profile.as_mut().expect("profile").name = "Keep me".to_owned();
+        state.reset_window();
+        let again = AppState::load(Some(data.path().to_owned()));
+        for state in [&state, &again] {
+            assert!(state.follows_system() && state.base_path().is_none());
+            assert_eq!(state.known_images(), [] as [PathBuf; 0]);
+            assert_eq!(state.look().theme, Theme::default());
+            assert_eq!(state.dev_tools(), preview_build());
+        }
+        assert_eq!(state.profile.as_ref().expect("profile").name, "Keep me");
+    }
+
+    #[test]
+    fn recording_retention_survives_save_and_save_to() {
+        let data = tempfile::tempdir().expect("folder");
+        let mut state = AppState::load(Some(data.path().to_owned()));
+        state
+            .profile
+            .as_mut()
+            .expect("profile")
+            .settings
+            .recording
+            .retention_days = Some(1);
+        let path = state.save_profile().expect("saved");
+        assert_eq!(
+            Profile::load(&path)
+                .expect("load")
+                .settings
+                .recording
+                .retention_days,
+            Some(1)
+        );
+        let copy = data.path().join("copy.json");
+        state.save_profile_to(copy.clone()).expect("save_to");
+        assert_eq!(
+            Profile::load(&copy)
+                .expect("load copy")
+                .settings
+                .recording
+                .retention_days,
+            Some(1)
+        );
     }
 }

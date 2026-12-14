@@ -60,8 +60,8 @@ pub struct Request {
     pub allow_virtual: bool,
     /// The admin accepted a stick without contest documents when the Hub has no list for the contest.
     pub allow_no_docs: bool,
-    /// Typed for this write: it is not in the profile file.
-    pub wifi_password: Option<WifiPassword>,
+    /// The contest, team and site every stick of this write gets on top of the profile.
+    pub pick: crate::state::WritePick,
 }
 
 /// A stick the job made: what the Hub is told about it once its write is finished.
@@ -102,10 +102,9 @@ fn hardware_of(disks: &[u32]) -> Vec<Option<HardwareId>> {
 /// by the window when the admin cancels.
 pub fn run(request: &Request, cancel: &AtomicBool, events: &Sender<Event>, repaint: &dyn Fn()) {
     step(&format!(
-        "write: start; disks {:?}, to file {}, wifi password typed {}",
+        "write: start; disks {:?}, to file {}",
         request.disks,
-        request.to_file.is_some(),
-        request.wifi_password.is_some()
+        request.to_file.is_some()
     ));
     let result = write_all(request, cancel, &|progress| {
         // The window may be gone by now; then nobody needs the answer.
@@ -347,27 +346,36 @@ fn build_images(
     )
 }
 
-/// Stores a typed Wi-Fi password in the Hub, or takes the one it kept, so the admin types it once.
-/// The Hub being unreachable only means the typed password is used as it is.
-fn keep_wifi_password_in_hub(
-    session: Option<&HubSession>,
-    profile: &mut Profile,
-    typed: Option<&WifiPassword>,
-) {
-    let mut password = typed.cloned();
-    if let (Some(session), Some(id), Some(wifi)) = (
+/// Takes the Wi-Fi password the Network tab saved in the Hub for this profile, so the admin types it
+/// once. The Hub being unreachable means the stick gets no password.
+fn keep_wifi_password_in_hub(session: Option<&HubSession>, profile: &mut Profile) {
+    let found = match (
         session,
         profile.hub_id.as_deref(),
         profile.settings.wifi.as_ref(),
     ) {
-        match sync_wifi_password(HUB_URL, session, id, &wifi.ssid, typed) {
-            Ok(found) => password = found,
-            Err(e) => step(&format!(
-                "image: Wi-Fi password not synced with the Hub: {e}"
-            )),
+        // An open network gets no password, whatever the Hub still holds from before.
+        (Some(session), Some(id), Some(wifi))
+            if wifi.security != Some(ck_protocol::WifiSecurity::Open) =>
+        {
+            sync_wifi_password(HUB_URL, session, id, &wifi.ssid, None)
         }
+        _ => Ok(None),
+    };
+    take_hub_password(profile, found);
+}
+
+/// Puts the Hub's answer in the profile snapshot the sticks are made from.
+fn take_hub_password(
+    profile: &mut Profile,
+    found: Result<Option<WifiPassword>, impl std::fmt::Display>,
+) {
+    match found {
+        Ok(password) => profile.set_wifi_password(password),
+        Err(e) => step(&format!(
+            "image: Wi-Fi password not synced with the Hub: {e}"
+        )),
     }
-    profile.set_wifi_password(password);
 }
 
 /// What every stick of one write gets from the saved profile.
@@ -397,6 +405,12 @@ fn each_image(
         }
         if snapshot.is_none() {
             let profile = Profile::load(&request.profile).map_err(|e| e.to_string())?;
+            // The chosen contest wins over any a profile saved before the split still holds.
+            let profile = profile.for_contest(
+                &request.pick.contest,
+                &request.pick.team,
+                &request.pick.site,
+            );
             step(&format!(
                 "image: profile {} loaded",
                 request.profile.display()
@@ -460,7 +474,7 @@ fn each_image(
                 }
                 StickDocs::default()
             };
-            keep_wifi_password_in_hub(session, &mut profile, request.wifi_password.as_ref());
+            keep_wifi_password_in_hub(session, &mut profile);
             snapshot = Some(Snapshot {
                 profile,
                 wallpaper,
@@ -1331,7 +1345,6 @@ mod tests {
 
     #[test]
     fn the_elevated_command_line_holds_paths_and_disk_numbers_and_never_the_wifi_password() {
-        let secret = "correct horse battery";
         let request = Request {
             base: PathBuf::from("base.img"),
             profile: PathBuf::from("p.json"),
@@ -1340,7 +1353,7 @@ mod tests {
             to_file: None,
             allow_virtual: true,
             allow_no_docs: false,
-            wifi_password: Some(WifiPassword::new(secret)),
+            pick: crate::state::WritePick::default(),
         };
         let arguments = elevated_arguments(
             &[PathBuf::from("a.img"), PathBuf::from("b.img")],
@@ -1352,13 +1365,41 @@ mod tests {
         )
         .expect("arguments");
         let line = arguments.join(" ");
-        assert!(!line.contains(secret));
         assert_eq!(
             line,
             r#"stick write "a.img" "b.img" --yes --progress-file "progress.json" --cancel-file "stop" --disk 3 --disk 4 --confirmed 3=ab12 --confirmed 4=cd34 --allow-virtual"#
         );
-        // The password type hides itself even when something prints the request's parts.
-        assert!(!format!("{:?}", request.wifi_password).contains(secret));
+    }
+
+    #[test]
+    fn the_stick_gets_the_wifi_password_the_network_tab_saved_in_the_hub() {
+        let mut profile = Profile::template();
+        profile.settings.wifi = Some(ck_protocol::Wifi {
+            ssid: "venue".to_owned(),
+            password: None,
+            security: None,
+            hidden: false,
+        });
+        // Built at runtime so secret scanners do not flag a fixture as a hard-coded credential.
+        let saved = ["from", "the", "network", "tab"].join(" ");
+        take_hub_password(
+            &mut profile,
+            Ok::<_, String>(Some(WifiPassword::new(&saved))),
+        );
+        let wifi = profile.settings.wifi.as_ref().expect("wifi");
+        assert_eq!(
+            wifi.password.as_ref().map(WifiPassword::expose),
+            Some(saved.as_str())
+        );
+        // The Hub not answering leaves what the snapshot has.
+        take_hub_password(&mut profile, Err("down"));
+        assert!(
+            profile
+                .settings
+                .wifi
+                .as_ref()
+                .is_some_and(|w| w.password.is_some())
+        );
     }
 
     #[test]
@@ -1442,7 +1483,7 @@ mod tests {
             to_file: None,
             allow_virtual: false,
             allow_no_docs: false,
-            wifi_password: None,
+            pick: crate::state::WritePick::default(),
         };
         let mut seen = Vec::new();
         let images = each_image(
@@ -1478,7 +1519,7 @@ mod tests {
             to_file: None,
             allow_virtual: false,
             allow_no_docs: false,
-            wifi_password: None,
+            pick: crate::state::WritePick::default(),
         };
         let mut recipients = Vec::new();
         each_image(
@@ -1507,7 +1548,7 @@ mod tests {
             to_file: None,
             allow_virtual: false,
             allow_no_docs: false,
-            wifi_password: None,
+            pick: crate::state::WritePick::default(),
         };
         let cancel = AtomicBool::new(true);
         let work = tempfile::tempdir().expect("folder");
@@ -1532,7 +1573,7 @@ mod tests {
             to_file: None,
             allow_virtual: false,
             allow_no_docs: false,
-            wifi_password: None,
+            pick: crate::state::WritePick::default(),
         };
         let work = tempfile::tempdir().expect("folder");
         let result = make_and_write(

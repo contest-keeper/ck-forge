@@ -8,9 +8,11 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ck_admin_core::{Error, HUB_URL, PairingEnd, Pushed, vault};
+use ck_admin_core::{
+    Error, HUB_URL, Organization, PairingEnd, Pushed, choose_organization, pick_organization, vault,
+};
 use eframe::egui::{
-    Align, Color32, Context, Frame, Margin, Role, Stroke, TextFormat, Ui, WidgetInfo,
+    Align, Color32, Context, Frame, Layout, Margin, Role, Stroke, TextFormat, Ui, WidgetInfo,
     text::LayoutJob, vec2,
 };
 
@@ -71,8 +73,8 @@ pub enum Event {
     SignedIn(String, Option<String>),
     Ended(Ended),
     Failed(String),
-    /// The name of the organization of the signed-in account.
-    Organization(u64, String),
+    /// The organizations of the signed-in account.
+    Organizations(u64, Vec<Organization>),
     /// The Hub ended the session that an earlier run saved.
     SessionEnded,
 }
@@ -97,9 +99,15 @@ pub struct Account {
     pub initials: String,
     pub title: String,
     pub subtitle: String,
+    /// The name of the organization in use, once known.
+    pub organization: Option<String>,
     pub signed_in: bool,
+    /// The account has several organizations, so the menu can offer to switch.
+    pub can_switch: bool,
 }
 
+// Independent yes/no facts of one sign-in, not a state machine in disguise.
+#[allow(clippy::struct_excessive_bools)]
 pub struct Screen {
     pub state: State,
     /// The pairing code of the sign-in in progress, the Hub page for it and when it arrived.
@@ -109,6 +117,11 @@ pub struct Screen {
     /// The organization of the signed-in account, once the Hub has said; asked once per sign-in.
     organization: Option<String>,
     organization_asked: bool,
+    /// All the organizations of the account, and the slug of the one in use.
+    organizations: Vec<Organization>,
+    current: Option<String>,
+    /// The chooser is open: an account with several organizations has not picked one, or is switching.
+    choosing: bool,
     /// Counts the sign-ins and sign-outs, so a lookup that answers late is known to be old.
     generation: u64,
     /// The saved session has not been checked with the Hub yet.
@@ -130,6 +143,9 @@ impl Screen {
             registry: None,
             organization: None,
             organization_asked: false,
+            organizations: Vec::new(),
+            current: None,
+            choosing: false,
             generation: 0,
             check: false,
             restored: false,
@@ -183,6 +199,7 @@ impl Screen {
             State::SignedIn(email) => Some(email.clone()),
             _ => None,
         };
+        app.hub_org = self.current.clone().zip(self.organization.clone());
     }
 
     /// Applies a worker's answer and returns what is left to do with the saved session.
@@ -194,10 +211,10 @@ impl Screen {
                 return Some(Saved::Revoke);
             }
             Event::SignedIn(_, registry) => self.registry.clone_from(registry),
-            Event::Organization(generation, name) => {
-                // An answer for an earlier account is not this account's organization.
+            Event::Organizations(generation, list) => {
+                // An answer for an earlier account is not this account's organizations.
                 if *generation == self.generation {
-                    self.organization = Some(name.clone());
+                    self.use_list(list.clone());
                 }
                 return None;
             }
@@ -213,6 +230,40 @@ impl Screen {
         }
         self.state = self.state.after(event);
         None
+    }
+
+    /// Takes the organizations the Hub listed: the only one is used silently, and with several the
+    /// admin is asked unless one chosen earlier is still among them.
+    fn use_list(&mut self, list: Vec<Organization>) {
+        if let Ok(found) = pick_organization(&list, self.current.as_deref()) {
+            self.organization = Some(found.title().to_owned());
+            self.current = Some(found.slug.clone());
+            self.choosing = false;
+        } else {
+            self.organization = None;
+            self.current = None;
+            self.choosing = list.len() > 1;
+        }
+        self.organizations = list;
+    }
+
+    /// Works in the listed organization `slug` from now on. The pages see the change through
+    /// `AppState::hub_org` and drop what belongs to the old one.
+    fn choose(&mut self, slug: &str) {
+        let Some(found) = self.organizations.iter().find(|o| o.slug == slug) else {
+            return;
+        };
+        let name = found.title().to_owned();
+        if choose_organization(Some(slug)).is_ok() {
+            self.organization = Some(name);
+            self.current = Some(slug.to_owned());
+        }
+        self.choosing = false;
+    }
+
+    /// Opens the chooser again, to work in another organization.
+    pub fn switch_organization(&mut self) {
+        self.choosing = self.organizations.len() > 1;
     }
 
     /// The part at the foot of the sidebar.
@@ -289,13 +340,17 @@ impl Screen {
                 initials: email.chars().take(2).collect::<String>().to_uppercase(),
                 title: self.organization.clone().unwrap_or_else(|| email.clone()),
                 subtitle: email.clone(),
+                organization: self.organization.clone(),
                 signed_in: true,
+                can_switch: self.organizations.len() > 1,
             },
             _ => Account {
                 initials: "?".to_owned(),
                 title: "Not signed in".to_owned(),
                 subtitle: "Sign in to the Hub".to_owned(),
+                organization: None,
                 signed_in: false,
+                can_switch: false,
             },
         }
     }
@@ -312,9 +367,116 @@ impl Screen {
         self.sign_out();
     }
 
+    /// The code of a sign-in in a dialog, with the way to cancel it. Only the Modern look has it:
+    /// Classic keeps the code in its sidebar. Clicking outside does not cancel: a stray click must
+    /// not lose a code that is being checked.
+    pub fn dialog(&mut self, ctx: &Context) {
+        if self.choosing {
+            self.organization_dialog(ctx);
+        }
+        if !matches!(self.state, State::SigningIn) || tokens(ctx).classic() {
+            return;
+        }
+        let asked = self.cancel.load(Ordering::Relaxed);
+        let mut cancel = false;
+        let code = self.code.clone();
+        let ((), (), closed, _) = widgets::dialog_parts(
+            ctx,
+            "hub-sign-in",
+            440.0,
+            "Sign in to the Hub",
+            false,
+            |ui| match &code {
+                None => {
+                    widgets::hint(ui, "Asking the Hub for a code\u{2026}");
+                }
+                Some((code, url, since)) => {
+                    widgets::hint(
+                        ui,
+                        "A page opened in your browser. Check that it shows this code, then confirm there.",
+                    );
+                    code_card(ui, code);
+                    address_line(ui, &plain_address(url));
+                    // Rounded up, so the countdown starts at 10:00.
+                    let left = SIGN_IN_WAIT.saturating_sub(since.elapsed());
+                    let left = left.as_millis().div_ceil(1000);
+                    let waiting = format!(
+                        "Waiting for you to confirm on the Hub page \u{b7} {}:{:02}",
+                        left / 60,
+                        left % 60
+                    );
+                    widgets::hint(ui, &waiting);
+                    ui.ctx().request_repaint_after(Duration::from_secs(1));
+                }
+            },
+            |ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    if let Some((code, url, _)) = &code
+                        && Btn::new("Open the page").primary().show(ui).clicked()
+                    {
+                        let _ = open::that(prefilled(url, code));
+                    }
+                    cancel |= Btn::new("Cancel").enabled(!asked).show(ui).clicked();
+                });
+            },
+            true,
+        );
+        cancel |= closed;
+        // Only asks the worker to stop: the screen changes when it has answered, so no second
+        // sign-in can start while this one may still get a session.
+        if cancel && !asked {
+            self.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// The list of organizations to pick from. It can be closed only when one is already in use.
+    fn organization_dialog(&mut self, ctx: &Context) {
+        let mut picked = None;
+        let closable = self.current.is_some();
+        let ((), cancelled, closed, _) = widgets::dialog_parts(
+            ctx,
+            "hub-organization",
+            460.0,
+            "Choose an organization",
+            false,
+            |ui| {
+                widgets::hint(
+                    ui,
+                    "This account belongs to several organizations. Forge works in one at a time.",
+                );
+                for found in &self.organizations {
+                    let on = self.current.as_deref() == Some(found.slug.as_str());
+                    let mut button = Btn::new(found.title()).full_width();
+                    if on {
+                        button = button.primary();
+                    }
+                    if button.show(ui).clicked() {
+                        picked = Some(found.slug.clone());
+                    }
+                }
+            },
+            |ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    closable && Btn::new("Cancel").show(ui).clicked()
+                })
+                .inner
+            },
+            closable,
+        );
+        let close = closed || cancelled;
+        if let Some(slug) = picked {
+            self.choose(&slug);
+        } else if close && self.current.is_some() {
+            self.choosing = false;
+        }
+    }
+
     /// The code and the answers of a sign-in, shown above the account button while there are any.
     pub fn activity(&mut self, ui: &mut Ui) {
         match self.state.clone() {
+            // The Modern look shows the code in a dialog.
+            State::SigningIn if !tokens(ui.ctx()).classic() => {}
             State::SigningIn => self.waiting(ui),
             State::Ended(ended) => status(ui, ended.text(), ended != Ended::Cancelled),
             State::Failed(why) => status(ui, &why, true),
@@ -388,6 +550,10 @@ impl Screen {
 
     fn forget_organization(&mut self) {
         self.organization = None;
+        self.organizations.clear();
+        self.current = None;
+        self.choosing = false;
+        let _ = choose_organization(None);
         self.organization_asked = false;
         self.generation += 1;
     }
@@ -414,15 +580,15 @@ enum Saved {
     Revoke,
 }
 
-/// Asks the Hub which organization the saved session belongs to. A Hub that cannot be reached or an
-/// account with several organizations is not an answer: the line is left out.
+/// Asks the Hub which organizations the saved session belongs to. A Hub that cannot be reached is
+/// not an answer: the line is left out.
 fn ask_organization(sender: Sender<Event>, ctx: Context, generation: u64) {
     thread::spawn(move || {
         let Some(session) = vault::load() else {
             return;
         };
-        if let Ok(name) = ck_admin_core::organization_name(HUB_URL, &session) {
-            let _ = sender.send(Event::Organization(generation, name));
+        if let Ok(list) = ck_admin_core::list_organizations(HUB_URL, &session) {
+            let _ = sender.send(Event::Organizations(generation, list));
             ctx.request_repaint();
         }
     });
@@ -527,6 +693,70 @@ fn instructions(url: &str) -> String {
 }
 
 /// The Hub page for the code, with the code already in it, so the admin only has to confirm it.
+/// The address to type by hand: the Hub's host and path, without the scheme or the query.
+fn plain_address(url: &str) -> String {
+    let url = url.split_once("://").map_or(url, |(_, rest)| rest);
+    url.split(['?', '#']).next().unwrap_or(url).to_owned()
+}
+
+/// The code, large, in a teal card with its Copy button: the one thing to compare with the page.
+fn code_card(ui: &mut Ui, code: &str) {
+    let t = tokens(ui.ctx());
+    Frame::new()
+        .fill(t.c.accent_soft)
+        .stroke(Stroke::new(2.0, t.c.accent))
+        .corner_radius(t.s.radius_lg)
+        .inner_margin(Margin::symmetric(20, 14))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    widgets::paragraph(
+                        ui,
+                        "Enter this code",
+                        Weight::Semibold,
+                        t.s.hint,
+                        t.c.selected_text,
+                        1.3,
+                    );
+                    let size = 36.0;
+                    let format = TextFormat {
+                        font_id: font(Weight::Mono, size),
+                        color: t.c.selected_text,
+                        extra_letter_spacing: 0.12 * size,
+                        ..TextFormat::default()
+                    };
+                    let label = ui.label(LayoutJob::single_section(code.to_owned(), format));
+                    // Read letter by letter.
+                    let spelled: Vec<String> = code.chars().map(String::from).collect();
+                    let name = format!("Your code is {}", spelled.join(" "));
+                    label.widget_info(|| WidgetInfo::labeled(Role::Label, true, &name));
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if Btn::new("Copy").show(ui).clicked() {
+                        ui.ctx().copy_text(code.to_owned());
+                    }
+                });
+            });
+        });
+}
+
+/// The address to type when no page opened: quiet, under the code, selectable, with a Copy button.
+fn address_line(ui: &mut Ui, address: &str) {
+    let t = tokens(ui.ctx());
+    ui.horizontal(|ui| {
+        ui.add_space(4.0);
+        widgets::hint(ui, "Nothing opened? Go to");
+        widgets::paragraph(ui, address, Weight::Mono, t.rem(0.9), t.c.text, 1.3);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if Btn::new("Copy").small().show(ui).clicked() {
+                ui.ctx().copy_text(address.to_owned());
+            }
+        });
+    });
+}
+
 fn prefilled(url: &str, code: &str) -> String {
     format!("{url}?code={code}")
 }
@@ -593,6 +823,16 @@ fn code_box(ui: &mut Ui, code: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_typed_address_is_the_host_and_path_only() {
+        assert_eq!(
+            plain_address("https://hub.example.org/code"),
+            "hub.example.org/code"
+        );
+        assert_eq!(plain_address("https://h.org/code?code=X#a"), "h.org/code");
+        assert_eq!(plain_address("h.org/code"), "h.org/code");
+    }
 
     #[test]
     fn an_answer_ends_only_the_question_that_is_still_open() {
@@ -666,6 +906,50 @@ mod tests {
         assert_eq!(Ended::gone_after(Duration::from_secs(595)), Ended::Expired);
     }
 
+    fn org(slug: &str, name: &str) -> Organization {
+        Organization {
+            slug: slug.to_owned(),
+            name: name.to_owned(),
+        }
+    }
+
+    #[test]
+    fn one_organization_is_used_without_asking_and_several_are_asked() {
+        let mut screen = Screen::new(State::SignedIn("a@b.c".into()));
+        screen.use_list(vec![org("acm", "ACM Romania")]);
+        assert_eq!(screen.organization.as_deref(), Some("ACM Romania"));
+        assert_eq!(screen.current.as_deref(), Some("acm"));
+        assert!(!screen.choosing);
+
+        let mut screen = Screen::new(State::SignedIn("a@b.c".into()));
+        screen.use_list(vec![org("acm", "ACM"), org("ioi", "")]);
+        assert!(screen.choosing);
+        assert_eq!(screen.current, None);
+        assert_eq!(screen.organization, None);
+        assert_eq!(screen.account().title, "a@b.c");
+        assert!(screen.account().can_switch);
+
+        screen.choose("ioi");
+        assert!(!screen.choosing);
+        // The slug stands in for a name the Hub did not send.
+        assert_eq!(screen.organization.as_deref(), Some("ioi"));
+        assert_eq!(screen.current.as_deref(), Some("ioi"));
+
+        // A list that still has the chosen one keeps it; one without it asks again.
+        screen.use_list(vec![org("acm", "ACM"), org("ioi", "")]);
+        assert!(!screen.choosing);
+        screen.use_list(vec![org("acm", "ACM"), org("zzz", "Z")]);
+        assert!(screen.choosing);
+        assert_eq!(screen.current, None);
+
+        // A slug the Hub did not list is not taken.
+        screen.choose("nope");
+        assert_eq!(screen.current, None);
+        // Another account starts with no organization.
+        screen.forget_organization();
+        assert_eq!(screen.organizations.len(), 0);
+    }
+
     #[test]
     #[ignore = "writes pictures; needs CK_SHOTS_DIR and a graphics adapter"]
     fn shots_of_the_sign_in() {
@@ -678,6 +962,28 @@ mod tests {
         });
         capture("sidebar-denied", 0.0, |forge| {
             forge.hub.state = State::Ended(Ended::Denied);
+        });
+        capture("org-chooser", 0.0, |forge| {
+            forge.hub.state = State::SignedIn("admin@example.org".to_owned());
+            forge.hub.use_list(vec![
+                org("acm", "ACM Romania"),
+                org("ioi", "Olympiad in Informatics"),
+            ]);
+        });
+        capture("org-signed-in", 0.0, |forge| {
+            forge.hub.state = State::SignedIn("admin@example.org".to_owned());
+            forge.hub.use_list(vec![org("acm", "ACM Romania")]);
+            forge.state.hub_org = Some(("acm".to_owned(), "ACM Romania".to_owned()));
+        });
+        capture("org-settings", 0.0, |forge| {
+            forge.hub.state = State::SignedIn("admin@example.org".to_owned());
+            forge.hub.use_list(vec![
+                org("acm", "ACM Romania"),
+                org("ioi", "Olympiad in Informatics"),
+            ]);
+            forge.hub.choose("acm");
+            forge.state.hub_org = Some(("acm".to_owned(), "ACM Romania".to_owned()));
+            forge.step = crate::app::SETTINGS;
         });
         capture("sidebar-signed-in", 0.0, |forge| {
             forge.hub.state = State::SignedIn("admin@example.org".to_owned());

@@ -13,21 +13,14 @@ use ck_admin_core::{
     download_hub_image, find_catalog_entry, import_image_cancellable, list_hub_images,
     prepare_hub_image_download, vault,
 };
-use eframe::egui::{Context, Role, Ui, WidgetInfo};
+use eframe::egui::{Align, Context, Layout, Ui};
 
+use crate::kit;
 use crate::make::apps_picker::Picker;
 use crate::make::format;
 use crate::make::progress::Bar;
 use crate::make::stick_job::Progress;
-use crate::theme::tokens;
-use crate::widgets::{self, Btn, Input, Tone};
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Method {
-    Hub,
-    File,
-    Build,
-}
+use crate::widgets::{self, Btn, Tone};
 
 /// What a worker thread reports.
 enum Event {
@@ -38,21 +31,26 @@ enum Event {
     Finished(Result<PathBuf, String>),
 }
 
+// Independent flags of the page, not states of one thing.
+#[allow(clippy::struct_excessive_bools)]
 pub struct Screen {
-    /// How the admin is getting another image, once they asked to.
-    pub(super) method: Option<Method>,
-    /// The compressed download that was chosen, which is checked before it is used.
-    pub(super) archive: Option<PathBuf>,
-    sha256: String,
+    /// The panel to build an image here is open.
+    pub(super) building: bool,
+    /// The image file the admin asked to delete, until they answer.
+    deleting: Option<PathBuf>,
+    /// An image file that was deleted, until the page takes it.
+    forgotten: Option<PathBuf>,
+    /// Whether the older images of the Hub are listed.
+    show_older: bool,
     /// The images the Hub offers, once asked.
     pub(super) hub: Option<Vec<HubImage>>,
-    /// The place in `hub` of the chosen image; past the end while none is.
-    pub(super) chosen: usize,
     loading: bool,
     /// Goes up when the account changes, so a list asked for another account is dropped.
     account: u64,
     /// A download or an import is running.
     importing: bool,
+    /// The Hub image that is being downloaded, which shows its progress in its own row.
+    downloading: Option<String>,
     /// Set to stop what is running; none while it cannot be stopped.
     cancel: Option<Arc<AtomicBool>>,
     /// Where what can be stopped writes its image.
@@ -72,14 +70,15 @@ impl Default for Screen {
     fn default() -> Self {
         let (sender, events) = channel();
         Self {
-            method: None,
-            archive: None,
-            sha256: String::new(),
+            building: false,
+            deleting: None,
+            forgotten: None,
+            show_older: false,
             hub: None,
-            chosen: usize::MAX,
             loading: false,
             account: 0,
             importing: false,
+            downloading: None,
             cancel: None,
             target: PathBuf::new(),
             picker: Picker::new(default_cache()),
@@ -90,6 +89,27 @@ impl Default for Screen {
             events,
             sender,
         }
+    }
+}
+
+/// The cross that stops a download in its row.
+fn stop_button(ui: &mut Ui, cancel: Option<&AtomicBool>) {
+    let Some(cancel) = cancel else {
+        return;
+    };
+    let stopping = cancel.load(Ordering::Relaxed);
+    let label = if stopping {
+        "Cancelling\u{2026}"
+    } else {
+        "Cancel the download"
+    };
+    let button = ui
+        .add_enabled_ui(!stopping, |ui| {
+            kit::icon_button(ui, kit::Icon::Close, label)
+        })
+        .inner;
+    if button.clicked() {
+        cancel.store(true, Ordering::Relaxed);
     }
 }
 
@@ -150,6 +170,14 @@ impl Screen {
         &self.failure
     }
 
+    /// How far a running download or import is, 0 to 1.
+    pub fn progress(&self) -> Option<f32> {
+        if !self.importing {
+            return None;
+        }
+        Some(self.bar.summary().map_or(0.0, |(_, fraction)| fraction))
+    }
+
     /// Whether a download or an import runs, which the other steps wait for.
     pub fn busy(&self) -> bool {
         self.importing
@@ -165,7 +193,6 @@ impl Screen {
         self.account += 1;
         self.loading = false;
         self.hub = None;
-        self.chosen = usize::MAX;
         self.failure.clear();
     }
 
@@ -179,7 +206,6 @@ impl Screen {
                     match result {
                         Ok(mut images) => {
                             images.retain(|image| image.latest);
-                            self.chosen = if images.len() == 1 { 0 } else { usize::MAX };
                             self.hub = Some(images);
                         }
                         Err(why) => self.failure = why,
@@ -188,6 +214,7 @@ impl Screen {
                 Event::Progress(progress) => self.bar.update(progress, Instant::now()),
                 Event::Finished(result) => {
                     self.importing = false;
+                    self.downloading = None;
                     self.bar.clear();
                     let cancelled = self
                         .cancel
@@ -211,43 +238,291 @@ impl Screen {
 
     /// Makes `path` the base image and closes the choices.
     fn adopt(&mut self, path: PathBuf) {
+        self.building = false;
         self.new_base = Some(path);
-        self.archive = None;
-        self.sha256.clear();
-        self.method = None;
     }
 
-    /// One button for both kinds of file: a raw image is used as it is, a download is checked and
-    /// unpacked first.
-    fn picked(&mut self, path: PathBuf) {
+    /// The page: one list of the images on this computer and the ones the Hub offers, with a
+    /// radio to choose the one that is written.
+    #[allow(clippy::too_many_lines)]
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        base: Option<&Path>,
+        known: &[PathBuf],
+        signed_in: bool,
+        locked: bool,
+    ) {
+        if signed_in && self.hub.is_none() && !self.loading && self.failure.is_empty() {
+            self.refresh(ui.ctx().clone());
+        }
+        if self.building {
+            self.build_page(ui, locked);
+            return;
+        }
+        let mut local: Vec<&Path> = known.iter().map(PathBuf::as_path).collect();
+        if let Some(base) = base
+            && !local.contains(&base)
+        {
+            local.insert(0, base);
+        }
+        let hub: &[HubImage] = self.hub.as_deref().unwrap_or_default();
+        let shown = if self.show_older {
+            hub.len()
+        } else {
+            hub.len().min(1)
+        };
+        let mut chosen = None;
+        let mut download = None;
+        let mut delete = None;
+        if local.is_empty() && hub.is_empty() && !self.loading {
+            let text = if signed_in {
+                "No base image yet. Use a file from this computer, build one, or check the Hub."
+            } else {
+                "No base image yet. Use a file from this computer or build one. Sign in to see the Hub's images."
+            };
+            widgets::hint(ui, text);
+        }
+        let (downloading, summary, cancel) = (
+            self.downloading.clone(),
+            self.bar.summary(),
+            self.cancel.clone(),
+        );
+        kit::group(ui, |ui| {
+            let mut first = true;
+            for path in &local {
+                if !first {
+                    kit::row_line(ui);
+                }
+                first = false;
+                let here = base == Some(*path);
+                let exists = base_exists(ui, path);
+                let name = format::file_name(path);
+                let sub = format!(
+                    "On this computer \u{b7} {}",
+                    path.parent()
+                        .map_or_else(String::new, |p| p.display().to_string())
+                );
+                let row = kit::ListRow::new(&name, &sub)
+                    .selected(here)
+                    .pick(kit::Pick::Radio)
+                    .dim(!exists);
+                let (response, ()) = row.show(ui, |ui| {
+                    if ui
+                        .add_enabled_ui(!locked, |ui| {
+                            kit::icon_button(
+                                ui,
+                                kit::Icon::Trash,
+                                "Delete the file from this computer",
+                            )
+                        })
+                        .inner
+                        .clicked()
+                    {
+                        delete = Some(path.to_path_buf());
+                    }
+                    if kit::icon_button(ui, kit::Icon::Folder, "Show in folder").clicked() {
+                        let _ = open::that(path.parent().unwrap_or(path));
+                    }
+                    if here {
+                        if exists {
+                            widgets::pill(ui, Tone::Ok, "Ready");
+                        } else {
+                            widgets::pill(ui, Tone::Error, "File not found");
+                        }
+                    }
+                });
+                if response.clicked() && !locked && exists && !here {
+                    chosen = Some(path.to_path_buf());
+                }
+            }
+            for image in hub.iter().take(shown) {
+                if !first {
+                    kit::row_line(ui);
+                }
+                first = false;
+                let name = format!("{} {}", image.name, image.version);
+                let running = downloading.as_deref() == Some(image.id.as_str());
+                let progress = summary.filter(|_| running);
+                let sub = match progress {
+                    Some((step, _)) => step.to_owned(),
+                    None => format!(
+                        "{} \u{b7} {} \u{b7} on the Hub",
+                        image.profile,
+                        format::bytes(image.size)
+                    ),
+                };
+                let row = kit::ListRow::new(&name, &sub).pick(kit::Pick::Radio);
+                let (response, ()) = row.show(ui, |ui| {
+                    if running {
+                        stop_button(ui, cancel.as_deref());
+                        if let Some((_, fraction)) = progress {
+                            widgets::hint(ui, &format!("{:.0}%", fraction * 100.0));
+                            ui.scope(|ui| {
+                                ui.set_max_width(120.0);
+                                widgets::progress_bar(ui, fraction);
+                            });
+                        }
+                    } else {
+                        ui.add_enabled_ui(!locked, |ui| {
+                            if kit::icon_button(ui, kit::Icon::Download, "Download and check")
+                                .clicked()
+                            {
+                                download = Some(image.id.clone());
+                            }
+                        });
+                    }
+                    if image.latest {
+                        widgets::pill(ui, Tone::Info, "Recommended");
+                    }
+                });
+                if response.clicked() && !locked && !running {
+                    download = Some(image.id.clone());
+                }
+            }
+            if hub.len() > shown {
+                ui.horizontal(|ui| {
+                    ui.add_space(12.0);
+                    if ui.link(format!("+{} older", hub.len() - shown)).clicked() {
+                        self.show_older = true;
+                    }
+                });
+            }
+        });
+        if self.loading {
+            widgets::skeleton(ui, &[(1.0, 30.0)]);
+        }
+        if let Some(path) = chosen {
+            self.adopt(path);
+        }
+        if let Some(id) = download
+            && let Some(out) = choose_base_to_save()
+        {
+            self.download(id, out, ui.ctx().clone());
+        }
+        self.delete_question(ui.ctx(), delete);
+        self.running_ui(ui);
+    }
+
+    /// The page "Build here": the apps to add, a Keeper OS patch and the build.
+    fn build_page(&mut self, ui: &mut Ui, locked: bool) {
+        self.build_ui(ui, locked);
+        self.running_ui(ui);
+    }
+
+    /// Whether the page shows the build of an image, which has its own way back.
+    pub fn is_building(&self) -> bool {
+        self.building
+    }
+
+    /// The file is deleted only after the admin confirms.
+    fn delete_question(&mut self, ctx: &Context, asked: Option<PathBuf>) {
+        if asked.is_some() {
+            self.deleting = asked;
+        }
+        let Some(path) = self.deleting.clone() else {
+            return;
+        };
+        let ((), answer, closed) = widgets::question(
+            ctx,
+            "delete-image",
+            440.0,
+            "Delete this image file?",
+            |ui| {
+                widgets::hint(ui, &path.display().to_string());
+            },
+            |ui| {
+                let mut choice = None;
+                if Btn::new("Delete").danger().show(ui).clicked() {
+                    choice = Some(true);
+                }
+                if Btn::new("Cancel").show(ui).clicked() {
+                    choice = Some(false);
+                }
+                choice
+            },
+        );
+        let choice = answer.or(closed.then_some(false));
+        match choice {
+            Some(true) => {
+                self.deleting = None;
+                match std::fs::remove_file(&path) {
+                    Ok(()) => self.forgotten = Some(path),
+                    // A file that is gone already is what was asked for.
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        self.forgotten = Some(path);
+                    }
+                    Err(error) => self.failure = format!("The file could not be deleted: {error}"),
+                }
+            }
+            Some(false) => self.deleting = None,
+            None => {}
+        }
+    }
+
+    /// An image that was deleted from this computer, until the page takes it.
+    pub fn take_forgotten(&mut self) -> Option<PathBuf> {
+        self.forgotten.take()
+    }
+
+    pub fn open_build(&mut self) {
+        self.building = !self.building;
+    }
+
+    /// Asks which image file to use. A raw image is used as it is; a download is checked against
+    /// its checksum, found beside it or on the Hub, and unpacked next to it.
+    pub fn pick_file(&mut self, ctx: &Context) {
+        if self.importing {
+            return;
+        }
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("Keeper OS image or download", &["img", "zst"])
+            .pick_file()
+        else {
+            return;
+        };
         self.failure.clear();
         let compressed = path
             .extension()
             .is_some_and(|extension| extension.eq_ignore_ascii_case("zst"));
-        if compressed {
-            self.archive = Some(path);
-            self.sha256.clear();
-        } else {
+        if !compressed {
             self.adopt(path);
-        }
-    }
-
-    pub fn show(&mut self, ui: &mut Ui, base: Option<&Path>, signed_in: bool, locked: bool) {
-        if !tokens(ui.ctx()).classic() {
-            self.show_modern(ui, base, signed_in, locked);
             return;
         }
-        widgets::step_head(ui, 1, base.is_some(), "Base image", "");
-        match base {
-            Some(base) if self.method.is_none() => self.chosen_ui(ui, base, locked),
-            _ => self.choices_ui(ui, base, signed_in, locked),
-        }
-        self.running_ui(ui);
+        // The download is never unpacked without a checksum from a source other than itself.
+        let Some(sha256) = self.checksum_for(&path) else {
+            "This download has no checksum to check it against. Download it from the Hub, or keep its .sha256 file next to it."
+                .clone_into(&mut self.failure);
+            return;
+        };
+        let out = path.with_extension("");
+        self.import(path, out, sha256, ctx.clone());
+    }
+
+    /// The checksum of a download: the Hub's, when it lists a file of that name, or the first
+    /// word of a `.sha256` file beside it.
+    fn checksum_for(&self, archive: &Path) -> Option<String> {
+        let name = archive.file_name()?.to_string_lossy().into_owned();
+        let from_hub = self
+            .hub
+            .iter()
+            .flatten()
+            .find(|image| image.filename.as_deref() == Some(name.as_str()))
+            .map(|image| image.sha256().to_owned());
+        let beside = [format!("{name}.sha256"), format!("{name}.sha256sum")]
+            .iter()
+            .filter_map(|file| std::fs::read_to_string(archive.with_file_name(file)).ok())
+            .find_map(|text| text.split_whitespace().next().map(str::to_owned));
+        from_hub
+            .into_iter()
+            .chain(beside)
+            .find(|hash| is_sha256(hash))
     }
 
     /// The progress of what runs, and the way to stop it.
     fn running_ui(&mut self, ui: &mut Ui) {
-        if !self.importing {
+        // A download of a Hub image shows its progress and its stop button in its row.
+        if !self.importing || self.downloading.is_some() {
             return;
         }
         self.bar.show(ui);
@@ -269,226 +544,60 @@ impl Screen {
         }
     }
 
-    /// The page as the design has it: the image in use, then the ways to get another one.
-    fn show_modern(&mut self, ui: &mut Ui, base: Option<&Path>, signed_in: bool, locked: bool) {
-        widgets::card(ui, |ui| {
-            widgets::title(ui, "Image in use");
-            match base {
-                Some(base) => {
-                    let full = base.display().to_string();
-                    let below = [full.as_str()];
-                    widgets::path_row(ui, &format::file_name(base), &below, |ui| {
-                        if base_exists(ui, base) {
-                            widgets::pill(ui, Tone::Ok, "Ready");
-                        } else {
-                            widgets::pill(ui, Tone::Error, "File not found");
-                        }
-                    });
-                }
-                None => {
-                    widgets::hint(ui, "No base image yet. Get one below.");
-                }
-            }
-        });
-        widgets::card(ui, |ui| {
-            widgets::title(ui, "Or obtain another image");
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                let ways = [
-                    (Method::File, "Import file\u{2026}", true),
-                    (Method::Hub, "Download from Hub", signed_in),
-                    (Method::Build, "Create base image", true),
-                ];
-                for (method, label, possible) in ways {
-                    let on = self.method == Some(method);
-                    let button = Btn::new(label).enabled(!locked && possible);
-                    let clicked = button.show(ui).clicked();
-                    if clicked {
-                        self.method = if on { None } else { Some(method) };
-                    }
-                }
-            });
-            if !signed_in {
-                widgets::hint(ui, "Please sign in to the Hub to download an image.");
-            }
-            match self.method {
-                Some(Method::Hub) => widgets::inner(ui, |ui| self.hub_ui(ui, signed_in, locked)),
-                Some(Method::File) => widgets::inner(ui, |ui| self.file_ui(ui, locked)),
-                Some(Method::Build) => widgets::inner(ui, |ui| self.build_ui(ui, locked)),
-                None => {}
-            }
-        });
-        self.running_ui(ui);
-    }
-
-    fn chosen_ui(&mut self, ui: &mut Ui, base: &Path, locked: bool) {
-        let full = base.display().to_string();
-        let below = [full.as_str()];
-        widgets::path_row(ui, &format::file_name(base), &below, |ui| {
-            let other = Btn::new("Use another image\u{2026}").small();
-            if other.enabled(!locked).show(ui).clicked() {
-                self.method = Some(Method::Hub);
-            }
-            // A file deleted or moved since it was chosen is not ready.
-            if base_exists(ui, base) {
-                widgets::pill(ui, Tone::Ok, "Ready");
-            } else {
-                widgets::pill(ui, Tone::Error, "File not found");
-            }
-        });
-    }
-
-    fn choices_ui(&mut self, ui: &mut Ui, base: Option<&Path>, signed_in: bool, locked: bool) {
-        let hub_text = if signed_in {
-            "The usual way."
-        } else {
-            "Please sign in to the Hub first."
-        };
-        let choices = [
-            (Method::Hub, "Download from Keeper Hub", hub_text),
-            (
-                Method::File,
-                "Use a file from this PC",
-                "An image you already have.",
-            ),
-            (
-                Method::Build,
-                "Build one here",
-                "Install Ubuntu in a virtual machine, with the apps you choose.",
-            ),
-        ];
-        // Two equal columns, or one on a narrow window.
-        let across = ui.available_width() + 10.0;
-        let columns: u8 = if across >= 400.0 { 2 } else { 1 };
-        let width = (across / f32::from(columns) - 10.0).floor();
-        for line in choices.chunks(usize::from(columns)) {
-            let height = line
-                .iter()
-                .map(|(_, name, text)| widgets::choice_height(ui, name, text, width))
-                .fold(0.0, f32::max);
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = 10.0;
-                for &(method, name, text) in line {
-                    let possible = !locked && (method != Method::Hub || signed_in);
-                    ui.add_enabled_ui(possible, |ui| {
-                        let on = self.method == Some(method);
-                        if widgets::choice_sized(ui, on, name, text, width, height).clicked() {
-                            self.method = Some(method);
-                        }
-                    });
-                }
-            });
-        }
-        match self.method {
-            Some(Method::Hub) => widgets::inner(ui, |ui| self.hub_ui(ui, signed_in, locked)),
-            Some(Method::File) => widgets::inner(ui, |ui| self.file_ui(ui, locked)),
-            Some(Method::Build) => widgets::inner(ui, |ui| self.build_ui(ui, locked)),
-            None => {}
-        }
-        if let Some(base) = base
-            && self.method.is_some()
-        {
-            let keep = format!("Keep {}", format::file_name(base));
-            let close = Btn::new("\u{d7}").small().enabled(!locked).show(ui);
-            close.widget_info(|| WidgetInfo::labeled(Role::Button, true, keep.as_str()));
-            if close.on_hover_text(&keep).clicked() {
-                self.method = None;
-            }
-        }
-    }
-
-    fn file_ui(&mut self, ui: &mut Ui, locked: bool) {
-        ui.horizontal(|ui| {
-            widgets::hint(ui, "Please choose a disk image (.img or .img.zst).");
-            widgets::info(
-                ui,
-                "A raw image (.img) or a Keeper Hub download (.img.zst), which is checked and unpacked.",
-            );
-        });
-        let name = self
-            .archive
-            .as_deref()
-            .map_or_else(|| "No file chosen".to_owned(), format::file_name);
-        let full = self.archive.as_ref().map(|path| path.display().to_string());
-        let below: Vec<&str> = full.iter().map(String::as_str).collect();
-        let clicked = widgets::path_row(ui, &name, &below, |ui| {
-            let button = Btn::new("Choose image file\u{2026}").small();
-            button.enabled(!locked).show(ui).clicked()
-        });
-        if clicked
-            && let Some(path) = rfd::FileDialog::new()
-                .add_filter("Keeper OS image or download", &["img", "zst"])
-                .add_filter("Raw disk image", &["img"])
-                .add_filter("Keeper OS download", &["zst"])
-                .pick_file()
-        {
-            self.picked(path);
-        }
-        let Some(archive) = self.archive.clone() else {
-            return;
-        };
-        ui.scope(|ui| {
-            ui.spacing_mut().item_spacing.y = 4.0;
-            let label = widgets::text(ui, "SHA-256 of this download").id;
-            ui.add_enabled_ui(!locked, |ui| {
-                let input = Input::new(&mut self.sha256).mono().show(ui);
-                input.labelled_by(label);
-            });
-            widgets::hint(
-                ui,
-                "Copy the 64 characters shown next to this download on Keeper Hub.",
-            );
-        });
-        let ready = !locked && is_sha256(&self.sha256);
-        let button = Btn::new("Check and unpack\u{2026}").small();
-        if button.enabled(ready).show(ui).clicked()
-            && let Some(out) = choose_base_to_save()
-        {
-            self.import(archive, out, ui.ctx().clone());
-        }
-    }
-
     fn build_ui(&mut self, ui: &mut Ui, locked: bool) {
-        self.picker.show(ui, locked);
-        let name = self.patch.as_deref().map_or_else(
-            || "No Keeper OS patch (a plain desktop)".to_owned(),
-            format::file_name,
+        widgets::hint(
+            ui,
+            "The standard contest apps are always installed. Apps you add here come from Ubuntu. Such an image is for your own use, not for publishing.",
         );
-        let full = self.patch.as_ref().map(|path| path.display().to_string());
-        let below: Vec<&str> = full.iter().map(String::as_str).collect();
-        let clicked = widgets::path_row(ui, &name, &below, |ui| {
-            Btn::new("Choose Keeper OS patch\u{2026}")
-                .small()
-                .enabled(!locked)
-                .show(ui)
-                .clicked()
+        self.picker.show(ui, locked);
+        kit::section_label(ui, "Keeper OS patch");
+        let mut choose = false;
+        kit::group(ui, |ui| {
+            let full = self.patch.as_ref().map(|path| path.display().to_string());
+            kit::form_row(ui, "Patch", full.as_deref().unwrap_or(""), |ui, _| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if self.patch.is_some()
+                        && Btn::new("Remove")
+                            .small()
+                            .enabled(!locked)
+                            .show(ui)
+                            .clicked()
+                    {
+                        self.patch = None;
+                    }
+                    choose = Btn::new("Choose patch (.gz)\u{2026}")
+                        .small()
+                        .enabled(!locked)
+                        .show(ui)
+                        .clicked();
+                    let name = self
+                        .patch
+                        .as_deref()
+                        .map_or_else(|| "None: a plain desktop".to_owned(), format::file_name);
+                    widgets::hint(ui, &name);
+                });
+            });
         });
-        if clicked
+        if choose
             && let Some(path) = rfd::FileDialog::new()
                 .add_filter("Keeper OS patch", &["gz"])
                 .pick_file()
         {
             self.patch = Some(path);
         }
-        if self.patch.is_some()
-            && Btn::new("Remove the patch")
-                .small()
-                .enabled(!locked)
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            let button = Btn::new("Build the image\u{2026}").primary().small();
+            if button
+                .enabled(!locked && !self.importing)
                 .show(ui)
                 .clicked()
-        {
-            self.patch = None;
-        }
-        widgets::hint(
-            ui,
-            "Requires 30 GB of free space and takes 15 to 40 minutes.",
-        );
-        let button = Btn::new("Build the image\u{2026}").small();
-        if button.enabled(!locked).show(ui).clicked()
-            && let Some(out) = choose_base_to_save()
-        {
-            self.build(out, ui.ctx().clone());
-        }
+                && let Some(out) = choose_base_to_save()
+            {
+                self.build(out, ui.ctx().clone());
+            }
+            widgets::hint(ui, "Needs 30 GB free and 15 to 40 minutes.");
+        });
     }
 
     fn build(&mut self, out: PathBuf, ctx: Context) {
@@ -538,87 +647,7 @@ impl Screen {
         });
     }
 
-    fn hub_ui(&mut self, ui: &mut Ui, signed_in: bool, locked: bool) {
-        if signed_in && self.hub.is_none() && !self.loading && self.failure.is_empty() {
-            self.refresh(ui.ctx().clone());
-        }
-        let ready = !locked && !self.loading;
-        let Some(images) = self.hub.as_ref().filter(|images| !images.is_empty()) else {
-            let none = self.hub.is_some();
-            if self.loading {
-                widgets::skeleton(ui, &[(0.4, 14.0), (1.0, 30.0)]);
-            } else {
-                if Btn::new("Refresh")
-                    .small()
-                    .enabled(ready)
-                    .show(ui)
-                    .clicked()
-                {
-                    self.refresh(ui.ctx().clone());
-                }
-                if none {
-                    widgets::hint(ui, "No images are available on the Hub.");
-                }
-            }
-            return;
-        };
-        let labels: Vec<String> = images
-            .iter()
-            .map(|image| format!("{} {} ({})", image.name, image.version, image.profile))
-            .collect();
-        let mut options = vec![(usize::MAX, "Choose a version")];
-        options.extend(labels.iter().map(String::as_str).enumerate());
-        let chosen = &mut self.chosen;
-        let mut download = None;
-        let mut do_refresh = false;
-        widgets::path_box(ui, |ui| {
-            let id = images.get(*chosen).map(|image| image.id.clone());
-            let about = images.get(*chosen).map(|image| {
-                let size = format::bytes(image.size);
-                match &image.filename {
-                    Some(filename) => format!("{size} \u{b7} {filename}"),
-                    None => size,
-                }
-            });
-            widgets::strong(ui, "Image from Keeper Hub");
-            // Only the selector shares the row, so the buttons centre on it, not on the title and hint.
-            widgets::row(
-                ui,
-                |ui| {
-                    ui.add_enabled_ui(ready, |ui| {
-                        widgets::select(ui, "hub-image", chosen, &options);
-                    });
-                },
-                |ui| {
-                    let button = Btn::new("Download and verify\u{2026}").small();
-                    if button.enabled(ready && id.is_some()).show(ui).clicked() {
-                        download.clone_from(&id);
-                    }
-                    if Btn::new("Refresh")
-                        .small()
-                        .enabled(ready)
-                        .show(ui)
-                        .clicked()
-                    {
-                        do_refresh = true;
-                    }
-                },
-            );
-            if let Some(about) = &about {
-                widgets::hint(ui, about);
-            }
-        });
-        if do_refresh {
-            self.refresh(ui.ctx().clone());
-        }
-        if let Some(id) = download
-            && let Some(out) = choose_base_to_save()
-        {
-            self.download(id, out, ui.ctx().clone());
-        }
-    }
-
-    fn refresh(&mut self, ctx: Context) {
+    pub fn refresh(&mut self, ctx: Context) {
         self.loading = true;
         self.failure.clear();
         let sender = self.sender.clone();
@@ -653,6 +682,7 @@ impl Screen {
 
     fn download(&mut self, id: String, out: PathBuf, ctx: Context) {
         self.start();
+        self.downloading = Some(id.clone());
         let cancel = self.stoppable(&out);
         let sender = self.sender.clone();
         thread::spawn(move || {
@@ -679,10 +709,9 @@ impl Screen {
         });
     }
 
-    fn import(&mut self, archive: PathBuf, out: PathBuf, ctx: Context) {
+    fn import(&mut self, archive: PathBuf, out: PathBuf, sha256: String, ctx: Context) {
         self.start();
         let cancel = self.stoppable(&out);
-        let sha256 = self.sha256.trim().to_owned();
         let sender = self.sender.clone();
         thread::spawn(move || {
             let mut report = throttled(sender.clone(), ctx.clone());
@@ -699,25 +728,30 @@ impl Screen {
 
 #[cfg(test)]
 impl Screen {
-    pub(super) fn sample_pick(&mut self, path: PathBuf) {
-        self.picked(path);
+    pub(crate) fn sample_hub(&mut self, images: Vec<HubImage>) {
+        self.hub = Some(images);
     }
 
-    /// A download that is half done, for the pictures.
-    pub(super) fn sample_download(&mut self) {
-        self.method = Some(Method::Hub);
-        self.start();
-        let now = Instant::now();
-        let mut progress = Progress {
+    /// A download of the Hub image `id` that is `done` of `total` bytes along.
+    pub(super) fn sample_download(&mut self, id: &str, done: u64, total: u64) {
+        self.importing = true;
+        self.downloading = Some(id.to_owned());
+        self.cancel = Some(Arc::new(AtomicBool::new(false)));
+        let progress = Progress {
             phase: "downloading",
-            done: 0,
-            total: 4_820_000_000,
+            done,
+            total,
             checked: 0,
         };
-        let began = now.checked_sub(Duration::from_secs(20)).unwrap_or(now);
-        self.bar.update(progress, began);
-        progress.done = 1_900_000_000;
-        self.bar.update(progress, now);
+        self.bar.update(progress, Instant::now());
+    }
+
+    pub(super) fn sample_apps(&mut self, apps: &[(&str, &str, &str)], chosen: &[&str]) {
+        self.picker.sample(apps, chosen);
+    }
+
+    pub(super) fn sample_adopt(&mut self, path: PathBuf) {
+        self.adopt(path);
     }
 }
 
@@ -738,54 +772,33 @@ mod tests {
     }
 
     #[test]
-    fn the_hub_title_is_above_the_row_and_the_hint_below_it() {
-        use egui_kittest::kittest::Queryable;
-        let image: HubImage = serde_json::from_str(
-            r#"{"id":"1","name":"keeper-os","version":"1.0","profile":"p","size":1024,"filename":"layout-check.img.zst","url":"https://example.invalid/i","sha256":""}"#,
+    fn a_download_is_unpacked_only_with_a_checksum_from_beside_it_or_the_hub() {
+        let dir = tempfile::tempdir().expect("folder");
+        let archive = dir.path().join("keeper-os.img.zst");
+        let mut screen = Screen::default();
+        assert_eq!(screen.checksum_for(&archive), None);
+        // Not a checksum: refused.
+        std::fs::write(
+            dir.path().join("keeper-os.img.zst.sha256"),
+            "not a hash  file",
         )
+        .expect("file");
+        assert_eq!(screen.checksum_for(&archive), None);
+        let hash = "ab".repeat(32);
+        std::fs::write(
+            dir.path().join("keeper-os.img.zst.sha256"),
+            format!("{hash}  keeper-os.img.zst\n"),
+        )
+        .expect("file");
+        assert_eq!(screen.checksum_for(&archive), Some(hash));
+        std::fs::remove_file(dir.path().join("keeper-os.img.zst.sha256")).expect("remove");
+        let listed: HubImage = serde_json::from_value(serde_json::json!({
+            "id": "1", "name": "Keeper OS", "version": "1.0", "profile": "p", "size": 1,
+            "filename": "keeper-os.img.zst", "url": "", "sha256": "cd".repeat(32)
+        }))
         .expect("image");
-        let mut screen = Screen {
-            hub: Some(vec![image]),
-            chosen: 0,
-            ..Screen::default()
-        };
-        let mut harness = egui_kittest::Harness::builder()
-            .with_size([900.0, 400.0])
-            .with_accessibility_check(false)
-            .build_ui(|ui| {
-                crate::theme::apply(ui.ctx(), crate::theme::Look::default());
-                let semibold = crate::theme::font(crate::theme::Weight::Semibold, 1.0).family;
-                if ui.fonts(|fonts| fonts.definitions().families.contains_key(&semibold)) {
-                    screen.hub_ui(ui, true, false);
-                }
-            });
-        harness.run_steps(4);
-        let title = harness.get_by_label("Image from Keeper Hub").rect();
-        let button = harness.get_by_label_contains("Download and verify").rect();
-        let hint = harness.get_by_label_contains("layout-check.img.zst").rect();
-        // A title or hint moved back into the row would stretch it and no longer sit above or below the button.
-        assert!(
-            title.max.y <= button.min.y,
-            "title {title:?} button {button:?}"
-        );
-        assert!(
-            hint.min.y >= button.max.y,
-            "hint {hint:?} button {button:?}"
-        );
-    }
-
-    #[test]
-    fn a_raw_image_becomes_the_base_and_a_download_is_checked_first() {
-        let mut screen = Screen {
-            method: Some(Method::File),
-            ..Screen::default()
-        };
-        screen.picked(PathBuf::from("keeper-os.IMG.ZST"));
-        assert_eq!(screen.take_new_base(), None);
-        assert!(screen.archive.is_some());
-        screen.picked(PathBuf::from("keeper-os.img"));
-        assert_eq!(screen.take_new_base(), Some(PathBuf::from("keeper-os.img")));
-        assert!(screen.archive.is_none() && screen.method.is_none());
+        screen.hub = Some(vec![listed]);
+        assert_eq!(screen.checksum_for(&archive), Some("cd".repeat(32)));
     }
 
     #[test]
@@ -828,12 +841,11 @@ mod tests {
     fn another_account_forgets_the_images_and_a_late_list_is_dropped() {
         let mut screen = Screen {
             hub: Some(Vec::new()),
-            chosen: 0,
             ..Screen::default()
         };
         let late = Event::Images(screen.account, Ok(Vec::new()));
         screen.forget_account();
-        assert!(screen.hub.is_none() && screen.chosen == usize::MAX);
+        assert!(screen.hub.is_none());
         assert!(screen.sender.send(late).is_ok());
         screen.receive();
         assert!(screen.hub.is_none());
@@ -869,12 +881,9 @@ mod tests {
     fn importing_a_missing_download_reports_the_error_and_writes_nothing() {
         let dir = tempfile::tempdir().expect("folder");
         let out = dir.path().join("base.img");
-        let mut screen = Screen {
-            sha256: "00".repeat(32),
-            ..Screen::default()
-        };
+        let mut screen = Screen::default();
         let archive = dir.path().join("missing.zst");
-        screen.import(archive, out.clone(), Context::default());
+        screen.import(archive, out.clone(), "00".repeat(32), Context::default());
         finish(&mut screen);
         assert_ne!(screen.failure, "");
         assert_eq!(screen.take_new_base(), None);

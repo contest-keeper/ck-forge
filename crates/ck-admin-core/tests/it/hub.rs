@@ -387,6 +387,51 @@ mod contest_docs {
     }
 
     #[test]
+    fn a_file_from_this_computer_goes_to_the_org_library_with_the_session_in_the_header() {
+        use ck_admin_core::upload_library_doc;
+        let dir = TempDir::new().expect("temp directory");
+        let notes = dir.path().join("notes.md");
+        std::fs::write(&notes, "# Notes").expect("file");
+        let langs = vec!["cpp".to_owned()];
+        let (hub, seen) = fake_hub(vec![me(), reply("201 Created", "", "{}")]);
+        upload_library_doc(&hub, &session(), &notes, " Notes ", &langs).expect("uploaded");
+        let sent = seen.join().expect("hub").join("\n");
+        assert!(
+            sent.contains("POST /api/v1/orgs/acm/docs/file HTTP/1.1"),
+            "{sent}"
+        );
+        assert!(sent.contains("Bearer fixture-bearer"));
+        assert!(
+            sent.contains(r#""title": "Notes""#) && sent.contains("IyBOb3Rlcw=="),
+            "{sent}"
+        );
+
+        // An old Hub has no such route: a plain sentence, not a crash.
+        let (hub, _seen) = fake_hub(vec![me(), reply("404 Not Found", "", "")]);
+        let why = upload_library_doc(&hub, &session(), &notes, "Notes", &langs)
+            .unwrap_err()
+            .to_string();
+        assert!(why.contains("needs an update"), "{why}");
+
+        // Nothing is sent for a file or title the Hub would refuse (no fake Hub to answer).
+        let exe = dir.path().join("run.exe");
+        std::fs::write(&exe, "x").expect("file");
+        let big = dir.path().join("big.txt");
+        std::fs::write(&big, vec![b'a'; 8 * 1024 * 1024 + 1]).expect("file");
+        for (path, title, languages) in [
+            (&exe, "t", langs.clone()),
+            (&big, "t", langs.clone()),
+            (&notes, "", langs.clone()),
+            (&notes, "t", vec!["rust".to_owned()]),
+            (&dir.path().join("missing.md"), "t", langs.clone()),
+        ] {
+            let result =
+                upload_library_doc("http://127.0.0.1:9", &session(), path, title, &languages);
+            assert!(result.is_err());
+        }
+    }
+
+    #[test]
     fn a_missing_document_list_stops_the_stick_unless_the_admin_accepted_it() {
         let dir = TempDir::new().expect("temp directory");
         let image = crate::support::make_image_with_config_size(&dir, "docs.img", 576);
@@ -771,7 +816,7 @@ mod enrolment {
     // The password typed on the Network card goes to the Hub with the profile and nowhere else: the file stays free of it.
     #[test]
     fn a_wifi_password_goes_to_the_hub_with_the_profile_and_never_into_the_file() {
-        let (hub, requests) = fake_hub(vec![reply("200 OK", "", "{}")]);
+        let (hub, requests) = fake_hub(vec![me(), reply("200 OK", "", "{}")]);
         let folder = tempfile::tempdir().expect("folder");
         let path = folder.path().join("profile.json");
         let mut profile = ck_admin_core::Profile::template();
@@ -785,8 +830,8 @@ mod enrolment {
         ck_admin_core::save_hub_profile(&hub, &session(), &path, profile, Some(&password))
             .expect("saved");
         let requests = requests.join().expect("Hub requests");
-        assert!(requests[0].starts_with("PUT /api/v1/profiles/"));
-        assert!(requests[0].contains("correct horse battery"));
+        assert!(requests[1].starts_with("PUT /api/v1/orgs/acm/profiles/"));
+        assert!(requests[1].contains("correct horse battery"));
         let file = std::fs::read_to_string(&path).expect("file");
         assert!(!file.contains("correct horse battery"));
     }
@@ -1210,6 +1255,7 @@ mod profiles {
             "valid_from": "2026-11-19T08:00:00Z", "valid_until": "2026-11-19T13:00:00Z"
         });
         let mut replies = signed_in_replies();
+        replies.push(me());
         replies.push(reply(
             "200 OK",
             "",
@@ -1255,17 +1301,17 @@ mod profiles {
         });
         upload_profile(&hub, &session, "p1", &loaded).expect("upload");
         let seen = handle.join().expect("hub");
-        assert!(seen[2].starts_with("GET /api/v1/profiles "));
-        assert!(seen[5].starts_with("PUT /api/v1/profiles/p1"));
+        assert!(seen[3].starts_with("GET /api/v1/orgs/acm/profiles "));
+        assert!(seen[6].starts_with("PUT /api/v1/orgs/acm/profiles/p1"));
         assert!(
-            seen[5].contains("UE5HQllURVM="),
+            seen[6].contains("UE5HQllURVM="),
             "wallpaper goes as base64: {}",
-            seen[5]
+            seen[6]
         );
-        assert!(seen[5].contains("venue"), "the network name is shared");
-        assert!(seen[5].contains("2026-11-19T13:00:00Z"));
+        assert!(seen[6].contains("venue"), "the network name is shared");
+        assert!(seen[6].contains("2026-11-19T13:00:00Z"));
         assert!(
-            seen[5].contains("hunter2-hunter2"),
+            seen[6].contains("hunter2-hunter2"),
             "the Hub keeps the Wi-Fi password encrypted, so it is sent to this PC's Hub"
         );
         assert!(
@@ -1279,6 +1325,7 @@ mod profiles {
     fn a_look_at_a_profile_does_not_ask_for_its_wallpaper() {
         let settings = serde_json::to_value(&Profile::template().settings).expect("json");
         let mut replies = signed_in_replies();
+        replies.push(me());
         // No reply for a picture: asking for it would fail the request.
         replies.push(reply(
             "200 OK",
@@ -1307,6 +1354,7 @@ mod profiles {
         let dir = tempfile::TempDir::new().expect("dir");
 
         let mut replies = signed_in_replies();
+        replies.push(me());
         replies.push(profile_reply("w.png"));
         replies.push(reply("200 OK", "", "PNGBYTES"));
         replies.push(profile_reply("../w.png"));
@@ -1339,6 +1387,7 @@ mod profiles {
     fn a_saved_profile_that_cannot_be_read_is_not_replaced_by_the_hub_one() {
         let settings = serde_json::to_value(&Profile::template().settings).expect("json");
         let mut replies = signed_in_replies();
+        replies.push(me());
         replies.push(reply(
             "200 OK",
             "",
@@ -1399,6 +1448,7 @@ mod profiles {
     #[test]
     fn a_viewer_or_an_ended_session_gets_a_plain_answer() {
         let mut replies = signed_in_replies();
+        replies.push(me());
         replies.push(reply("403 Forbidden", "", "{}"));
         let (hub, _handle) = fake_hub(replies);
         let session = paired(&hub);
@@ -1412,6 +1462,7 @@ mod profiles {
     #[test]
     fn an_ended_session_is_a_typed_error_not_a_sentence_to_search() {
         let mut replies = signed_in_replies();
+        replies.push(me());
         replies.push(reply("401 Unauthorized", "", "{}"));
         let (hub, _handle) = fake_hub(replies);
         let session = paired(&hub);

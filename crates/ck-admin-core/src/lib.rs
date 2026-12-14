@@ -13,6 +13,7 @@ mod hub_docs;
 mod hub_images;
 mod hub_profile;
 mod image;
+mod language;
 mod profile;
 mod registry;
 mod stick;
@@ -36,13 +37,17 @@ pub use host_wifi::{
 };
 pub use hub::{
     HubContest, HubNotice, HubProfile, HubRound, HubSession, HubStick, HubStickDisk,
-    MintedEnrolmentCode, Pairing, PairingEnd, ProfileSummary, Pushed, delete_profile,
-    fetch_data_recipient, fetch_privacy_notice, fetch_profile, list_contests, list_profiles,
-    list_sticks, mint_enrolment_code, new_profile_id, organization_name, push_registry,
-    push_registry_signed_in, record_config_hash, record_stick_write, retire_stick_credential,
-    sign_out, sign_settings, start_pairing, upload_profile, wait_for_pairing, watch_pairing,
+    MintedEnrolmentCode, Organization, Pairing, PairingEnd, ProfileSummary, Pushed,
+    choose_organization, delete_profile, fetch_data_recipient, fetch_privacy_notice, fetch_profile,
+    list_contests, list_organizations, list_profiles, list_sticks, mint_enrolment_code,
+    new_profile_id, pick_organization, push_registry, push_registry_signed_in, record_config_hash,
+    record_stick_write, retire_stick_credential, sign_out, sign_settings, start_pairing,
+    upload_profile, wait_for_pairing, watch_pairing,
 };
-pub use hub_docs::StickDocs;
+pub use hub_docs::{
+    LibraryDoc, MAX_UPLOAD_BYTES, StickDocs, contest_doc_url, contest_picks, download_library_doc,
+    list_library, save_contest_picks, upload_library_doc,
+};
 pub use hub_images::{
     HubImage, HubImageDownload, HubImageStep, download_hub_image, list_hub_images,
     prepare_hub_image_download,
@@ -58,8 +63,10 @@ pub use image::{
     configure_image, enrolment_config_sha256, image_configuration, requires_signed_settings,
     show_image, stick_config_sha256, supports_enrolment,
 };
+pub use language::{LANGUAGES, Language, bookmark_tag, language_name, set_language};
 pub use profile::{
-    ContestBookmark, Profile, StickKeyWindow, added_sites, contest_url, follow_contest, site_of,
+    ALWAYS_ALLOWED_DOMAINS, ContestBookmark, ContestChoice, Profile, StickKeyWindow, added_sites,
+    contest_url, follow_contest, site_of,
 };
 pub use registry::{CredentialScope, Registry, RegistryEntry};
 pub use stick::local_now;

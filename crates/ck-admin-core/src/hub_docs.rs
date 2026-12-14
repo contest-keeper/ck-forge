@@ -223,6 +223,317 @@ impl StickDocs {
     }
 }
 
+const MAX_LIBRARY_BYTES: u64 = 512 * 1024;
+const MAX_LIBRARY_DOCS: usize = 500;
+
+/// A file of the Hub's library of documents for sticks, as its catalog lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LibraryDoc {
+    pub id: String,
+    pub name: String,
+    pub filename: String,
+    pub size: u64,
+    pub languages: Vec<String>,
+    /// What the file is for, when the Hub says. Older Hubs send none.
+    pub description: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Catalog {
+    packages: Vec<CatalogDoc>,
+}
+
+#[derive(Deserialize)]
+struct CatalogDoc {
+    id: String,
+    name: String,
+    filename: String,
+    size: u64,
+    #[serde(default)]
+    languages: Vec<String>,
+    #[serde(default)]
+    description: Option<String>,
+}
+
+/// The longest description shown. A longer one is left out rather than refusing the whole list.
+const MAX_DESCRIPTION_CHARS: usize = 300;
+
+/// Reads the catalog the Hub answers with. Anything that is not a plain list of valid entries is
+/// refused, so a wrong answer is not shown as a library.
+fn parse_library(bytes: &[u8]) -> Result<Vec<LibraryDoc>, Error> {
+    let invalid = || Error::Hub("The Hub returned an invalid list of documents.".into());
+    let catalog: Catalog = serde_json::from_slice(bytes).map_err(|_| invalid())?;
+    if catalog.packages.len() > MAX_LIBRARY_DOCS {
+        return Err(invalid());
+    }
+    let mut ids = HashSet::new();
+    let mut docs = Vec::new();
+    for doc in catalog.packages {
+        if !is_valid_doc_name(&doc.id)
+            || !is_valid_stick_file_name(&doc.filename)
+            || doc.name.is_empty()
+            || doc.name.len() > 200
+            || doc.languages.len() > 20
+            || !ids.insert(doc.id.clone())
+        {
+            return Err(invalid());
+        }
+        docs.push(LibraryDoc {
+            id: doc.id,
+            name: doc.name,
+            filename: doc.filename,
+            size: doc.size,
+            languages: doc.languages,
+            description: doc
+                .description
+                .map(|text| text.trim().to_owned())
+                .filter(|text| {
+                    !text.is_empty()
+                        && text.chars().count() <= MAX_DESCRIPTION_CHARS
+                        && !text.chars().any(char::is_control)
+                }),
+        });
+    }
+    Ok(docs)
+}
+
+/// The files the Hub offers for sticks: curated documents and the ones the organization uploaded.
+pub fn list_library(hub: &str, session: &HubSession) -> Result<Vec<LibraryDoc>, Error> {
+    let hub = checked_base(hub)?;
+    let url = session.org_url(hub, "/docs")?;
+    let root = url
+        .strip_prefix(hub)
+        .ok_or_else(|| Error::Hub("The Hub returned an invalid list of documents.".into()))?;
+    let answer = hub_get(hub, session, root)?;
+    if answer.status() != StatusCode::OK {
+        return Err(hub_status(answer.status(), "list the documents"));
+    }
+    let mut bytes = Vec::new();
+    answer
+        .into_body()
+        .into_reader()
+        .take(MAX_LIBRARY_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Error::Hub("The Hub returned an invalid list of documents.".into()))?;
+    if bytes.len() as u64 > MAX_LIBRARY_BYTES {
+        return Err(Error::Hub(
+            "The Hub returned an invalid list of documents.".into(),
+        ));
+    }
+    parse_library(&bytes)
+}
+
+impl LibraryDoc {
+    /// Whether a browser can show the file: a page, a PDF or plain text, not an archive.
+    #[must_use]
+    pub fn can_preview(&self) -> bool {
+        let name = self.filename.to_ascii_lowercase();
+        [".pdf", ".html", ".htm", ".txt", ".md"]
+            .iter()
+            .any(|suffix| name.ends_with(suffix))
+    }
+}
+
+/// The most a previewed file may be; a bigger answer is refused instead of filling the disk.
+const MAX_PREVIEW_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Downloads a library file with the Hub session into `folder`, for the system viewer. The session
+/// token only goes in the request header, never into an address another program opens.
+///
+/// # Errors
+/// An invalid id or file name, a Hub error, or a file that cannot be written.
+pub fn download_library_doc(
+    hub: &str,
+    session: &HubSession,
+    doc: &LibraryDoc,
+    folder: &Path,
+) -> Result<std::path::PathBuf, Error> {
+    if !is_valid_doc_name(&doc.id) || !is_valid_stick_file_name(&doc.filename) {
+        return Err(Error::Hub("A document id is not valid.".into()));
+    }
+    let hub = checked_base(hub)?;
+    let url = session.org_url(hub, &format!("/docs/{}/download", doc.id))?;
+    let root = url
+        .strip_prefix(hub)
+        .ok_or_else(|| Error::Hub("The Hub returned an invalid file.".into()))?;
+    let answer = hub_get(hub, session, root)?;
+    if answer.status() != StatusCode::OK {
+        return Err(hub_status(answer.status(), "download the file"));
+    }
+    let io = |_: io::Error| Error::Hub("The file could not be saved on this computer.".into());
+    fs::create_dir_all(folder).map_err(io)?;
+    let path = folder.join(&doc.filename);
+    let mut file = File::create(&path).map_err(io)?;
+    let copied = io::copy(
+        &mut answer.into_body().into_reader().take(MAX_PREVIEW_BYTES + 1),
+        &mut file,
+    )
+    .map_err(io)?;
+    if copied > MAX_PREVIEW_BYTES {
+        drop(file);
+        let _ = fs::remove_file(&path);
+        return Err(Error::Hub("The file is too big to preview.".into()));
+    }
+    Ok(path)
+}
+
+/// The most the Hub takes for one file added from this computer.
+pub const MAX_UPLOAD_BYTES: u64 = 8 * 1024 * 1024;
+const UPLOAD_TYPES: [&str; 8] = ["md", "html", "htm", "txt", "pdf", "png", "jpg", "jpeg"];
+
+/// Adds one file from this computer to the organization's shared library on the Hub. The Hub
+/// turns it into a document and checks it again. `languages` are Hub codes (`c`, `cpp`, `python3`).
+///
+/// # Errors
+/// A name, type, title or size the Hub would refuse, a file that cannot be read, a Hub error, or a
+/// Hub too old to take files (said in words).
+pub fn upload_library_doc(
+    hub: &str,
+    session: &HubSession,
+    path: &Path,
+    title: &str,
+    languages: &[String],
+) -> Result<(), Error> {
+    use base64::Engine as _;
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| is_valid_stick_file_name(name))
+        .ok_or_else(|| Error::Hub("This file name cannot be used.".into()))?;
+    let allowed = Path::new(name).extension().is_some_and(|ext| {
+        UPLOAD_TYPES
+            .iter()
+            .any(|allowed| ext.eq_ignore_ascii_case(allowed))
+    });
+    if !allowed {
+        return Err(Error::Hub(
+            "The Hub takes Markdown, HTML, text, PDF, PNG and JPEG files.".into(),
+        ));
+    }
+    let title = title.trim();
+    if title.is_empty() || title.len() > 100 || title.chars().any(char::is_control) {
+        return Err(Error::Hub(
+            "Give the file a title of up to 100 characters.".into(),
+        ));
+    }
+    if languages.len() > 8
+        || !languages
+            .iter()
+            .all(|code| matches!(code.as_str(), "c" | "cpp" | "python3"))
+    {
+        return Err(Error::Hub("A language is not valid.".into()));
+    }
+    let read = |_: io::Error| Error::Hub("The file could not be read.".into());
+    let mut bytes = Vec::new();
+    File::open(path)
+        .map_err(read)?
+        .take(MAX_UPLOAD_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(read)?;
+    if bytes.len() as u64 > MAX_UPLOAD_BYTES {
+        return Err(Error::Hub("The file is bigger than 8 MB.".into()));
+    }
+    let hub = checked_base(hub)?;
+    let url = session.org_url(hub, "/docs/file")?;
+    let body = serde_json::json!({
+        "filename": name, "title": title, "languages": languages,
+        "data_base64": base64::engine::general_purpose::STANDARD.encode(&bytes),
+    });
+    let answer = crate::hub::agent()
+        .post(&url)
+        .header(ureq::http::header::AUTHORIZATION, session.authorization()?)
+        .send_json(body)
+        .map_err(|_| Error::Hub("The Hub could not be reached.".into()))?;
+    match answer.status() {
+        StatusCode::CREATED | StatusCode::OK => Ok(()),
+        StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED => Err(Error::Hub(
+            "This Hub cannot add files from a computer yet. It needs an update first.".into(),
+        )),
+        StatusCode::PAYLOAD_TOO_LARGE => Err(Error::Hub(
+            "The Hub refused the file: it is too big, or the library is full.".into(),
+        )),
+        StatusCode::UNSUPPORTED_MEDIA_TYPE | StatusCode::BAD_REQUEST => Err(Error::Hub(
+            "The Hub refused the file: it is not what its name says.".into(),
+        )),
+        status => Err(hub_status(status, "add files to the library")),
+    }
+}
+
+/// The path of a contest's documents on the Hub, below the organization.
+fn contest_docs_url(hub: &str, session: &HubSession, contest: &str) -> Result<String, Error> {
+    let name = utf8_percent_encode(contest, PATH_SEGMENT);
+    session.org_url(hub, &format!("/contests/{name}/docs"))
+}
+
+/// The ids of the files picked for `contest` on the Hub, or `None` when the Hub has no such
+/// contest (a contest that is only in Forge).
+///
+/// # Errors
+/// Any error of the Hub request, or an answer that is not a valid list.
+pub fn contest_picks(
+    hub: &str,
+    session: &HubSession,
+    contest: &str,
+) -> Result<Option<Vec<String>>, Error> {
+    let hub = checked_base(hub)?;
+    let url = contest_docs_url(hub, session, contest)?;
+    Ok(
+        list_picks(hub, session, &url)?
+            .map(|picks| picks.into_iter().map(|pick| pick.id).collect()),
+    )
+}
+
+/// Saves the files picked for `contest` on the Hub, replacing its earlier picks. The Hub checks
+/// that the account is an admin and that every id is in the organization's library.
+///
+/// # Errors
+/// Any error of the Hub request, or the Hub's refusal.
+pub fn save_contest_picks(
+    hub: &str,
+    session: &HubSession,
+    contest: &str,
+    ids: &[String],
+) -> Result<(), Error> {
+    let hub = checked_base(hub)?;
+    if ids.len() > MAX_DOC_PACKAGES || !ids.iter().all(|id| is_valid_doc_name(id)) {
+        return Err(Error::Hub("A document choice is not valid.".into()));
+    }
+    let url = contest_docs_url(hub, session, contest)?;
+    let answer = crate::hub::agent()
+        .put(&url)
+        .header(ureq::http::header::AUTHORIZATION, session.authorization()?)
+        .send_json(serde_json::json!({ "ids": ids }))
+        .map_err(|_| Error::Hub("The Hub could not be reached.".into()))?;
+    match answer.status() {
+        StatusCode::NO_CONTENT | StatusCode::OK => Ok(()),
+        StatusCode::NOT_FOUND => Err(Error::Hub(
+            "The Hub has no contest with this name, or a file is no longer in its library.".into(),
+        )),
+        StatusCode::BAD_REQUEST => Err(Error::Hub(
+            "The Hub refused the choice: too many files, or one is not in the library.".into(),
+        )),
+        status => Err(hub_status(status, "choose the files of a contest")),
+    }
+}
+
+/// The address a browser opens to read a file picked for `contest`. The browser needs the Hub
+/// session of the same account, as the Hub's own pages do.
+///
+/// # Errors
+/// An id that cannot be part of the address, or a Hub address that cannot be used.
+pub fn contest_doc_url(
+    hub: &str,
+    session: &HubSession,
+    contest: &str,
+    id: &str,
+) -> Result<String, Error> {
+    if !is_valid_doc_name(id) {
+        return Err(Error::Hub("A document id is not valid.".into()));
+    }
+    let hub = checked_base(hub)?;
+    Ok(format!("{}/{id}", contest_docs_url(hub, session, contest)?))
+}
+
 fn list_picks(hub: &str, session: &HubSession, url: &str) -> Result<Option<Vec<Pick>>, Error> {
     let invalid = || Error::Hub("The Hub returned an invalid list of contest documents.".into());
     let root = url.strip_prefix(hub).ok_or_else(invalid)?;
@@ -625,4 +936,102 @@ fn check_room(bytes: u64, room: u64) -> Result<(), Error> {
         )));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod library_tests {
+    use super::*;
+
+    #[test]
+    fn the_library_list_refuses_anything_but_valid_entries() {
+        let good = r#"{"packages":[{"id":"abc","name":"C++","filename":"cpp.tar.zst","size":5,"languages":["C++"]}]}"#;
+        let docs = parse_library(good.as_bytes()).expect("valid");
+        assert_eq!(docs[0].name, "C++");
+        for bad in [
+            "[]",
+            r#"{"packages":[{"id":"../x","name":"n","filename":"a.pdf","size":1}]}"#,
+            r#"{"packages":[{"id":"a","name":"","filename":"a.pdf","size":1}]}"#,
+            r#"{"packages":[{"id":"a","name":"n","filename":"../a.pdf","size":1}]}"#,
+            r#"{"packages":[{"id":"a","name":"n","filename":"a.pdf","size":1},{"id":"a","name":"n","filename":"b.pdf","size":2}]}"#,
+        ] {
+            assert!(parse_library(bad.as_bytes()).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_description_is_optional_and_a_bad_one_is_left_out_not_refused() {
+        let entry = |extra: &str| {
+            format!(
+                r#"{{"packages":[{{"id":"a","name":"n","filename":"a.pdf","size":1{extra}}}]}}"#
+            )
+        };
+        let description = |extra: &str| {
+            parse_library(entry(extra).as_bytes())
+                .expect("valid")
+                .remove(0)
+                .description
+        };
+        assert_eq!(description(""), None);
+        assert_eq!(
+            description(r#","description":" Rules ""#).as_deref(),
+            Some("Rules")
+        );
+        assert_eq!(description(r#","description":"""#), None);
+        assert_eq!(description(r#","description":"a\u0007b""#), None);
+        let long = format!(
+            r#","description":"{}""#,
+            "x".repeat(MAX_DESCRIPTION_CHARS + 1)
+        );
+        assert_eq!(description(&long), None);
+    }
+
+    #[test]
+    fn only_pages_pdfs_and_text_open_in_a_browser() {
+        let doc = |filename: &str| LibraryDoc {
+            id: "a".into(),
+            name: "n".into(),
+            filename: filename.into(),
+            size: 1,
+            languages: Vec::new(),
+            description: None,
+        };
+        assert!(doc("Rules.PDF").can_preview());
+        assert!(doc("a.html").can_preview() && doc("a.txt").can_preview());
+        assert!(!doc("cpp.tar.zst").can_preview());
+    }
+
+    #[test]
+    fn a_preview_download_refuses_ids_and_names_that_could_steer_it() {
+        let session = HubSession::restore("token".to_owned(), "a@example.org".to_owned());
+        let doc = |id: &str, filename: &str| LibraryDoc {
+            id: id.to_owned(),
+            name: "x".to_owned(),
+            filename: filename.to_owned(),
+            size: 1,
+            languages: Vec::new(),
+            description: None,
+        };
+        let folder = tempfile::tempdir().expect("folder");
+        for (id, name) in [("../y", "a.pdf"), ("ok", "../a.pdf"), ("ok", "a/b.pdf")] {
+            let refused = download_library_doc(
+                "http://127.0.0.1:9",
+                &session,
+                &doc(id, name),
+                folder.path(),
+            );
+            assert!(refused.is_err(), "{id} {name}");
+        }
+        assert_eq!(fs::read_dir(folder.path()).expect("folder").count(), 0);
+    }
+
+    #[test]
+    fn a_document_id_that_could_steer_the_address_is_refused() {
+        let session = HubSession::restore("token".to_owned(), "a@example.org".to_owned());
+        for id in ["../y", "a/b", "a?b", ""] {
+            assert!(
+                contest_doc_url("http://127.0.0.1:9", &session, "x", id).is_err(),
+                "{id}"
+            );
+        }
+    }
 }

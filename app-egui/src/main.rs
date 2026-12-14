@@ -4,8 +4,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod chrome;
 mod contest;
 mod folder;
+mod kit;
 mod log;
 mod make;
 #[cfg(test)]
@@ -54,6 +56,7 @@ fn main() -> eframe::Result {
     if let Some(icon) = shown {
         viewport = viewport.with_icon(icon);
     }
+    viewport = chrome::configure(viewport);
     eframe::run_native(
         "Keeper Forge",
         eframe::NativeOptions {

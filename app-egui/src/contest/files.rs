@@ -3,11 +3,13 @@
 use std::path::PathBuf;
 
 use ck_admin_core::{ProfileFile, add_file, remove_file};
-use ck_protocol::{FileTarget, MAX_STICK_FILES, MAX_STICK_FILES_TOTAL_BYTES};
-use eframe::egui::Ui;
+use ck_protocol::{FileTarget, MAX_DOC_PACKAGES, MAX_STICK_FILES, MAX_STICK_FILES_TOTAL_BYTES};
+use eframe::egui::{self, Align, Layout, Ui};
 
+use super::library::{self, Library};
+use super::{forms, lists};
+use crate::kit::{self, Icon, ListRow, Pick};
 use crate::state::AppState;
-use crate::theme::tokens;
 use crate::widgets::{self, Btn, Tone};
 
 const FOLDERS: [(FileTarget, &str); 2] = [
@@ -16,12 +18,17 @@ const FOLDERS: [(FileTarget, &str); 2] = [
 ];
 
 pub struct Files {
-    /// Where the files added next go.
+    /// Where the file being added goes.
     target: FileTarget,
     failure: String,
     /// The file whose removal waits for a second click, and the profile it belongs to: another
     /// profile with a file of the same name must not show the confirmation.
     confirming: Option<(Option<PathBuf>, String)>,
+    /// The dialog "Add a file", while it is open.
+    adding: Option<AddDialog>,
+    /// The window with every file is open.
+    view_all: bool,
+    search: String,
 }
 
 impl Default for Files {
@@ -30,8 +37,27 @@ impl Default for Files {
             target: FileTarget::Desktop,
             failure: String::new(),
             confirming: None,
+            adding: None,
+            view_all: false,
+            search: String::new(),
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AddTab {
+    Hub,
+    Computer,
+}
+
+/// What the dialog "Add a file" holds.
+struct AddDialog {
+    tab: AddTab,
+    /// The file chosen on this computer.
+    source: Option<PathBuf>,
+    /// The ids ticked in the Hub's library.
+    ticked: Vec<String>,
+    search: String,
 }
 
 /// What a row asks for.
@@ -41,53 +67,79 @@ enum Asked {
     Cancel,
 }
 
+/// Files shown on the page before "View all\u{2026}".
+const FIRST_FILES: usize = 4;
+/// The height of the lists in the windows.
+const WINDOW_LIST: f32 = 400.0;
+
+fn megabytes(bytes: u64) -> String {
+    let tenths = bytes * 10 / (1024 * 1024);
+    format!("{}.{}", tenths / 10, tenths % 10)
+}
+
 impl Files {
-    pub fn show(&mut self, ui: &mut Ui, state: &mut AppState) {
-        ui.spacing_mut().item_spacing.y = tokens(ui.ctx()).s.gap;
-        widgets::title(ui, "Files");
+    /// The section "Files for contestants": the Hub's documents and the files from this computer in
+    /// one list, with the button that adds a file.
+    pub fn show(&mut self, ui: &mut Ui, state: &mut AppState, library: &mut Library) {
         let Some(profile) = &state.profile else {
             return;
         };
-        let hint = format!(
-            "Handouts, input data, templates. Up to {MAX_STICK_FILES} files and {} MB in all. They stay on this computer. Needs a recent Keeper OS image.",
+        let used: u64 = state.profile_path.as_ref().map_or_default(|path| {
+            profile
+                .files
+                .iter()
+                .filter_map(|file| std::fs::metadata(copy_of(path, file)).ok())
+                .map(|meta| meta.len())
+                .sum()
+        });
+        let local = profile.files.len();
+        let max_picks = MAX_DOC_PACKAGES.min(MAX_STICK_FILES.saturating_sub(local));
+        let count = local + library.picked_count();
+        let sizes = format!(
+            "{count} of {MAX_STICK_FILES} files \u{b7} {} of {} MB",
+            megabytes(used),
             MAX_STICK_FILES_TOTAL_BYTES / (1024 * 1024)
         );
-        widgets::hint(ui, &hint);
-
-        let mut asked = None;
-        for file in &profile.files {
-            let size = state
-                .profile_path
-                .as_ref()
-                .and_then(|path| std::fs::metadata(copy_of(path, file)).ok())
-                .map_or_else(String::new, |meta| size_text(meta.len()));
-            let folder = file.target.folder().unwrap_or("Docs");
-            let confirming = self.is_confirming(state.profile_path.as_ref(), &file.name);
-            let below = [folder, size.as_str()];
-            widgets::path_row(ui, &file.name, &below, |ui| {
-                if confirming {
-                    if Btn::new("Remove").danger().small().show(ui).clicked() {
-                        asked = Some(Asked::Confirm(file.name.clone()));
-                    }
-                    if Btn::new("Cancel").small().show(ui).clicked() {
-                        asked = Some(Asked::Cancel);
-                    }
-                } else if Btn::new("Remove\u{2026}").small().show(ui).clicked() {
-                    asked = Some(Asked::Remove(file.name.clone()));
-                }
-            });
-        }
-
-        let mut pick = false;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = tokens(ui.ctx()).s.gap;
-            ui.allocate_ui(egui_size(ui), |ui| {
-                widgets::select(ui, "file-target", &mut self.target, &FOLDERS);
-            });
-            pick = Btn::new("Add files\u{2026}").show(ui).clicked();
+        let desc = format!("Tick the files that go on the stick. {sizes}.");
+        let full = count >= MAX_STICK_FILES;
+        let mut open_add = false;
+        forms::section_head(ui, "Files for contestants", &desc, |ui| {
+            let add = Btn::new("Add file\u{2026}")
+                .primary()
+                .small()
+                .enabled(!full);
+            open_add = add
+                .show(ui)
+                .on_disabled_hover_text(format!(
+                    "A stick can carry {MAX_STICK_FILES} files at most."
+                ))
+                .clicked();
         });
+        let ctx = ui.ctx().clone();
+        let mut asked = None;
+        kit::group(ui, |ui| {
+            library.picker_rows(ui, state, &ctx, "", FIRST_FILES, max_picks, |ui, budget| {
+                self.local_rows(ui, state, "", budget, &mut asked);
+            });
+            kit::row_line(ui);
+            ui.horizontal(|ui| {
+                ui.add_space(12.0);
+                widgets::hint(ui, &format!("{count} of {MAX_STICK_FILES} files"));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.add_space(8.0);
+                    if Btn::new("View all\u{2026}").small().show(ui).clicked() {
+                        self.view_all = true;
+                    }
+                });
+            });
+            library.picker_footer(ui, state, &ctx);
+        });
+        library.picker_notes(ui);
         widgets::note(ui, Tone::Error, &self.failure);
 
+        if self.view_all {
+            self.all_window(&ctx, state, library, &sizes, &mut asked);
+        }
         match asked {
             Some(Asked::Remove(name)) => {
                 self.confirming = Some((state.profile_path.clone(), name));
@@ -96,8 +148,237 @@ impl Files {
             Some(Asked::Confirm(name)) => self.remove(state, &name),
             None => {}
         }
-        if pick && let Some(sources) = rfd::FileDialog::new().pick_files() {
-            self.add(state, &sources);
+        if open_add {
+            self.adding = Some(AddDialog {
+                tab: AddTab::Hub,
+                source: None,
+                ticked: Vec::new(),
+                search: String::new(),
+            });
+        }
+        self.dialog(&ctx, state, library);
+    }
+
+    /// The window with every file, found by the search, and all their actions.
+    fn all_window(
+        &mut self,
+        ctx: &egui::Context,
+        state: &AppState,
+        library: &mut Library,
+        sizes: &str,
+        asked: &mut Option<Asked>,
+    ) {
+        let local = state.profile.as_ref().map_or(0, |p| p.files.len());
+        let max_picks = MAX_DOC_PACKAGES.min(MAX_STICK_FILES.saturating_sub(local));
+        let mut search = std::mem::take(&mut self.search);
+        let this = &*self;
+        let ((), done, closed, dismissed) = widgets::dialog_parts(
+            ctx,
+            "all-files",
+            640.0,
+            "Files for contestants",
+            false,
+            |ui| {
+                kit::group(ui, |ui| {
+                    ui.add_space(6.0);
+                    lists::search_row(ui, &mut search, "Search files", sizes);
+                    ui.add_space(6.0);
+                    kit::separator(ui);
+                    egui::ScrollArea::vertical()
+                        .id_salt("all-files")
+                        .max_height(WINDOW_LIST)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            let term = search.clone();
+                            library.picker_rows(
+                                ui,
+                                state,
+                                ctx,
+                                &term,
+                                usize::MAX,
+                                max_picks,
+                                |ui, budget| {
+                                    this.local_rows(ui, state, &term, budget, asked);
+                                },
+                            );
+                        });
+                    library.picker_footer(ui, state, ctx);
+                });
+            },
+            |ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    Btn::new("Done").primary().show(ui).clicked()
+                })
+                .inner
+            },
+            true,
+        );
+        self.search = search;
+        if done || closed || dismissed {
+            self.view_all = false;
+            self.search.clear();
+        }
+    }
+
+    /// The group "Other": files added from this computer. They are always on the stick, so the box
+    /// is ticked; clearing it asks to remove the file.
+    fn local_rows(
+        &self,
+        ui: &mut Ui,
+        state: &AppState,
+        search: &str,
+        budget: &mut usize,
+        asked: &mut Option<Asked>,
+    ) {
+        let Some(profile) = &state.profile else {
+            return;
+        };
+        let files: Vec<&ProfileFile> = profile
+            .files
+            .iter()
+            .filter(|file| lists::matches(search, &[&file.name]))
+            .collect();
+        if files.is_empty() || *budget == 0 {
+            return;
+        }
+        library::group_title(ui, "Other");
+        for (at, file) in files.into_iter().enumerate() {
+            if *budget == 0 {
+                break;
+            }
+            *budget -= 1;
+            if at > 0 {
+                kit::row_line(ui);
+            }
+            let copy = state
+                .profile_path
+                .as_deref()
+                .map(|path| copy_of(path, file));
+            let size = copy
+                .as_ref()
+                .and_then(|copy| std::fs::metadata(copy).ok())
+                .map_or_else(String::new, |meta| size_text(meta.len()));
+            let folder = FOLDERS
+                .iter()
+                .find(|(target, _)| *target == file.target)
+                .map_or("Documents", |(_, name)| name);
+            let sub = format!("From this computer \u{b7} on the {folder}");
+            let confirming = self.is_confirming(state.profile_path.as_ref(), &file.name);
+            let (response, ()) = ListRow::new(&file.name, &sub)
+                .pick(Pick::Box)
+                .selected(true)
+                .plain()
+                .show(ui, |ui| {
+                    if confirming {
+                        if Btn::new("Cancel").small().show(ui).clicked() {
+                            *asked = Some(Asked::Cancel);
+                        }
+                        if Btn::new("Remove").danger().small().show(ui).clicked() {
+                            *asked = Some(Asked::Confirm(file.name.clone()));
+                        }
+                    } else {
+                        widgets::hint(ui, &size);
+                        // Only what a viewer shows: opening a program here would run it.
+                        if let Some(copy) = copy.filter(|copy| is_viewable(copy))
+                            && kit::icon_button(ui, Icon::Eye, "Open the file").clicked()
+                        {
+                            let _ = open::that(copy);
+                        }
+                    }
+                });
+            if response.clicked() && !confirming {
+                *asked = Some(Asked::Remove(file.name.clone()));
+            }
+        }
+    }
+
+    /// The dialog "Add a file": files from the Hub's library, or one from this computer.
+    fn dialog(&mut self, ctx: &egui::Context, state: &mut AppState, library: &mut Library) {
+        let Some(dialog) = self.adding.take() else {
+            return;
+        };
+        // The body runs before the footer, so the two never hold it at once.
+        let dialog = std::cell::RefCell::new(dialog);
+        let local = state.profile.as_ref().map_or(0, |p| p.files.len());
+        let stick_room = MAX_STICK_FILES.saturating_sub(local + library.picked_count());
+        let hub_room = stick_room.min(MAX_DOC_PACKAGES.saturating_sub(library.picked_count()));
+        let mut target = self.target;
+        let mut choose = false;
+        let reason = library.cannot_add(state);
+        let saving = library.is_saving();
+        let ((), (cancel, add), closed, dismissed) = widgets::dialog_parts(
+            ctx,
+            "add-file",
+            520.0,
+            "Add a file",
+            false,
+            |ui| {
+                let mut dialog = dialog.borrow_mut();
+                let dialog = &mut *dialog;
+                kit::segmented(
+                    ui,
+                    &mut dialog.tab,
+                    &[
+                        (AddTab::Hub, "From the Hub library"),
+                        (AddTab::Computer, "From this computer"),
+                    ],
+                );
+                match dialog.tab {
+                    AddTab::Hub => {
+                        hub_tab(
+                            ui,
+                            ctx,
+                            library,
+                            dialog,
+                            reason.as_deref(),
+                            hub_room,
+                            stick_room,
+                        );
+                    }
+                    AddTab::Computer => {
+                        choose = computer_tab(ui, dialog.source.as_deref(), &mut target);
+                    }
+                }
+            },
+            |ui| {
+                let dialog = dialog.borrow();
+                let mut out = (false, false);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let (label, ready) = match dialog.tab {
+                        AddTab::Hub => {
+                            let n = dialog.ticked.len();
+                            let word = if n == 1 { "file" } else { "files" };
+                            (format!("Add {n} {word}"), n > 0 && !saving)
+                        }
+                        AddTab::Computer => (
+                            "Add file".to_owned(),
+                            dialog.source.is_some() && stick_room > 0,
+                        ),
+                    };
+                    out.1 = Btn::new(&label).primary().enabled(ready).show(ui).clicked();
+                    out.0 = Btn::new("Cancel").show(ui).clicked();
+                });
+                out
+            },
+            true,
+        );
+        let mut dialog = dialog.into_inner();
+        self.target = target;
+        if choose && let Some(other) = rfd::FileDialog::new().pick_file() {
+            dialog.source = Some(other);
+        }
+        if add {
+            match dialog.tab {
+                AddTab::Hub => library.add_picks(ctx, state, &dialog.ticked),
+                AddTab::Computer => {
+                    if let Some(source) = dialog.source.take() {
+                        self.add(state, &[source]);
+                    }
+                }
+            }
+        } else if !(cancel || closed || dismissed) {
+            self.adding = Some(dialog);
         }
     }
 
@@ -161,10 +442,108 @@ impl Files {
     }
 }
 
+/// The tab "From the Hub library": the search and the files not picked yet.
+fn hub_tab(
+    ui: &mut Ui,
+    ctx: &egui::Context,
+    library: &mut Library,
+    dialog: &mut AddDialog,
+    reason: Option<&str>,
+    hub_room: usize,
+    stick_room: usize,
+) {
+    if let Some(why) = reason {
+        widgets::hint(ui, why);
+        return;
+    }
+    kit::group(ui, |ui| {
+        ui.add_space(6.0);
+        lists::search_row(ui, &mut dialog.search, "Search the library", "");
+        ui.add_space(6.0);
+        kit::separator(ui);
+        egui::ScrollArea::vertical()
+            .id_salt("add-from-hub")
+            .max_height(300.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let term = dialog.search.clone();
+                library.addable_rows(ui, ctx, &term, &mut dialog.ticked, hub_room);
+            });
+    });
+    if hub_room == 0 {
+        let message = if stick_room == 0 {
+            format!("A stick can carry {MAX_STICK_FILES} files at most.")
+        } else {
+            format!("A contest can pick {MAX_DOC_PACKAGES} library files at most.")
+        };
+        widgets::hint(ui, &message);
+    }
+}
+
+/// The tab "From this computer": the chosen file and where it goes on the stick. True when the admin
+/// asks to choose a file.
+fn computer_tab(ui: &mut Ui, source: Option<&std::path::Path>, target: &mut FileTarget) -> bool {
+    let mut choose = false;
+    kit::group(ui, |ui| {
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.add_space(12.0);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 1.0;
+                match source {
+                    Some(source) => {
+                        let name = source
+                            .file_name()
+                            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                        let place = source
+                            .parent()
+                            .map_or_else(String::new, |dir| dir.display().to_string());
+                        let size = std::fs::metadata(source)
+                            .map_or_else(|_| String::new(), |m| size_text(m.len()));
+                        widgets::strong(ui, &name);
+                        widgets::hint(ui, &format!("{place} \u{b7} {size}"));
+                    }
+                    None => {
+                        widgets::hint(ui, "No file chosen yet.");
+                    }
+                }
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.add_space(12.0);
+                let label = if source.is_some() {
+                    "Choose another\u{2026}"
+                } else {
+                    "Choose a file\u{2026}"
+                };
+                choose = Btn::new(label).small().show(ui).clicked();
+            });
+        });
+        ui.add_space(6.0);
+    });
+    // Extension point: the Hub-library upload adds "Where should it live?" here, with "Only in this
+    // profile" (what this tab does) and "In the Hub library". Not shown until that path exists.
+    widgets::strong(ui, "Put it on the stick in");
+    kit::segmented(ui, target, &FOLDERS);
+    choose
+}
+
 fn copy_of(profile_path: &std::path::Path, file: &ProfileFile) -> PathBuf {
     ck_admin_core::folder_of(profile_path)
         .join(ck_admin_core::FILES_FOLDER)
         .join(&file.name)
+}
+
+/// Whether the system viewer only shows the file: a page, a PDF, text or a picture.
+fn is_viewable(path: &std::path::Path) -> bool {
+    let extension = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase);
+    matches!(
+        extension.as_deref(),
+        Some("pdf" | "html" | "htm" | "txt" | "md" | "png" | "jpg" | "jpeg")
+    )
 }
 
 fn size_text(bytes: u64) -> String {
@@ -175,10 +554,6 @@ fn size_text(bytes: u64) -> String {
     } else {
         format!("{} KB", bytes.div_ceil(1024))
     }
-}
-
-fn egui_size(ui: &Ui) -> eframe::egui::Vec2 {
-    eframe::egui::vec2(180.0, tokens(ui.ctx()).s.input)
 }
 
 #[cfg(test)]
@@ -268,6 +643,16 @@ mod tests {
         // Another profile that has a file of the same name.
         state.profile_path = Some(data.path().join("other").join("contest-profile.json"));
         assert!(!asks(&files, &state));
+    }
+
+    #[test]
+    fn only_files_a_viewer_shows_get_an_eye() {
+        for name in ["a.PDF", "b.html", "c.txt", "d.png"] {
+            assert!(is_viewable(std::path::Path::new(name)), "{name}");
+        }
+        for name in ["run.exe", "x.bat", "noext", "p.tar.zst"] {
+            assert!(!is_viewable(std::path::Path::new(name)), "{name}");
+        }
     }
 
     #[test]

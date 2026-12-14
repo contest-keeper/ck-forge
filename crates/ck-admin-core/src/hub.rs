@@ -141,24 +141,93 @@ fn post_registry(
 
 #[derive(Deserialize)]
 struct MeAnswer {
-    organizations: Vec<MeOrganization>,
+    organizations: Vec<Organization>,
 }
 
-#[derive(Deserialize)]
-struct MeOrganization {
-    slug: String,
+/// One organization the signed-in account belongs to, as `/api/v1/me` lists it.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct Organization {
+    pub slug: String,
     #[serde(default)]
-    name: String,
+    pub name: String,
 }
 
-/// `{base}/api/v1/orgs/{slug}` and the name of the one organization the signed-in account belongs
-/// to. Forge works with one organization at a time, so an account with none or several is refused.
-fn org_url(
+impl Organization {
+    /// The name to show: the slug when the Hub sent no name.
+    #[must_use]
+    pub fn title(&self) -> &str {
+        if self.name.is_empty() {
+            &self.slug
+        } else {
+            &self.name
+        }
+    }
+}
+
+/// The organization the admin chose when the account has several. Kept for this run only, in step
+/// with the session: the window clears it when the account changes.
+static CHOSEN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Sets the organization used for `/api/v1/orgs/{org}/...`, or clears it with `None`. A slug the
+/// Hub did not list is refused, so it can never be put into a URL.
+pub fn choose_organization(slug: Option<&str>) -> Result<(), Error> {
+    if let Some(slug) = slug {
+        check_slug(slug)?;
+    }
+    if let Ok(mut chosen) = CHOSEN.lock() {
+        *chosen = slug.map(str::to_owned);
+    }
+    Ok(())
+}
+
+fn chosen_organization() -> Option<String> {
+    CHOSEN.lock().ok().and_then(|chosen| chosen.clone())
+}
+
+/// A slug goes into a URL path, so only the characters of a slug are allowed.
+fn check_slug(slug: &str) -> Result<(), Error> {
+    if slug.is_empty()
+        || !slug
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err(Error::Hub(
+            "The Hub sent an organization name that Forge cannot use.".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// The organization to work in: the only one, or the one chosen among several.
+pub fn pick_organization<'a>(
+    organizations: &'a [Organization],
+    chosen: Option<&str>,
+) -> Result<&'a Organization, Error> {
+    let found = match organizations {
+        [] => {
+            return Err(Error::Hub(
+                "This account does not belong to any organization.".into(),
+            ));
+        }
+        [only] => only,
+        several => chosen
+            .and_then(|slug| several.iter().find(|o| o.slug == slug))
+            .ok_or_else(|| {
+                Error::Hub(
+                    "This account belongs to several organizations: choose one in Forge.".into(),
+                )
+            })?,
+    };
+    check_slug(&found.slug)?;
+    Ok(found)
+}
+
+fn fetch_organizations(
     agent: &ureq::Agent,
     base: &str,
     name: &HeaderName,
     value: &HeaderValue,
-) -> Result<(String, String), Error> {
+) -> Result<Vec<Organization>, Error> {
     let mut answer = agent
         .get(format!("{base}/api/v1/me"))
         .header(name, value.clone())
@@ -177,36 +246,28 @@ fn org_url(
         .body_mut()
         .read_json()
         .map_err(|e| Error::Hub(format!("The Hub returned an unreadable response: {e}")))?;
-    let [only] = me.organizations.as_slice() else {
-        return Err(Error::Hub(if me.organizations.is_empty() {
-            "This account does not belong to any organization.".into()
-        } else {
-            "This account belongs to several organizations, but Forge supports only one.".into()
-        }));
-    };
-    if only.slug.is_empty()
-        || !only
-            .slug
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-    {
-        return Err(Error::Hub(
-            "The Hub sent an organization name that Forge cannot use.".into(),
-        ));
-    }
-    let name = if only.name.is_empty() {
-        &only.slug
-    } else {
-        &only.name
-    };
-    Ok((format!("{base}/api/v1/orgs/{}", only.slug), name.clone()))
+    Ok(me.organizations)
 }
 
-/// The name of the organization the account belongs to, to show next to the sign-in.
-pub fn organization_name(hub: &str, session: &HubSession) -> Result<String, Error> {
+/// `{base}/api/v1/orgs/{slug}` and the slug, for the organization the account works in.
+fn org_url(
+    agent: &ureq::Agent,
+    base: &str,
+    name: &HeaderName,
+    value: &HeaderValue,
+) -> Result<(String, String), Error> {
+    let organizations = fetch_organizations(agent, base, name, value)?;
+    let found = pick_organization(&organizations, chosen_organization().as_deref())?;
+    Ok((
+        format!("{base}/api/v1/orgs/{}", found.slug),
+        found.slug.clone(),
+    ))
+}
+
+/// The organizations the account belongs to, for the chooser and the name next to the sign-in.
+pub fn list_organizations(hub: &str, session: &HubSession) -> Result<Vec<Organization>, Error> {
     let base = checked_base(hub)?;
-    let (_, name) = org_url(&agent(), base, &AUTHORIZATION, &session.authorization()?)?;
-    Ok(name)
+    fetch_organizations(&agent(), base, &AUTHORIZATION, &session.authorization()?)
 }
 
 /// Builds a header value that carries a secret and marks it sensitive, so the HTTP stack leaves it
@@ -246,13 +307,15 @@ impl HubSession {
 
     /// The address of `tail` inside this account's organization, like `{base}/api/v1/orgs/acm/sticks`.
     pub(crate) fn org_url(&self, base: &str, tail: &str) -> Result<String, Error> {
+        // A choice made in the window wins over what was looked up before it.
+        if let Some(slug) = chosen_organization() {
+            return Ok(format!("{base}/api/v1/orgs/{slug}{tail}"));
+        }
         if let Some(slug) = self.org.get() {
             return Ok(format!("{base}/api/v1/orgs/{slug}{tail}"));
         }
-        let (url, _) = org_url(&agent(), base, &AUTHORIZATION, &self.authorization()?)?;
-        let _ = self
-            .org
-            .set(url.rsplit('/').next().unwrap_or_default().to_owned());
+        let (url, slug) = org_url(&agent(), base, &AUTHORIZATION, &self.authorization()?)?;
+        let _ = self.org.set(slug);
         Ok(format!("{url}{tail}"))
     }
 
@@ -633,6 +696,9 @@ pub struct HubContest {
     /// The language the organiser chose for the notice and How-to. Left out for English.
     #[serde(default)]
     pub notice_language: Option<String>,
+    /// The Hub id of the profile the contest starts from, to suggest it when the contest is chosen.
+    #[serde(default)]
+    pub default_profile_id: Option<String>,
 }
 
 impl HubContest {
@@ -986,11 +1052,11 @@ struct WallpaperName {
     name: String,
 }
 
-/// The profiles of the signed-in admin's organization.
+/// The profiles of the organization the admin works in (the chosen one when there are several).
 pub fn list_profiles(hub: &str, session: &HubSession) -> Result<Vec<ProfileSummary>, Error> {
     let base = checked_base(hub)?;
     let mut answer = agent()
-        .get(format!("{base}/api/v1/profiles"))
+        .get(session.org_url(base, "/profiles")?)
         .header(AUTHORIZATION, session.authorization()?)
         .call()
         .map_err(|e| unreachable_hub(base, &e))?;
@@ -1018,7 +1084,7 @@ pub(crate) fn request_profile(
     let base = checked_base(hub)?;
     let bearer = session.authorization()?;
     let mut answer = agent()
-        .get(format!("{base}/api/v1/profiles/{id}"))
+        .get(session.org_url(base, &format!("/profiles/{id}"))?)
         .header(AUTHORIZATION, bearer.clone())
         .call()
         .map_err(|e| unreachable_hub(base, &e))?;
@@ -1047,7 +1113,7 @@ pub(crate) fn request_profile(
     let wallpaper = match profile.wallpaper.filter(|_| with_wallpaper) {
         Some(WallpaperName { name }) => {
             let mut picture = agent()
-                .get(format!("{base}/api/v1/profiles/{id}/wallpaper"))
+                .get(session.org_url(base, &format!("/profiles/{id}/wallpaper"))?)
                 .header(AUTHORIZATION, bearer.clone())
                 .call()
                 .map_err(|e| unreachable_hub(base, &e))?;
@@ -1097,7 +1163,7 @@ pub fn upload_profile(
         settings["stick_key_window"] = json!(window);
     }
     let mut answer = agent()
-        .put(format!("{base}/api/v1/profiles/{id}"))
+        .put(session.org_url(base, &format!("/profiles/{id}"))?)
         .header(AUTHORIZATION, session.authorization()?)
         .send_json(json!({ "name": profile.name, "settings": settings, "wallpaper": wallpaper }))
         .map_err(|e| unreachable_hub(base, &e))?;
@@ -1109,7 +1175,7 @@ pub fn delete_profile(hub: &str, session: &HubSession, id: &str) -> Result<(), E
     check_profile_id(id)?;
     let base = checked_base(hub)?;
     let mut answer = agent()
-        .delete(format!("{base}/api/v1/profiles/{id}"))
+        .delete(session.org_url(base, &format!("/profiles/{id}"))?)
         .header(AUTHORIZATION, session.authorization()?)
         .call()
         .map_err(|e| unreachable_hub(base, &e))?;
@@ -1154,8 +1220,6 @@ fn check_profile_status(answer: &mut ureq::http::Response<ureq::Body>) -> Result
         }
         403 => "This account is not an administrator.".to_owned(),
         404 => "The Hub has no such profile.".to_owned(),
-        409 => "This account belongs to several organizations; profiles require exactly one."
-            .to_owned(),
         400 | 413 => format!("The Hub refused the profile: {text}"),
         code => format!("The Hub responded with {code}."),
     }))
@@ -1203,7 +1267,29 @@ fn safe_for_password(base: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{HubNotice, HubSession, safe_for_password};
+    use super::{HubNotice, HubSession, Organization, pick_organization, safe_for_password};
+
+    fn org(slug: &str) -> Organization {
+        Organization {
+            slug: slug.to_owned(),
+            name: String::new(),
+        }
+    }
+
+    #[test]
+    fn the_organization_is_the_only_one_or_the_one_chosen() {
+        let one = [org("acm")];
+        // A stale choice never overrides a single organization.
+        assert_eq!(pick_organization(&one, Some("other")).unwrap().slug, "acm");
+        let two = [org("acm"), org("ioi")];
+        assert_eq!(pick_organization(&two, Some("ioi")).unwrap().slug, "ioi");
+        assert!(pick_organization(&two, None).is_err());
+        assert!(pick_organization(&two, Some("gone")).is_err());
+        assert!(pick_organization(&[], None).is_err());
+        // The slug goes into a URL path.
+        assert!(pick_organization(&[org("../x")], None).is_err());
+    }
+
     use std::path::Path;
 
     /// Serves one canned answer to each request on this PC and returns the Hub's address.

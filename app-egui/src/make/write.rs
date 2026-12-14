@@ -11,20 +11,17 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::Instant;
 
-use ck_admin_core::{
-    HUB_URL, HardwareId, HostWifi, HubStick, host_wifi, host_wifi_password_of, list_sticks,
-    supports_enrolment, vault,
-};
-use ck_protocol::WifiPassword;
+use ck_admin_core::{HUB_URL, HardwareId, HubStick, list_sticks, supports_enrolment, vault};
 use ck_writer::{Disk, list_disks};
-use eframe::egui::{Align, Context, TextFormat, Ui, text::LayoutJob, vec2};
+use eframe::egui::{self, Align, Context, Ui};
 
-use crate::make::format::{self, erase_confirmation, stick_label};
+use crate::kit;
+use crate::make::format::{self, stick_label};
 use crate::make::progress::Bar;
 use crate::make::stick_job::{Event as JobEvent, Request, run};
 use crate::make::sticks::{Choice, confirm_retire};
-use crate::theme::{Weight, font, tokens};
-use crate::widgets::{self, Btn, Input, Tone};
+use crate::theme::{Weight, tokens};
+use crate::widgets::{self, Btn, Tone};
 
 /// What a worker thread reports. The number tells which listing the answer belongs to.
 enum Event {
@@ -34,13 +31,6 @@ enum Event {
     Support(PathBuf, bool, Support),
     /// The Hub's sticks, asked as this account.
     Earlier(u64, String, Result<Vec<HubStick>, String>),
-    /// This PC's Wi-Fi, asked for this profile and network.
-    /// The request number, what it was asked for, and the answer.
-    HostWifi(
-        u64,
-        Option<(Option<PathBuf>, String)>,
-        Result<HostWifi, String>,
-    ),
 }
 
 /// What the base image asks of a write.
@@ -98,33 +88,29 @@ pub struct Screen {
     pub(super) base: Option<PathBuf>,
     /// The saved profile the sticks get their settings from.
     pub(super) profile: Option<PathBuf>,
+    /// The contest, team and site every stick of the next write gets.
+    pick: crate::state::WritePick,
     /// The signed-in admin.
     pub(super) email: Option<String>,
     pub(super) support: Support,
     allow_virtual: bool,
     /// Go on without contest documents when the Hub has no list for the contest.
     allow_no_docs: bool,
-    /// The Wi-Fi password, typed for this write only. It is never saved, logged or shown.
-    wifi_password: String,
     /// A file to write to instead of a disk.
     to_file: Option<PathBuf>,
     /// The disks the admin ticked.
     pub(super) chosen: BTreeSet<u32>,
-    /// What the admin typed to confirm the erase.
-    pub(super) typed: String,
+    /// The admin ticked "I understand everything on this disk will be erased."
+    pub(super) understood: bool,
+    /// The erase question is on screen.
+    asking_erase: bool,
+    /// A write started and the window has not gone to its page yet.
+    started: bool,
     /// What the Hub knows about each disk, from the sticks written to it before.
     pub(super) earlier: BTreeMap<u32, HubStick>,
     lookup: Lookup,
     /// How the lookup asks; tests never reach the credential vault or the Hub.
     hub_sticks: fn() -> Result<Vec<HubStick>, String>,
-    /// The profile and network the Wi-Fi password was typed for.
-    password_for: Option<(Option<PathBuf>, String)>,
-    /// This PC is being asked for its saved password.
-    asking_host: bool,
-    /// Number of the latest ask; Cancel moves it on, so an older answer is dropped.
-    host_request: u64,
-    /// What came of asking.
-    host_note: String,
     asking: Option<Asking>,
     pub(super) failure: String,
     /// What the last write that worked reported.
@@ -166,14 +152,16 @@ impl Default for Screen {
             generation: 0,
             base: None,
             profile: None,
+            pick: crate::state::WritePick::default(),
             email: None,
             support: Support::default(),
             allow_virtual: false,
             allow_no_docs: false,
-            wifi_password: String::new(),
             to_file: None,
             chosen: BTreeSet::new(),
-            typed: String::new(),
+            understood: false,
+            asking_erase: false,
+            started: false,
             earlier: BTreeMap::new(),
             lookup: Lookup::Settled,
             hub_sticks: if cfg!(test) {
@@ -181,10 +169,6 @@ impl Default for Screen {
             } else {
                 hub_sticks
             },
-            password_for: None,
-            asking_host: false,
-            host_request: 0,
-            host_note: String::new(),
             asking: None,
             failure: String::new(),
             success: String::new(),
@@ -238,14 +222,15 @@ impl Screen {
     }
 
     /// Drops the listed disks and everything said about them. A new listing may put another disk at
-    /// a number, so no tick and no typed confirmation may outlive the list it was made on.
+    /// a number, so no tick and no confirmation may outlive the list it was made on.
     fn forget_disks(&mut self) {
         self.generation += 1;
         self.listing = false;
         self.has_listed = false;
         self.disks.clear();
         self.chosen.clear();
-        self.typed.clear();
+        self.understood = false;
+        self.asking_erase = false;
         self.earlier.clear();
         self.lookup = Lookup::Settled;
         self.asking = None;
@@ -263,9 +248,11 @@ impl Screen {
         base: Option<&Path>,
         profile: Option<&Path>,
         email: Option<&str>,
+        pick: &crate::state::WritePick,
         ctx: &Context,
     ) {
         self.profile = profile.map(Path::to_owned);
+        self.pick.clone_from(pick);
         let mut ask = false;
         if self.base.as_deref() != base {
             // The disks were checked against the size of the old image.
@@ -381,17 +368,7 @@ impl Screen {
                     }
                 }
                 // An answer about disks, an image or an account that is no longer the one shown.
-                Event::HostWifi(request, asked_for, found) if request == self.host_request => {
-                    self.asking_host = false;
-                    // An answer for a profile or network that is gone is dropped.
-                    if asked_for == self.password_for {
-                        self.take_host_wifi(found);
-                    }
-                }
-                Event::Disks(..)
-                | Event::Support(..)
-                | Event::Earlier(..)
-                | Event::HostWifi(..) => {}
+                Event::Disks(..) | Event::Support(..) | Event::Earlier(..) => {}
             }
         }
         self.receive_job(ctx);
@@ -414,8 +391,7 @@ impl Screen {
         let Some(job) = self.job.take() else {
             return;
         };
-        self.typed.clear();
-        self.wifi_password.clear();
+        self.understood = false;
         self.allow_no_docs = false;
         let took = format::duration(job.started.elapsed().as_secs());
         match &result {
@@ -471,19 +447,19 @@ impl Screen {
     }
 
     fn can_write(&self, locked: bool) -> bool {
-        // A write started while this PC is asked for its password would go without it.
-        let waiting = self.asking_host;
+        // A stick belongs to a contest: its name, the Hub's documents and the machine numbers
+        // all follow it, so none is written before one is chosen.
         self.ready()
+            && !self.pick.contest.name.trim().is_empty()
             && !self.must_sign_in()
             && !self.enrolment_missing()
             && self.job.is_none()
             && !locked
-            && !waiting
     }
 
-    /// Whether the admin typed the confirmation for exactly the disks that are ticked.
+    /// Whether the admin ticked the box that says they understand the disks will be erased.
     fn confirmed(&self) -> bool {
-        !self.chosen.is_empty() && self.typed.trim() == erase_confirmation(&self.chosen)
+        !self.chosen.is_empty() && self.understood
     }
 
     /// Whether the disks may be erased now: confirmed, and the old keys are known.
@@ -494,7 +470,7 @@ impl Screen {
     /// The write button. When it would replace sticks the Hub knows, it asks first.
     fn press(&mut self, ctx: &Context) {
         self.prune();
-        // Nothing is erased without the typed confirmation, whatever called this.
+        // Nothing is erased without the ticked confirmation, whatever called this.
         if !self.can_erase(false) {
             return;
         }
@@ -527,14 +503,13 @@ impl Screen {
         }
     }
 
-    /// What the job is asked to do. The Wi-Fi password is moved into it and the field is emptied.
+    /// What the job is asked to do. The Wi-Fi password is not part of it: the job takes the one the Network tab saved in the Hub.
     fn request(&mut self, target: Target) -> Option<Request> {
         let (base, profile) = (self.base.clone()?, self.profile.clone()?);
         let (confirmed, to_file) = match target {
             Target::Disks(disks) => (disks, None),
             Target::File(file) => (Vec::new(), Some(file)),
         };
-        let password = std::mem::take(&mut self.wifi_password);
         Some(Request {
             base,
             profile,
@@ -543,7 +518,7 @@ impl Screen {
             to_file,
             allow_virtual: self.allow_virtual,
             allow_no_docs: self.allow_no_docs,
-            wifi_password: (!password.is_empty()).then(|| WifiPassword::new(password)),
+            pick: self.pick.clone(),
         })
     }
 
@@ -561,6 +536,9 @@ impl Screen {
         thread::spawn(move || run(&request, &flag, &sender, &|| ctx.request_repaint()));
         self.failure.clear();
         self.success.clear();
+        self.started = true;
+        self.asking_erase = false;
+        self.understood = false;
         self.job = Some(Job {
             cancel,
             bar: Bar::default(),
@@ -573,78 +551,64 @@ impl Screen {
         });
     }
 
-    /// Step 2. `network` is the Wi-Fi the profile joins, if it names one.
-    pub fn sticks_ui(&mut self, ui: &mut Ui, network: Option<&str>, locked: bool, dev: bool) {
+    /// The page "Sticks to write": the disks, then the write options.
+    pub fn sticks_ui(&mut self, ui: &mut Ui, locked: bool, dev: bool) {
         self.prune();
-        widgets::step_head(
-            ui,
-            2,
-            !self.chosen.is_empty(),
-            "Sticks to write",
-            "Only removable USB sticks are listed.",
-        );
         let idle = !locked && self.job.is_none();
-        self.bind_password(network);
-        if let Some(network) = network {
-            self.wifi_ui(ui, network, idle);
-        }
         self.key_ui(ui);
-        // Where the window cannot write, the list is only for reading the numbers.
-        let may_list = self.ready() || !CAN_WRITE;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = tokens(ui.ctx()).s.gap;
-            let find = Btn::new("Find sticks").small();
-            let enabled = idle && may_list && !self.listing;
-            if find.enabled(enabled).show(ui).clicked() {
-                self.list(ui.ctx().clone());
-            }
-            // Switched off again, it must not go on allowing what its box allowed.
-            self.allow_virtual &= dev;
-            // Only with the developer tools of the settings.
-            if dev {
-                ui.add_enabled_ui(idle, |ui| {
-                    widgets::check(
-                        ui,
-                        &mut self.allow_virtual,
-                        "Also show virtual disks (for testing)",
-                    );
-                });
-            }
-        });
-        ui.add_enabled_ui(idle, |ui| {
-            widgets::check(
-                ui,
-                &mut self.allow_no_docs,
-                "Make the sticks without contest documents if the Hub has no list for this contest",
-            );
-        });
+        // Switched off again, the developer tools must not go on allowing what they allowed.
+        self.allow_virtual &= dev;
+        if self.listing {
+            widgets::hint(ui, "Looking for disks\u{2026}");
+        } else if !self.has_listed && idle && (self.ready() || !CAN_WRITE) {
+            // The list is there on arriving; "Find sticks" asks again.
+            self.list(ui.ctx().clone());
+        }
         if !self.ready() {
             widgets::hint(
                 ui,
                 "Please choose a base image first, so that Forge can check that the sticks are large enough.",
             );
         }
-        if self.listing {
-            widgets::hint(ui, "Looking for disks\u{2026}");
-        }
         self.disks_ui(ui, idle && CAN_WRITE);
-    }
-
-    /// Empties the password when the profile or its network is not the one it was typed for, so one
-    /// network's password is never written for another.
-    fn bind_password(&mut self, network: Option<&str>) {
-        let now = network.map(|network| (self.profile.clone(), network.to_owned()));
-        if self.password_for != now {
-            self.wifi_password.clear();
-            self.host_note.clear();
-            self.password_for = now;
+        let can_find = idle && (self.ready() || !CAN_WRITE) && !self.listing;
+        if Btn::new("Find sticks").enabled(can_find).show(ui).clicked() {
+            self.list(ui.ctx().clone());
         }
+        kit::section_label(ui, "Write options");
+        kit::group(ui, |ui| {
+            kit::form_row(
+                ui,
+                "Write without contest documents",
+                "If the Hub has no document list for this contest.",
+                |ui, _| {
+                    ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                        ui.add_enabled_ui(idle, |ui| {
+                            kit::switch(
+                                ui,
+                                &mut self.allow_no_docs,
+                                "Write without contest documents",
+                            );
+                        });
+                    });
+                },
+            );
+            if dev {
+                kit::separator(ui);
+                kit::form_row(ui, "Also show virtual disks", "For testing.", |ui, _| {
+                    ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                        ui.add_enabled_ui(idle, |ui| {
+                            kit::switch(ui, &mut self.allow_virtual, "Also show virtual disks");
+                        });
+                    });
+                });
+            }
+        });
     }
 
-    /// What every page that offers a write must do first: drop a password typed for another
-    /// network, and withdraw the virtual-disk allowance when the developer tools are off.
-    pub fn rebind(&mut self, network: Option<&str>, dev: bool) {
-        self.bind_password(network);
+    /// What every page that offers a write must do first: withdraw the virtual-disk allowance when the
+    /// developer tools are off.
+    pub fn rebind(&mut self, dev: bool) {
         self.allow_virtual &= dev;
     }
 
@@ -676,95 +640,6 @@ impl Screen {
         }
     }
 
-    fn wifi_ui(&mut self, ui: &mut Ui, network: &str, idle: bool) {
-        ui.scope(|ui| {
-            ui.set_max_width(520.0);
-            widgets::field(
-                ui,
-                &format!("Wi-Fi password for \u{201c}{network}\u{201d}"),
-                Some("The password is written to the sticks and kept encrypted in the Hub for this profile. It is never shown again. Leave empty to use the saved password."),
-                None,
-                |ui, label| {
-                    // Not while this PC is asked: its answer would replace what is typed.
-                    ui.add_enabled_ui(idle && !self.asking_host, |ui| {
-                        let input = Input::new(&mut self.wifi_password)
-                            .password()
-                            .placeholder("Leave empty to use the saved password")
-                            .show(ui);
-                        input.labelled_by(label);
-                    });
-                },
-            );
-            if cfg!(any(windows, target_os = "macos")) {
-                let button = Btn::new("Use the password this PC saved").small();
-                let enabled = idle && !self.asking_host;
-                if button.enabled(enabled).show(ui).clicked() {
-                    self.ask_host_wifi(ui.ctx().clone());
-                }
-            }
-            if self.asking_host && Btn::new("Cancel").small().show(ui).clicked() {
-                ck_admin_core::cancel_location_wait();
-                self.host_request += 1;
-                self.asking_host = false;
-                "Cancelled.".clone_into(&mut self.host_note);
-            }
-            if !self.host_note.is_empty() {
-                widgets::hint(ui, &self.host_note);
-            }
-            if ck_admin_core::is_location_problem(&self.host_note)
-                && Btn::new("Open Location settings").small().show(ui).clicked()
-            {
-                ck_admin_core::open_location_settings();
-            }
-        });
-    }
-
-    fn ask_host_wifi(&mut self, ctx: Context) {
-        // On the window's thread: macOS shows its Location question only from there.
-        ck_admin_core::request_location_access();
-        self.asking_host = true;
-        self.host_request += 1;
-        let request = self.host_request;
-        self.host_note.clear();
-        let asked_for = self.password_for.clone();
-        let network = asked_for.as_ref().map(|(_, network)| network.clone());
-        let sender = self.sender.clone();
-        thread::spawn(move || {
-            // The window may be gone by now; then nobody needs the answer.
-            let _ = sender.send(Event::HostWifi(
-                request,
-                asked_for,
-                match network {
-                    Some(network) => host_wifi_password_of(&network),
-                    None => host_wifi(),
-                },
-            ));
-            ctx.request_repaint();
-        });
-    }
-
-    /// Fills the password field from this PC, only when the PC is on the profile's network.
-    fn take_host_wifi(&mut self, found: Result<HostWifi, String>) {
-        let Some((_, network)) = &self.password_for else {
-            return;
-        };
-        self.host_note = match found {
-            Err(why) => why,
-            Ok(wifi) if wifi.ssid != *network => format!(
-                "This PC is on \u{201c}{}\u{201d}, not \u{201c}{network}\u{201d}.",
-                wifi.ssid
-            ),
-            Ok(wifi) => match wifi.password {
-                Err(why) => why.to_owned(),
-                Ok(None) => "This network is open: it has no password.".to_owned(),
-                Ok(Some(password)) => {
-                    password.expose().clone_into(&mut self.wifi_password);
-                    "Password taken from this PC.".to_owned()
-                }
-            },
-        };
-    }
-
     /// Key handling notes for the selected base image and sign-in state.
     pub(super) fn key_ui(&self, ui: &mut Ui) {
         if self.must_sign_in() {
@@ -784,51 +659,51 @@ impl Screen {
 
     fn disks_ui(&mut self, ui: &mut Ui, pick: bool) {
         let mut shown = 0usize;
-        ui.scope(|ui| {
-            ui.spacing_mut().item_spacing.y = 8.0;
+        kit::group(ui, |ui| {
+            let mut first = true;
             for disk in &self.disks {
                 let refusal = disk.check(self.size, self.allow_virtual).err();
                 // A protected disk (the system disk, a disk that is not a USB stick) is never
                 // shown: only sticks that can be written, or are too small, are of use here.
-                if matches!(&refusal, Some(why) if !matches!(why, ck_writer::Error::TooSmall { .. })) {
+                if matches!(&refusal, Some(why) if !matches!(why, ck_writer::Error::TooSmall { .. }))
+                {
                     continue;
                 }
                 shown += 1;
-                let serial = disk.serial_number.as_deref().unwrap_or("").trim();
-                let mut detail = format!("{} \u{b7} {}", disk.size_text(), disk.bus_type);
-                if !serial.is_empty() {
-                    detail = format!("{detail} \u{b7} serial {serial}");
+                if !first {
+                    kit::row_line(ui);
                 }
-                if let Some(why) = &refusal {
-                    detail = format!("{detail} \u{b7} Not offered: {why}");
-                }
+                first = false;
                 let before = self.earlier.get(&disk.number);
-                let written =
-                    before.map(|stick| format!("Written before as {}", stick_label(stick)));
-                let mut below = vec![detail.as_str()];
-                below.extend(written.as_deref());
-                let name = disk.friendly_name.as_deref().filter(|n| !n.is_empty());
-                let name = name.unwrap_or("unnamed");
-                let name = format!("Disk {} \u{b7} {name}", disk.number);
-                let (tone, state) = match &refusal {
-                    Some(_) => (Tone::Warn, "Too small"),
-                    None if before.is_some() => (Tone::Warn, "Rewrite"),
-                    None => (Tone::Ok, "Safe to write"),
+                let state = match (&refusal, before) {
+                    (Some(_), _) => "Too small for this image".to_owned(),
+                    (None, Some(stick)) => format!("Written before as {}", stick_label(stick)),
+                    (None, None) => "Safe to write".to_owned(),
                 };
-                let mut ticked = self.chosen.contains(&disk.number);
-                let changed = ui
+                let sub = format!("{} \u{b7} {state}", disk.bus_type);
+                let name = disk
+                    .friendly_name
+                    .as_deref()
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or("unnamed");
+                let name = format!("Disk {} \u{b7} {name}", disk.number);
+                let ticked = self.chosen.contains(&disk.number);
+                let refused = refusal.is_some();
+                let row = kit::ListRow::new(&name, &sub)
+                    .selected(ticked && !refused)
+                    .pick(kit::Pick::Box)
+                    .dim(refused);
+                let (response, _) = ui
                     .add_enabled_ui(pick, |ui| {
-                        let refused = refusal.is_some();
-                        widgets::disk_row(ui, &mut ticked, refused, &name, &below, |ui| {
-                            widgets::pill(ui, tone, state);
-                        })
-                        .changed()
+                        row.show(ui, |ui| widgets::strong(ui, &disk.size_text()).clone())
                     })
                     .inner;
-                if changed && ticked {
-                    self.chosen.insert(disk.number);
-                } else if changed {
-                    self.chosen.remove(&disk.number);
+                if response.clicked() && !refused {
+                    if ticked {
+                        self.chosen.remove(&disk.number);
+                    } else {
+                        self.chosen.insert(disk.number);
+                    }
                 }
             }
         });
@@ -840,20 +715,13 @@ impl Screen {
     /// Step 3. `profile` is the name of the profile.
     pub fn erase_ui(&mut self, ui: &mut Ui, profile: &str, locked: bool) {
         self.prune();
-        widgets::step_head(
-            ui,
-            3,
-            self.written && !self.success.is_empty(),
-            "Erase and write",
-            "Erases the chosen sticks and writes your saved profile.",
-        );
         if !CAN_WRITE {
             Self::unsupported_ui(ui);
         } else if self.chosen.is_empty() {
             widgets::hint(ui, "Please select at least one stick above.");
         } else {
             self.summary_ui(ui, profile);
-            widgets::danger_zone(ui, |ui| self.danger_ui(ui, locked));
+            self.danger_ui(ui, locked);
             self.lookup_ui(ui);
         }
         self.job_ui(ui);
@@ -889,69 +757,150 @@ impl Screen {
         });
     }
 
-    /// The warning, the box for the typed confirmation and the button that erases.
+    /// The button that opens the erase question.
     fn danger_ui(&mut self, ui: &mut Ui, locked: bool) {
-        let t = tokens(ui.ctx());
-        let words = erase_confirmation(&self.chosen);
         let count = self.chosen.len();
-        let title = format!(
-            "Everything on {} {} will be erased",
-            disk_word(count),
-            self.names()
-        );
         let text = match (&self.job, count) {
             (Some(_), _) => "Writing\u{2026}".to_owned(),
-            (None, 1) => "Erase and write".to_owned(),
-            (None, count) => format!("Erase and write {count} sticks"),
+            (None, 1) => "Erase and write\u{2026}".to_owned(),
+            (None, count) => format!("Erase and write {count} sticks\u{2026}"),
         };
         let idle = !locked && self.job.is_none();
-        let enabled = self.can_erase(locked);
-        let bold = font(Weight::Semibold, t.s.rem);
-        let galley = ui.painter().layout_no_wrap(text.clone(), bold, t.c.text);
-        // The button goes under the text when the three do not fit beside each other.
-        let one_line = ui.available_width() >= 220.0 + 150.0 + galley.size().x + 72.0;
-        let button = |ui: &mut Ui| {
-            let button = Btn::new(&text).danger().enabled(enabled);
-            button.show(ui).clicked()
+        let enabled = idle && self.can_write(locked) && matches!(self.lookup, Lookup::Settled);
+        if Btn::new(&text)
+            .primary()
+            .enabled(enabled)
+            .show(ui)
+            .clicked()
+        {
+            self.asking_erase = true;
+        }
+    }
+
+    /// Whether "Erase and write" can be asked for now.
+    pub fn can_ask_erase(&self, locked: bool) -> bool {
+        CAN_WRITE
+            && !self.chosen.is_empty()
+            && self.can_write(locked)
+            && matches!(self.lookup, Lookup::Settled)
+    }
+
+    pub fn ask_erase(&mut self) {
+        self.asking_erase = true;
+    }
+
+    /// True once, when a write has started since the last call.
+    pub fn take_started(&mut self) -> bool {
+        std::mem::take(&mut self.started)
+    }
+
+    /// The question before the erase: what is erased, the box to tick and the red button, which
+    /// stays dimmed until the box is ticked.
+    #[allow(clippy::too_many_lines)]
+    fn erase_dialog(&mut self, ctx: &Context, profile: &str) {
+        self.prune();
+        if self.chosen.is_empty() || self.job.is_some() {
+            self.asking_erase = false;
+            return;
+        }
+        let names: Vec<String> = self
+            .disks
+            .iter()
+            .filter(|disk| self.chosen.contains(&disk.number))
+            .map(|disk| {
+                format!(
+                    "Disk {} \u{b7} {} ({})",
+                    disk.number,
+                    disk.friendly_name.as_deref().unwrap_or("unnamed"),
+                    format::bytes(disk.size)
+                )
+            })
+            .collect();
+        let title = match names.as_slice() {
+            [one] => format!("Erase {one}?"),
+            _ => format!("Erase {} sticks?", names.len()),
         };
-        let label = std::cell::Cell::new(None);
-        let mut pressed = false;
-        let typed = &mut self.typed;
-        ui.spacing_mut().item_spacing = vec2(18.0, 14.0);
-        widgets::row(
-            ui,
+        let image = self
+            .base
+            .as_deref()
+            .map_or_else(|| "the base image".to_owned(), format::file_name);
+        let before: Vec<String> = self
+            .chosen
+            .iter()
+            .filter_map(|number| self.earlier.get(number))
+            .map(stick_label)
+            .collect();
+        let profile = if profile.is_empty() {
+            "the profile"
+        } else {
+            profile
+        };
+        let can_erase = self.can_erase(false);
+        let understood = &mut self.understood;
+        let ((), answer, dismissed) = widgets::question(
+            ctx,
+            "erase-question",
+            460.0,
+            &title,
             |ui| {
-                widgets::paragraph(ui, &title, Weight::Bold, t.s.rem, t.c.text, 1.35);
-                let part = |weight| TextFormat {
-                    font_id: font(weight, t.s.hint),
-                    color: t.c.danger_text,
-                    valign: Align::Center,
-                    ..TextFormat::default()
-                };
-                let mut job = LayoutJob::default();
-                job.append("This cannot be undone. Type ", 0.0, part(Weight::Regular));
-                job.append(&words, 0.0, part(Weight::Bold));
-                job.append(" to confirm.", 0.0, part(Weight::Regular));
-                job.wrap.max_width = ui.available_width();
-                label.set(Some(ui.label(job).id));
+                let t = tokens(ui.ctx());
+                widgets::paragraph(
+                    ui,
+                    &format!(
+                        "Everything on {} erased and {image} is written with the profile {profile}. This cannot be undone.",
+                        if names.len() == 1 { "it is" } else { "them is" }
+                    ),
+                    Weight::Regular,
+                    t.s.rem,
+                    t.c.muted,
+                    1.4,
+                );
+                if !before.is_empty() {
+                    widgets::note(
+                        ui,
+                        Tone::Warn,
+                        &format!(
+                            "Written before as {}. The old key can be retired after the write (Retire old sticks).",
+                            before.join(", ")
+                        ),
+                    );
+                }
+                widgets::check(
+                    ui,
+                    understood,
+                    "I understand everything on this disk will be erased.",
+                );
             },
             |ui| {
-                if one_line {
-                    pressed = button(ui);
+                let mut answer = None;
+                if Btn::new("Erase and write")
+                    .danger()
+                    .enabled(can_erase)
+                    .show(ui)
+                    .clicked()
+                {
+                    answer = Some(true);
                 }
-                ui.add_enabled_ui(idle, |ui| {
-                    let input = Input::new(typed).mono().width(150.0).show(ui);
-                    if let Some(label) = label.get() {
-                        input.labelled_by(label);
-                    }
-                });
+                if Btn::new("Cancel").show(ui).clicked() {
+                    answer = Some(false);
+                }
+                answer
             },
         );
-        if !one_line {
-            pressed = button(ui);
+        match answer {
+            Some(true) => {
+                self.press(ctx);
+                self.asking_erase = false;
+            }
+            Some(false) => {
+                self.asking_erase = false;
+                self.understood = false;
+            }
+            None => {}
         }
-        if pressed {
-            self.press(ui.ctx());
+        if dismissed {
+            self.asking_erase = false;
+            self.understood = false;
         }
     }
 
@@ -985,7 +934,11 @@ impl Screen {
     }
 
     /// The question about old keys, while a write waits for its answer.
-    pub fn dialog_ui(&mut self, ctx: &Context) {
+    pub fn dialog_ui(&mut self, ctx: &Context, profile: &str) {
+        if self.asking_erase {
+            self.erase_dialog(ctx, profile);
+            return;
+        }
         if let Some(asking) = &self.asking
             && let Some(choice) = confirm_retire(ctx, &asking.before)
         {
@@ -1030,6 +983,11 @@ impl Screen {
 /// Sample states for the pictures. Nothing runs.
 #[cfg(test)]
 impl Screen {
+    /// The disks count as listed, so the page does not ask the system for them.
+    pub(super) fn sample_listed(&mut self) {
+        self.has_listed = true;
+    }
+
     /// A write that has been going for five seconds.
     pub(super) fn sample_job(&mut self, progress: crate::make::stick_job::Progress) {
         let (_, events) = channel();
@@ -1053,14 +1011,6 @@ impl Screen {
             started: began,
         });
     }
-
-    /// The question about the old keys of the disks the Hub knows.
-    pub(super) fn sample_question(&mut self) {
-        self.asking = Some(Asking {
-            disks: Vec::new(),
-            before: self.earlier.values().cloned().collect(),
-        });
-    }
 }
 
 #[cfg(test)]
@@ -1068,68 +1018,13 @@ pub(super) mod tests {
     use super::*;
 
     #[test]
-    fn a_write_page_reached_directly_drops_a_stale_password_and_virtual_allowance() {
-        let mut screen = Screen::default();
-        screen.rebind(Some("venue"), true);
-        "secret".clone_into(&mut screen.wifi_password);
-        screen.allow_virtual = true;
-        screen.rebind(Some("other"), false);
-        assert!(screen.wifi_password.is_empty() && !screen.allow_virtual);
-    }
-
-    #[test]
-    fn this_pcs_password_is_taken_only_for_the_profiles_network() {
-        let mut screen = Screen::default();
-        screen.bind_password(Some("venue"));
-        let on = |ssid: &str| {
-            Ok(HostWifi {
-                ssid: ssid.to_owned(),
-                hidden: false,
-                password: Ok(Some(WifiPassword::new("correct horse"))),
-            })
+    fn a_write_page_reached_directly_drops_the_virtual_allowance() {
+        let mut screen = Screen {
+            allow_virtual: true,
+            ..Screen::default()
         };
-        screen.take_host_wifi(on("home"));
-        assert_eq!(screen.wifi_password, "");
-        screen.take_host_wifi(on("venue"));
-        assert_eq!(screen.wifi_password, "correct horse");
-
-        screen.base = Some(PathBuf::from("base.img"));
-        screen.profile = Some(PathBuf::from("profile.json"));
-        screen.email = Some("admin@example.org".to_owned());
-        screen.support.enrolment = Some(true);
-        assert!(screen.can_write(false));
-        screen.asking_host = true;
-        assert!(!screen.can_write(false), "the answer is still on its way");
-    }
-
-    #[test]
-    fn an_answer_to_a_cancelled_or_older_ask_is_dropped() {
-        let ctx = Context::default();
-        let mut screen = Screen::default();
-        let target = Some((None, "venue".to_owned()));
-        screen.password_for.clone_from(&target);
-        let answer = |request| {
-            Event::HostWifi(
-                request,
-                target.clone(),
-                Ok(HostWifi {
-                    ssid: "venue".to_owned(),
-                    hidden: false,
-                    password: Ok(Some(WifiPassword::new("old"))),
-                }),
-            )
-        };
-        // Cancel, then the admin types, then the cancelled answer arrives.
-        screen.asking_host = true;
-        screen.host_request = 2;
-        screen.sender.send(answer(1)).expect("sent");
-        "typed".clone_into(&mut screen.wifi_password);
-        screen.receive(&ctx);
-        assert_eq!(screen.wifi_password, "typed");
-        assert!(screen.asking_host, "an old answer must not end a newer ask");
-        screen.sender.send(answer(2)).expect("sent");
-        screen.receive(&ctx);
-        assert!(!screen.asking_host);
+        screen.rebind(false);
+        assert!(!screen.allow_virtual);
     }
 
     pub(crate) fn disk(number: u32, name: &str, serial: &str, size: u64, bus: &str) -> Disk {
@@ -1166,32 +1061,33 @@ pub(super) mod tests {
             size: 5_000_000_000,
             base: Some(PathBuf::from("base.img")),
             profile: Some(PathBuf::from("profile.json")),
+            pick: crate::state::WritePick {
+                contest: ck_admin_core::ContestChoice::typed(
+                    "Cup",
+                    ck_protocol::Platform::Other,
+                    "",
+                ),
+                ..crate::state::WritePick::default()
+            },
             email: Some("admin@example.org".to_owned()),
             support: Support {
                 enrolment: Some(true),
             },
             chosen: BTreeSet::from([1, 2]),
             earlier,
-            wifi_password: typed_wifi_text(),
             ..Screen::default()
         }
     }
 
-    // Built at runtime so secret scanners do not flag a fixture as a hard-coded credential.
-    fn typed_wifi_text() -> String {
-        ["correct", "horse", "battery"].join(" ")
-    }
-
     // No test presses the button without a stick the Hub knows: that would start the writer.
     #[test]
-    fn nothing_is_asked_or_started_without_the_typed_confirmation_of_exactly_these_disks() {
+    fn nothing_is_asked_or_started_until_the_box_is_ticked_and_the_button_stays_dimmed() {
         let mut screen = two_chosen();
-        for typed in ["", "erase", "erase 1", "erase 2 1", "erase 1 2 3"] {
-            typed.clone_into(&mut screen.typed);
-            screen.press(&Context::default());
-            assert!(screen.job.is_none() && screen.asking.is_none(), "{typed}");
-        }
-        " erase 1 2 ".clone_into(&mut screen.typed);
+        assert!(!screen.can_erase(false));
+        screen.press(&Context::default());
+        assert!(screen.job.is_none() && screen.asking.is_none());
+        screen.understood = true;
+        assert!(screen.can_erase(false));
         screen.press(&Context::default());
         let tokens: Vec<(u32, String)> = screen
             .disks
@@ -1205,11 +1101,22 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn nothing_is_written_before_a_contest_is_chosen() {
+        let mut screen = two_chosen();
+        screen.understood = true;
+        assert!(screen.can_erase(false));
+        screen.pick.contest.name = "  ".to_owned();
+        assert!(!screen.can_erase(false));
+        screen.press(&Context::default());
+        assert!(screen.job.is_none() && screen.asking.is_none());
+    }
+
+    #[test]
     fn nothing_is_written_while_signed_out() {
         // Every stick is enrolled with the Hub: none is made with its secret in config.json.
         let mut screen = two_chosen();
         screen.email = None;
-        "erase 1 2".clone_into(&mut screen.typed);
+        screen.understood = true;
         screen.press(&Context::default());
         assert!(screen.job.is_none() && screen.asking.is_none());
     }
@@ -1218,19 +1125,18 @@ pub(super) mod tests {
     fn nothing_is_written_with_an_image_that_cannot_enrol() {
         let mut screen = two_chosen();
         screen.support.enrolment = Some(false);
-        "erase 1 2".clone_into(&mut screen.typed);
+        screen.understood = true;
         screen.press(&Context::default());
         assert!(screen.job.is_none() && screen.asking.is_none());
     }
 
     #[test]
-    fn cancelling_the_question_starts_nothing_and_keeps_what_was_typed() {
+    fn cancelling_the_question_starts_nothing_and_keeps_the_ticked_box() {
         let mut screen = two_chosen();
-        "erase 1 2".clone_into(&mut screen.typed);
+        screen.understood = true;
         screen.press(&Context::default());
         screen.decided(Choice::Cancel, &Context::default());
         assert!(screen.job.is_none() && screen.asking.is_none());
-        assert_eq!(screen.wifi_password, typed_wifi_text());
     }
 
     #[test]
@@ -1254,25 +1160,23 @@ pub(super) mod tests {
     #[test]
     fn another_base_image_forgets_the_disks_and_a_late_listing_is_dropped() {
         let mut screen = two_chosen();
-        "erase 1 2".clone_into(&mut screen.typed);
+        screen.understood = true;
         let late = Event::Disks(screen.generation, Ok((1, screen.disks.clone())));
         screen.base_replaced();
         assert!(screen.disks.is_empty() && screen.chosen.is_empty());
-        assert!(screen.typed.is_empty() && screen.earlier.is_empty());
+        assert!(!screen.understood && screen.earlier.is_empty());
         assert!(screen.sender.send(late).is_ok());
         screen.receive(&Context::default());
         assert_eq!(screen.disks.len(), 0);
     }
 
     #[test]
-    fn a_test_file_write_names_no_disk_and_takes_the_password_out_of_the_field() {
+    fn a_test_file_write_names_no_disk() {
         let mut screen = two_chosen();
         let file = Target::File(PathBuf::from("out.img"));
         let request = screen.request(file).expect("request");
         assert!(request.disks.is_empty() && request.confirmed.is_empty());
         assert_eq!(request.to_file, Some(PathBuf::from("out.img")));
-        assert!(request.wifi_password.is_some());
-        assert_eq!(screen.wifi_password, "");
         let disks = Target::Disks(vec![(2, "ab".to_owned())]);
         let request = screen.request(disks).expect("request");
         assert_eq!((request.disks, request.to_file), (vec![2], None));
@@ -1286,7 +1190,7 @@ pub(super) mod tests {
         ];
         for (result, worked) in results {
             let mut screen = two_chosen();
-            "erase 1 2".clone_into(&mut screen.typed);
+            screen.understood = true;
             screen.sample_job(crate::make::stick_job::Progress {
                 phase: "writing",
                 done: 1,
@@ -1299,8 +1203,7 @@ pub(super) mod tests {
             (job.events, job.before, job.retire) = (events, before, true);
             assert!(sender.send(JobEvent::Done(result)).is_ok());
             screen.receive(&Context::default());
-            assert!(screen.job.is_none() && screen.typed.is_empty());
-            assert_eq!(screen.wifi_password, "");
+            assert!(screen.job.is_none() && !screen.understood);
             assert_eq!(screen.written, worked);
             let finished = screen.take_finished();
             assert_eq!(finished.is_some(), worked);
@@ -1311,7 +1214,7 @@ pub(super) mod tests {
     #[test]
     fn nothing_is_erased_while_the_old_keys_are_looked_up_or_after_that_failed() {
         let mut screen = two_chosen();
-        "erase 1 2".clone_into(&mut screen.typed);
+        screen.understood = true;
         for lookup in [Lookup::Pending, Lookup::Failed("down".to_owned())] {
             screen.lookup = lookup;
             screen.press(&Context::default());
@@ -1331,25 +1234,11 @@ pub(super) mod tests {
             base.as_deref(),
             profile.as_deref(),
             Some("b@example.org"),
+            &crate::state::WritePick::default(),
             &Context::default(),
         );
         assert!(matches!(screen.lookup, Lookup::Pending));
         assert!(screen.earlier.is_empty());
-    }
-
-    #[test]
-    fn a_password_is_kept_only_for_the_profile_and_network_it_was_typed_for() {
-        let mut screen = two_chosen();
-        screen.bind_password(Some("venue"));
-        "secret".clone_into(&mut screen.wifi_password);
-        screen.bind_password(Some("venue"));
-        assert_eq!(screen.wifi_password, "secret");
-        screen.bind_password(Some("other"));
-        assert_eq!(screen.wifi_password, "");
-        "secret".clone_into(&mut screen.wifi_password);
-        screen.profile = Some(PathBuf::from("another.json"));
-        screen.bind_password(Some("other"));
-        assert_eq!(screen.wifi_password, "");
     }
 
     #[test]

@@ -13,6 +13,7 @@ use std::thread;
 use ck_admin_core::{HUB_URL, Pushed, Registry, folder_of, push_registry_signed_in};
 use eframe::egui::{Context, Ui};
 
+use crate::kit;
 use crate::make::sticks::{hub_error, list_sticks_on_hub, saved_session};
 use crate::widgets::{self, Btn, Tone};
 
@@ -336,6 +337,40 @@ impl Screen {
             .collect()
     }
 
+    /// The sticks written on this computer, each marked with whether the Hub has it.
+    fn written_list(&self, ui: &mut Ui) {
+        kit::group(ui, |ui| {
+            let Some(found) = &self.local else {
+                return;
+            };
+            if found.sticks.is_empty() {
+                // "Check again" stays below, so a fixed registry can be read again.
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(12.0);
+                    widgets::hint(ui, "No written sticks were found on this computer.");
+                });
+                ui.add_space(6.0);
+            }
+            for (at, stick) in found.sticks.iter().enumerate() {
+                if at > 0 {
+                    kit::row_line(ui);
+                }
+                let (_, ()) = kit::ListRow::new(&stick.name, &stick.id)
+                    .icon(kit::Icon::Usb)
+                    .show(ui, |ui| {
+                        if let Some(known) = &self.known {
+                            if known.contains(&stick.id) {
+                                widgets::pill(ui, Tone::Ok, "On the Hub");
+                            } else {
+                                widgets::pill(ui, Tone::Info, "Not on the Hub");
+                            }
+                        }
+                    });
+            }
+        });
+    }
+
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -360,67 +395,67 @@ impl Screen {
         }
         let idle = !locked && !self.asking && !self.adding;
         let (mut add, mut again) = (false, false);
-        widgets::card(ui, |ui| {
-            widgets::title(ui, "Sticks written on this computer");
-            match email {
-                None => widgets::note(
-                    ui,
-                    Tone::Warn,
-                    "Please sign in to the Hub (bottom left) to check these sticks and add them.",
-                ),
-                Some(email) => {
-                    widgets::hint(
-                        ui,
-                        &format!("Sticks are added to the organization of {email}."),
-                    );
-                }
-            }
-            widgets::hint(
+        match email {
+            None => widgets::note(
                 ui,
-                "A stick written while signed out reports once it has been added. One written that way by an earlier Keeper Forge has no Hub address: please write it again.",
-            );
-            if self.asking {
-                widgets::hint(ui, "Forge is checking which sticks the Hub already has.");
+                Tone::Warn,
+                "Please sign in to the Hub (bottom left) to check these sticks and add them.",
+            ),
+            Some(email) => {
+                widgets::hint(
+                    ui,
+                    &format!("Sticks are added to the organization of {email}."),
+                );
             }
-            if !self.failure.is_empty() {
-                widgets::note(ui, Tone::Error, &self.failure);
-            }
-            if !self.success.is_empty() {
-                widgets::note(ui, Tone::Ok, &self.success);
-            }
-            let Some(found) = &self.local else {
-                return;
-            };
+        }
+        if self.asking {
+            widgets::hint(ui, "Forge is checking which sticks the Hub already has.");
+        }
+        if !self.failure.is_empty() {
+            widgets::note(ui, Tone::Error, &self.failure);
+        }
+        if !self.success.is_empty() {
+            widgets::note(ui, Tone::Ok, &self.success);
+        }
+        if let Some(found) = &self.local {
             for why in &found.broken {
                 widgets::note(ui, Tone::Error, why);
             }
-            if found.sticks.is_empty() {
-                // "Check again" stays below, so a fixed registry can be read again.
-                widgets::hint(ui, "No written sticks were found on this computer.");
-            }
-            for stick in &found.sticks {
-                widgets::path_row(ui, &stick.name, &[&stick.id], |ui| {
-                    if let Some(known) = &self.known {
-                        if known.contains(&stick.id) {
-                            widgets::pill(ui, Tone::Ok, "On the Hub");
-                        } else {
-                            widgets::pill(ui, Tone::Warn, "Not on the Hub");
-                        }
-                    }
-                });
-            }
-            let waiting = !self.missing().is_empty();
-            ui.horizontal(|ui| {
-                let label = if self.adding {
-                    "Adding\u{2026}"
+        }
+        kit::section_label(ui, "Sticks written on this computer");
+        self.written_list(ui);
+        widgets::hint(
+            ui,
+            "A stick written while signed out reports once it has been added. One written that way by an earlier Keeper Forge has no Hub address: please write it again.",
+        );
+        let waiting = self.missing().len();
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            let ready = idle && email.is_some() && waiting > 0;
+            let label = if self.adding {
+                "Adding\u{2026}".to_owned()
+            } else {
+                format!("Add {waiting} to Hub")
+            };
+            add = Btn::new(&label)
+                .small()
+                .primary()
+                .enabled(ready)
+                .show(ui)
+                .clicked();
+            again = Btn::new("Check again")
+                .small()
+                .enabled(idle)
+                .show(ui)
+                .clicked();
+            if waiting > 0 && email.is_some() {
+                let noun = if waiting == 1 {
+                    "stick is"
                 } else {
-                    "Add to Hub"
+                    "sticks are"
                 };
-                let ready = idle && email.is_some() && waiting;
-                add = Btn::new(label).small().enabled(ready).show(ui).clicked();
-                let button = Btn::new("Check again").small().enabled(idle);
-                again = button.show(ui).clicked();
-            });
+                widgets::hint(ui, &format!("{waiting} {noun} not on the Hub yet."));
+            }
         });
         if add && let Some(email) = email {
             self.add(email.to_owned(), ui.ctx().clone());
@@ -512,9 +547,7 @@ mod tests {
     #[ignore = "pictures of the page, see shots.rs"]
     fn shots_of_add() {
         crate::shots::capture("add-to-hub", 0.0, |forge| {
-            forge.state.hub_email = Some("admin@example.org".to_owned());
-            forge.hub.state =
-                crate::side::hub_sign_in::State::SignedIn("admin@example.org".to_owned());
+            crate::shots::signed_in(forge, "");
             forge.step = crate::app::ADD;
             forge.make.email.clone_from(&forge.state.hub_email);
             forge.make.write.email.clone_from(&forge.state.hub_email);

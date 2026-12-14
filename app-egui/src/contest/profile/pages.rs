@@ -1,0 +1,721 @@
+//! The pages of the profile: the list to choose from, the editor with its tabs, and what a row's
+//! action does.
+
+use eframe::egui::{self, Align, Layout, Sense, Stroke, Ui, vec2};
+
+use super::{Entry, PendingDiscard, RowAction, Screen, checked, is_open, merged, summary};
+use crate::contest::{Ask, Library, Tab, forms};
+use crate::kit::{self, Icon, ListRow, Pick};
+use crate::state::AppState;
+use crate::theme::{Weight, font, tokens};
+use crate::widgets::{self, Btn, Tone};
+
+/// Rows of the list shown before "+n more".
+const SHOWN: usize = 4;
+/// The summary lines shown before "+n more".
+const SUMMARY: usize = 5;
+const SUMMARY_WIDTH: f32 = 250.0;
+
+const TABS: [(Tab, &str, Icon); 6] = [
+    (Tab::General, "General", Icon::Document),
+    (Tab::Network, "Network", Icon::External),
+    (Tab::Bookmarks, "Bookmarks", Icon::Document),
+    (Tab::Recording, "Screen recording", Icon::Disc),
+    (Tab::Devices, "Devices", Icon::Usb),
+    (Tab::Advanced, "Advanced", Icon::Gear),
+];
+
+/// The lines of the summary that come first, in this order; the rest follow under "+n more".
+const FIRST: [&str; 3] = ["Wi-Fi", "Screen recording", "Allowed sites"];
+
+fn kept_text(entry: &Entry) -> &'static str {
+    match (&entry.file, &entry.hub_id) {
+        (Some(_), Some(_)) => "On this computer & Hub",
+        (Some(_), None) => "On this computer only",
+        (None, _) => "On the Hub only",
+    }
+}
+
+impl Screen {
+    /// How many saved profiles there are, for the sidebar.
+    pub fn count(&self) -> Option<usize> {
+        let count = merged(&self.local, self.hub_profiles.as_deref()).len();
+        (count > 0).then_some(count)
+    }
+
+    /// Opens the contest's default profile, when the Hub lists it and it is not open already.
+    pub fn use_default(&mut self, ctx: &egui::Context, state: &mut AppState, hub_id: &str) {
+        let entries = merged(&self.local, self.hub_profiles.as_deref());
+        if let Some(entry) = entries
+            .into_iter()
+            .find(|entry| entry.hub_id.as_deref() == Some(hub_id))
+            && !is_open(state, &entry)
+        {
+            self.apply(ctx, state, entry, false, RowAction::Open);
+        }
+    }
+
+    pub fn refresh_hub(&mut self, ctx: &egui::Context) {
+        self.clear_messages();
+        self.hub.list(ctx);
+    }
+
+    /// Starts a new profile. False while the admin is asked about edits that would be lost.
+    pub fn start_new(&mut self, state: &mut AppState) -> bool {
+        self.new_profile(state);
+        self.pending_discard.is_none()
+    }
+
+    /// The page "Profile" of the steps, and the library page "Profiles": a list and the summary of
+    /// the chosen one.
+    pub fn show_pick(&mut self, ui: &mut Ui, state: &mut AppState, library: bool) -> Option<Ask> {
+        // A request to the Hub is running: nothing here can change until it has ended.
+        if self.hub.busy() {
+            ui.disable();
+        }
+        self.follow(ui.ctx(), state);
+        let entries = merged(&self.local, self.hub_profiles.as_deref());
+        let mut ask = None;
+        let mut picked = None;
+        let width = ui.available_width();
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 16.0;
+            let list = width - SUMMARY_WIDTH - 16.0;
+            ui.allocate_ui_with_layout(vec2(list, 0.0), Layout::top_down(Align::Min), |ui| {
+                ui.set_width(list);
+                picked = self.list(ui, state, &entries, library);
+            });
+            ui.allocate_ui_with_layout(
+                vec2(SUMMARY_WIDTH, 0.0),
+                Layout::top_down(Align::Min),
+                |ui| {
+                    ui.set_width(SUMMARY_WIDTH);
+                    ask = self.summary(ui, state);
+                },
+            );
+        });
+        if let Some((at, action)) = picked
+            && let Some(entry) = entries.into_iter().nth(at)
+        {
+            let here = is_open(state, &entry);
+            self.apply(ui.ctx(), state, entry, here, action);
+        }
+        if let Some(Ask::Edit) = self.discard_question(ui.ctx(), state) {
+            ask = Some(Ask::Edit);
+        }
+        ask
+    }
+
+    fn list(
+        &mut self,
+        ui: &mut Ui,
+        state: &AppState,
+        entries: &[Entry],
+        library: bool,
+    ) -> Option<(usize, RowAction)> {
+        let mut picked = None;
+        if entries.is_empty() {
+            let text = if state.hub_email.is_some() {
+                "There are no saved profiles yet. Select + to make one."
+            } else {
+                "There are no saved profiles yet. Select + to make one, or sign in to see those on the Hub."
+            };
+            kit::group(ui, |ui| {
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(12.0);
+                    widgets::hint(ui, text);
+                });
+                ui.add_space(6.0);
+            });
+            return None;
+        }
+        // The open profile stays in view even when it is past the first rows.
+        let open = entries.iter().position(|entry| is_open(state, entry));
+        let limit = if self.show_all { entries.len() } else { SHOWN };
+        kit::group(ui, |ui| {
+            let mut first = true;
+            for (at, entry) in entries.iter().enumerate() {
+                if at >= limit && Some(at) != open {
+                    continue;
+                }
+                if !first {
+                    kit::row_line(ui);
+                }
+                first = false;
+                let here = open == Some(at);
+                let mut row = ListRow::new(&entry.name, kept_text(entry)).selected(here);
+                // The library page lists the profiles plainly, as the design has them.
+                if !library {
+                    row = row.pick(Pick::Radio);
+                }
+                let (response, ()) = row.show(ui, |ui| {
+                    // The profile the contest chosen for the next write starts from.
+                    if entry.hub_id.is_some()
+                        && entry.hub_id == state.pick.contest.default_profile_id
+                    {
+                        widgets::pill(ui, Tone::Info, "Suggested");
+                    }
+                    if !entry.default_for.is_empty() {
+                        widgets::pill(ui, Tone::Info, "Default");
+                    }
+                });
+                if response.clicked() && !here {
+                    picked = Some((at, RowAction::Open));
+                }
+            }
+            if entries.len() > limit {
+                ui.horizontal(|ui| {
+                    ui.add_space(12.0);
+                    let more = format!("+{} more", entries.len() - limit);
+                    if link(ui, &more).clicked() {
+                        self.show_all = true;
+                    }
+                });
+            }
+        });
+        picked
+    }
+
+    /// The summary of the open profile, with Edit and Open from file.
+    fn summary(&mut self, ui: &mut Ui, state: &mut AppState) -> Option<Ask> {
+        let t = tokens(ui.ctx());
+        let mut ask = None;
+        let Some(profile) = &state.profile else {
+            return None;
+        };
+        let saved = state.profile_path.is_some();
+        let name = if profile.name.trim().is_empty() {
+            "New profile".to_owned()
+        } else {
+            profile.name.clone()
+        };
+        ui.add_space(4.0);
+        ui.label(
+            egui::RichText::new(name)
+                .font(font(Weight::Semibold, t.s.h1 - 1.0))
+                .color(t.c.text),
+        );
+        let lines = summary(profile);
+        let pattern = profile.settings.branding.computer_name_pattern.clone();
+        let mut rows: Vec<(String, String)> = Vec::new();
+        for first in FIRST {
+            if let Some((label, value)) = lines.iter().find(|(label, _)| *label == first) {
+                rows.push(((*label).to_owned(), value.clone()));
+                if first == "Contest" {
+                    rows.push(("Computer name".to_owned(), pattern.clone()));
+                }
+            }
+        }
+        for (label, value) in &lines {
+            if !FIRST.contains(label) {
+                rows.push(((*label).to_owned(), value.clone()));
+            }
+        }
+        let limit = if self.show_all_lines {
+            rows.len()
+        } else {
+            SUMMARY.min(rows.len())
+        };
+        ui.spacing_mut().item_spacing.y = 4.0;
+        for (label, value) in rows.iter().take(limit) {
+            kit::separator_flush(ui);
+            ui.horizontal_top(|ui| {
+                ui.allocate_ui_with_layout(vec2(100.0, 0.0), Layout::top_down(Align::Min), |ui| {
+                    ui.set_width(100.0);
+                    widgets::hint(ui, label);
+                });
+                widgets::paragraph(ui, value, Weight::Semibold, t.s.rem, t.c.text, 1.25);
+            });
+        }
+        if rows.len() > limit && link(ui, &format!("+{} more", rows.len() - limit)).clicked() {
+            self.show_all_lines = true;
+        }
+        ui.add_space(10.0);
+        // A profile kept here and on the Hub can be replaced by the Hub's copy, edited there.
+        let entries = merged(&self.local, self.hub_profiles.as_deref());
+        let hub_copy = entries
+            .into_iter()
+            .find(|entry| is_open(state, entry) && entry.file.is_some() && entry.hub_id.is_some());
+        if let Some(entry) = hub_copy
+            && Btn::new("Use Hub version").small().show(ui).clicked()
+        {
+            self.apply(ui.ctx(), state, entry, true, RowAction::UseHub);
+        }
+        ui.horizontal(|ui| {
+            let edit = Btn::new("Edit")
+                .small()
+                .enabled(saved || state.has_edits())
+                .show(ui);
+            if edit.clicked() {
+                ask = Some(Ask::Edit);
+            }
+            if kit::icon_button(ui, Icon::External, "Open a profile file\u{2026}").clicked()
+                && let Some(path) = super::profile_files().pick_file()
+            {
+                if state.has_edits() || self.typed.has_wifi_password() {
+                    self.pending_discard = Some(PendingDiscard::Open(path));
+                } else {
+                    self.open(state, path);
+                }
+            }
+        });
+        ask
+    }
+
+    /// "Unsaved changes will be lost": asked before another profile replaces the one being edited.
+    fn discard_question(&mut self, ctx: &egui::Context, state: &mut AppState) -> Option<Ask> {
+        let pending = self.pending_discard.clone()?;
+        let ((), answer, closed) = widgets::question(
+            ctx,
+            "discard",
+            420.0,
+            "Unsaved changes will be lost",
+            |ui| {
+                widgets::hint(
+                    ui,
+                    "The profile you are editing has changes that were not saved.",
+                );
+            },
+            |ui| {
+                let mut choice = None;
+                if Btn::new("Discard changes").danger().show(ui).clicked() {
+                    choice = Some(true);
+                }
+                if Btn::new("Cancel").show(ui).clicked() {
+                    choice = Some(false);
+                }
+                choice
+            },
+        );
+        let choice = answer.or(closed.then_some(false));
+        match choice {
+            Some(true) => {
+                self.pending_discard = None;
+                match pending {
+                    PendingDiscard::New => {
+                        self.create(state);
+                        return Some(Ask::Edit);
+                    }
+                    PendingDiscard::Open(path) => self.open(state, path),
+                }
+            }
+            Some(false) => self.pending_discard = None,
+            None => {}
+        }
+        None
+    }
+
+    /// The editor: the tabs at the left, the form of the chosen tab at the right.
+    pub fn show_editor(
+        &mut self,
+        ui: &mut Ui,
+        state: &mut AppState,
+        tab: &mut Tab,
+        library: &mut Library,
+    ) -> Option<Ask> {
+        if self.hub.busy() {
+            ui.disable();
+        }
+        self.follow(ui.ctx(), state);
+        let mut ask = None;
+        // The sub-steps, numbered; the foot has Back and Next.
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for (at, (candidate, label, _)) in TABS.into_iter().enumerate() {
+                if step_chip(ui, at + 1, label, *tab == candidate).clicked() {
+                    *tab = candidate;
+                }
+            }
+        });
+        ui.spacing_mut().item_spacing.y = tokens(ui.ctx()).s.gap;
+        self.tab_page(ui, state, *tab, library);
+        if self.delete_question(ui.ctx(), state) {
+            ask = Some(Ask::Leave);
+        }
+        ask
+    }
+
+    fn tab_page(&mut self, ui: &mut Ui, state: &mut AppState, tab: Tab, library: &mut Library) {
+        let Some(profile) = &state.profile else {
+            return;
+        };
+        let (problems, warnings) = checked(profile);
+        widgets::messages(ui, &problems, &warnings);
+        match tab {
+            Tab::General => {
+                let stored = self.stored_text(state);
+                if let Some(profile) = &mut state.profile {
+                    forms::general(ui, profile, Some(&stored));
+                }
+                self.desktop(ui, state);
+            }
+            Tab::Network => {
+                if let Some(profile) = &mut state.profile {
+                    forms::network(ui, &mut profile.settings, &mut self.typed);
+                }
+            }
+            Tab::Bookmarks => {
+                if let Some(profile) = &mut state.profile {
+                    forms::bookmarks_page(ui, &mut profile.settings, &mut self.typed);
+                }
+            }
+            Tab::Recording => {
+                if let Some(profile) = &mut state.profile {
+                    forms::recording_page(ui, &mut profile.settings);
+                }
+            }
+            Tab::Devices => {
+                if let Some(profile) = &mut state.profile {
+                    forms::devices(ui, &mut profile.settings);
+                }
+            }
+            Tab::Advanced => {
+                if let Some(profile) = &mut state.profile {
+                    forms::stick_identity(ui, &mut profile.settings);
+                }
+                self.files.show(ui, state, library);
+                forms::team_and_site(ui, &mut state.pick);
+                self.profile_actions(ui, state);
+            }
+        }
+    }
+
+    /// Where the open profile is kept, and the contests that start from it.
+    fn stored_text(&self, state: &AppState) -> String {
+        let entries = merged(&self.local, self.hub_profiles.as_deref());
+        let Some(entry) = entries.into_iter().find(|entry| is_open(state, entry)) else {
+            return "Not saved yet".to_owned();
+        };
+        let mut text = kept_text(&entry).to_owned();
+        if !entry.default_for.is_empty() {
+            text = format!("{text} \u{b7} default for {}", entry.default_for.join(", "));
+        }
+        text
+    }
+
+    /// Check profile, Save and the file actions, from the right edge in.
+    pub fn editor_tools(&mut self, ui: &mut Ui, state: &mut AppState) {
+        let has = state.profile.is_some();
+        if Btn::new("Save")
+            .primary()
+            .enabled(has && !self.typed.is_reading_wifi())
+            .show(ui)
+            .clicked()
+        {
+            self.pending_discard = None;
+            self.save(ui.ctx(), state);
+        }
+        if Btn::new("Check profile").enabled(has).show(ui).clicked() {
+            self.clear_messages();
+            let ready = state
+                .profile
+                .as_ref()
+                .is_some_and(|p| checked(p).0.is_empty());
+            if ready {
+                "The profile is complete and ready to be written.".clone_into(&mut self.status);
+            } else {
+                "The profile needs attention. Please review the problems listed on this page."
+                    .clone_into(&mut self.failure);
+            }
+        }
+        let outside = state
+            .profile_path
+            .as_ref()
+            .zip(state.data())
+            .is_some_and(|(path, data)| !path.starts_with(data));
+        let items = [
+            (Icon::Copy, "Save a copy in the Forge folder", outside),
+            (Icon::External, "Save as\u{2026}", has),
+            (Icon::Folder, "Open a profile file\u{2026}", true),
+        ];
+        match kit::icon_group(ui, &items) {
+            Some(0) => self.save_in_forge_folder(state),
+            Some(1) => {
+                if let Some(path) = super::profile_files()
+                    .set_file_name("contest-profile.json")
+                    .save_file()
+                {
+                    self.save_as(state, &path);
+                }
+            }
+            Some(2) => {
+                if let Some(path) = super::profile_files().pick_file() {
+                    if state.has_edits() || self.typed.has_wifi_password() {
+                        self.pending_discard = Some(PendingDiscard::Open(path));
+                    } else {
+                        self.open(state, path);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// "Delete this profile?" for the one in the editor. True once it is gone.
+    fn delete_question(&mut self, ctx: &egui::Context, state: &mut AppState) -> bool {
+        if self.confirm_delete.is_none() {
+            return false;
+        }
+        let ((), answer, closed) = widgets::question(
+            ctx,
+            "delete-profile",
+            420.0,
+            "Delete this profile?",
+            |ui| {
+                widgets::hint(ui, "It is removed from this computer and from the Hub.");
+            },
+            |ui| {
+                let mut choice = None;
+                if Btn::new("Delete profile").danger().show(ui).clicked() {
+                    choice = Some(true);
+                }
+                if Btn::new("Cancel").show(ui).clicked() {
+                    choice = Some(false);
+                }
+                choice
+            },
+        );
+        let choice = answer.or(closed.then_some(false));
+        match choice {
+            Some(true) => {
+                self.confirm_delete = None;
+                let entries = merged(&self.local, self.hub_profiles.as_deref());
+                match entries.into_iter().find(|entry| is_open(state, entry)) {
+                    Some(entry) => self.apply(ctx, state, entry, true, RowAction::ConfirmDelete),
+                    // Never saved: there is nothing to delete but the edits.
+                    None => self.create(state),
+                }
+                true
+            }
+            Some(false) => {
+                self.confirm_delete = None;
+                false
+            }
+            None => false,
+        }
+    }
+}
+
+/// A text link, as the design has for "+3 more".
+fn link(ui: &mut Ui, text: &str) -> egui::Response {
+    let t = tokens(ui.ctx());
+    let galley =
+        ui.painter()
+            .layout_no_wrap(text.to_owned(), font(Weight::Semibold, t.s.rem), t.c.accent);
+    let (rect, response) = ui.allocate_exact_size(galley.size() + vec2(8.0, 10.0), Sense::click());
+    ui.painter()
+        .galley(rect.left_top() + vec2(0.0, 5.0), galley, t.c.accent);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// One tab of the editor, painted like a sidebar row.
+/// One numbered sub-step of the editor.
+fn step_chip(ui: &mut Ui, number: usize, label: &str, on: bool) -> egui::Response {
+    let t = tokens(ui.ctx());
+    let text = format!("{number}  {label}");
+    let galley = ui.painter().layout_no_wrap(
+        text,
+        font(Weight::Semibold, t.s.rem),
+        if on { t.c.selected_text } else { t.c.text },
+    );
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(galley.size().x + 24.0, 28.0), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, label));
+    if on {
+        ui.painter().rect_filled(rect, t.s.radius, t.c.accent_soft);
+    } else if response.hovered() {
+        ui.painter().rect_filled(rect, t.s.radius, t.c.soft);
+    }
+    ui.painter().galley(
+        egui::pos2(rect.left() + 12.0, rect.center().y - galley.size().y / 2.0),
+        galley,
+        t.c.text,
+    );
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            rect,
+            t.s.radius,
+            Stroke::new(2.0, t.c.accent),
+            egui::StrokeKind::Inside,
+        );
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+#[cfg(test)]
+mod tests {
+    use egui_kittest::{
+        Harness,
+        kittest::{NodeT, Queryable},
+    };
+
+    use super::*;
+
+    /// Moving a field between tabs must not drop it: each field is found on its tab, and nowhere
+    /// else. The Wi-Fi password row only shows once a network is named.
+    #[test]
+    fn every_profile_field_is_on_the_tab_it_was_moved_to() {
+        let tabs: [(Tab, &[&str]); 6] = [
+            (
+                Tab::General,
+                &[
+                    "Name",
+                    "Computer name",
+                    "Ask contestants for",
+                    "Welcome text",
+                ],
+            ),
+            (
+                Tab::Network,
+                &[
+                    "Network name",
+                    "Password",
+                    "Let contestants add other networks",
+                    "Site to add",
+                    "Wait before opening (seconds)",
+                ],
+            ),
+            (Tab::Bookmarks, &["Bookmark to add"]),
+            (Tab::Recording, &["Screenshots"]),
+            (
+                Tab::Devices,
+                &["Block Bluetooth", "Block contestant USB storage"],
+            ),
+            (
+                Tab::Advanced,
+                &["Display name", "USB label", "Team and site"],
+            ),
+        ];
+        let data = tempfile::tempdir().expect("folder");
+        for (tab, _) in &tabs {
+            let mut state = AppState::load(Some(data.path().to_owned()));
+            let profile = state.profile.as_mut().expect("profile");
+            profile.settings.wifi = Some(ck_protocol::Wifi {
+                ssid: "Venue".to_owned(),
+                password: None,
+                security: None,
+                hidden: false,
+            });
+            profile.settings.fallback = Some(ck_protocol::FallbackPolicy {
+                enabled: true,
+                after_s: 120,
+                resolvers: Vec::new(),
+            });
+            let screen = Screen {
+                typed: forms::Typed::read(state.profile.as_ref().expect("profile")),
+                ..Screen::default()
+            };
+            let mut library = Library::default();
+            let tab = *tab;
+            let mut harness = Harness::builder()
+                .with_size([900.0, 3000.0])
+                .with_accessibility_check(false)
+                .build_ui_state(
+                    |ui, (screen, state, library): &mut (Screen, AppState, Library)| {
+                        crate::theme::apply(ui.ctx(), crate::theme::Look::default());
+                        screen.tab_page(ui, state, tab, library);
+                    },
+                    (screen, state, std::mem::take(&mut library)),
+                );
+            harness.run_steps(4);
+            for (other, others) in &tabs {
+                for label in *others {
+                    let found = harness.query_all_by_label(label).count() > 0;
+                    assert_eq!(found, *other == tab, "{label} on {}", tab_name(tab));
+                }
+            }
+        }
+    }
+
+    /// A thousand bookmarks, a full list of sites and a hundred files: the pages and the windows with
+    /// every row stay quick, and the add buttons wait at the caps.
+    #[test]
+    fn huge_lists_stay_fast_and_the_caps_hold() {
+        use eframe::egui::accesskit::Role;
+        let data = tempfile::tempdir().expect("folder");
+        for tab in [Tab::Bookmarks, Tab::Network, Tab::Advanced] {
+            let mut state = AppState::load(Some(data.path().to_owned()));
+            let profile = state.profile.as_mut().expect("profile");
+            profile.settings.branding.bookmarks = (0..1000)
+                .map(|n| ck_protocol::Bookmark {
+                    title: format!("Mark {n}"),
+                    url: format!("https://example{n}.org"),
+                })
+                .collect();
+            profile.settings.network.allowed_domains = (0..ck_protocol::MAX_ALLOWED_SITES)
+                .map(|n| format!(".site{n}.org"))
+                .collect();
+            profile.files = (0..100)
+                .map(|n| ck_admin_core::ProfileFile {
+                    name: format!("file{n}.pdf"),
+                    target: ck_protocol::FileTarget::Desktop,
+                })
+                .collect();
+            let mut screen = Screen {
+                typed: forms::Typed::read(state.profile.as_ref().expect("profile")),
+                ..Screen::default()
+            };
+            screen.typed.marks.add = "Rules https://example.org/rules".to_owned();
+            screen.typed.sites.add = "example.org".to_owned();
+            let mut harness = Harness::builder()
+                .with_size([900.0, 3000.0])
+                .with_accessibility_check(false)
+                .build_ui_state(
+                    |ui, (screen, state, library): &mut (Screen, AppState, Library)| {
+                        crate::theme::apply(ui.ctx(), crate::theme::Look::default());
+                        screen.tab_page(ui, state, tab, library);
+                    },
+                    (screen, state, Library::default()),
+                );
+            let started = std::time::Instant::now();
+            harness.run_steps(3);
+            harness.get_by_label("View all\u{2026}").click();
+            harness.run_steps(3);
+            assert!(started.elapsed().as_secs() < 20, "{}", tab_name(tab));
+            let add = match tab {
+                Tab::Bookmarks => "Add bookmark",
+                Tab::Network => "Add site",
+                _ => "Add file\u{2026}",
+            };
+            let buttons: Vec<_> = harness
+                .query_all_by_role_and_label(Role::Button, add)
+                .collect();
+            assert!(!buttons.is_empty());
+            for button in buttons {
+                assert!(button.accesskit_node().is_disabled(), "{add} at the cap");
+            }
+            {
+                let profile = harness.state_mut().1.profile.as_mut().expect("profile");
+                match tab {
+                    Tab::Bookmarks => profile
+                        .settings
+                        .branding
+                        .bookmarks
+                        .truncate(forms::MAX_BOOKMARKS - 1),
+                    Tab::Network => profile
+                        .settings
+                        .network
+                        .allowed_domains
+                        .truncate(ck_protocol::MAX_ALLOWED_SITES - 1),
+                    _ => profile.files.truncate(ck_protocol::MAX_STICK_FILES - 1),
+                }
+            }
+            harness.run_steps(3);
+            let buttons: Vec<_> = harness
+                .query_all_by_role_and_label(Role::Button, add)
+                .collect();
+            assert!(!buttons.is_empty());
+            for button in buttons {
+                assert!(
+                    !button.accesskit_node().is_disabled(),
+                    "{add} below the cap"
+                );
+            }
+        }
+    }
+
+    fn tab_name(tab: Tab) -> &'static str {
+        TABS.iter().find(|t| t.0 == tab).map_or("?", |t| t.1)
+    }
+}
