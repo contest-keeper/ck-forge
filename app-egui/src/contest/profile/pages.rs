@@ -20,9 +20,9 @@ const TABS_WIDTH: f32 = 190.0;
 
 const TABS: [(Tab, &str, Icon); 5] = [
     (Tab::General, "General", Icon::Document),
-    (Tab::Branding, "Branding", Icon::Eye),
-    (Tab::Network, "Network", Icon::Usb),
+    (Tab::Network, "Network", Icon::External),
     (Tab::Recording, "Screen recording", Icon::Disc),
+    (Tab::Devices, "Devices", Icon::Usb),
     (Tab::Advanced, "Advanced", Icon::Gear),
 ];
 
@@ -347,8 +347,8 @@ impl Screen {
                 if let Some(profile) = &mut state.profile {
                     forms::general(ui, profile, Some(&stored));
                 }
+                self.desktop(ui, state);
             }
-            Tab::Branding => self.desktop(ui, state),
             Tab::Network => {
                 if let Some(profile) = &mut state.profile {
                     forms::connectivity(ui, &mut profile.settings, &mut self.typed);
@@ -357,6 +357,11 @@ impl Screen {
             Tab::Recording => {
                 if let Some(profile) = &mut state.profile {
                     forms::recording_page(ui, &mut profile.settings);
+                }
+            }
+            Tab::Devices => {
+                if let Some(profile) = &mut state.profile {
+                    forms::devices(ui, &mut profile.settings);
                 }
             }
             Tab::Advanced => {
@@ -536,4 +541,87 @@ fn tab_row(ui: &mut Ui, icon: Icon, label: &str, on: bool) -> egui::Response {
     }
     let _ = Rect::NOTHING;
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+#[cfg(test)]
+mod tests {
+    use egui_kittest::{Harness, kittest::Queryable};
+
+    use super::*;
+
+    /// Moving a field between tabs must not drop it: each field is found on its tab, and nowhere
+    /// else. The Wi-Fi password row only shows once a network is named.
+    #[test]
+    fn every_profile_field_is_on_the_tab_it_was_moved_to() {
+        let tabs: [(Tab, &[&str]); 5] = [
+            (
+                Tab::General,
+                &[
+                    "Name",
+                    "Computer name",
+                    "Ask contestants for",
+                    "Welcome text",
+                ],
+            ),
+            (
+                Tab::Network,
+                &[
+                    "Network name (SSID)",
+                    "Password",
+                    "Let contestants add other Wi-Fi networks",
+                    "Allowed sites, one per line",
+                    "Wait before opening (seconds)",
+                ],
+            ),
+            (Tab::Recording, &["Screenshots"]),
+            (
+                Tab::Devices,
+                &["Block Bluetooth", "Block contestant USB storage"],
+            ),
+            (Tab::Advanced, &["Display name", "USB label"]),
+        ];
+        let data = tempfile::tempdir().expect("folder");
+        for (tab, _) in &tabs {
+            let mut state = AppState::load(Some(data.path().to_owned()));
+            let profile = state.profile.as_mut().expect("profile");
+            profile.settings.wifi = Some(ck_protocol::Wifi {
+                ssid: "Venue".to_owned(),
+                password: None,
+                security: None,
+                hidden: false,
+            });
+            profile.settings.fallback = Some(ck_protocol::FallbackPolicy {
+                enabled: true,
+                after_s: 120,
+                resolvers: Vec::new(),
+            });
+            let screen = Screen {
+                typed: forms::Typed::read(state.profile.as_ref().expect("profile")),
+                ..Screen::default()
+            };
+            let mut library = Library::default();
+            let tab = *tab;
+            let mut harness = Harness::builder()
+                .with_size([900.0, 3000.0])
+                .with_accessibility_check(false)
+                .build_ui_state(
+                    |ui, (screen, state, library): &mut (Screen, AppState, Library)| {
+                        crate::theme::apply(ui.ctx(), crate::theme::Look::default());
+                        screen.tab_page(ui, state, tab, library);
+                    },
+                    (screen, state, std::mem::take(&mut library)),
+                );
+            harness.run_steps(4);
+            for (other, others) in &tabs {
+                for label in *others {
+                    let found = harness.query_all_by_label(label).count() > 0;
+                    assert_eq!(found, *other == tab, "{label} on {}", tab_name(tab));
+                }
+            }
+        }
+    }
+
+    fn tab_name(tab: Tab) -> &'static str {
+        TABS.iter().find(|t| t.0 == tab).map_or("?", |t| t.1)
+    }
 }

@@ -14,9 +14,9 @@ pub use profile::Screen as Page;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     General,
-    Branding,
     Network,
     Recording,
+    Devices,
     Advanced,
 }
 

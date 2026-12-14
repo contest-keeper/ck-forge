@@ -258,14 +258,7 @@ pub fn section_label_note(ui: &mut Ui, text: &str, note: &str) {
                 .font(font(Weight::Semibold, t.s.hint))
                 .color(t.c.muted),
         );
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.add_space(2.0);
-            ui.label(
-                egui::RichText::new(note)
-                    .font(font(Weight::Regular, t.s.hint))
-                    .color(t.c.muted),
-            );
-        });
+        info_icon(ui, note);
     });
 }
 
@@ -514,7 +507,6 @@ pub fn form_row_error<R>(
     control: impl FnOnce(&mut Ui, egui::Id) -> R,
 ) -> R {
     let t = tokens(ui.ctx());
-    let label_id = ui.next_auto_id().with("form-label");
     let width = ui.available_width();
     Frame::new()
         .inner_margin(egui::Margin::symmetric(12, 6))
@@ -529,7 +521,8 @@ pub fn form_row_error<R>(
                     |ui| {
                         ui.set_width(left);
                         ui.spacing_mut().item_spacing.y = 1.0;
-                        let galley = widgets::paragraph(
+                        // The label is the first widget, so the control can name itself by it.
+                        let shown = widgets::paragraph(
                             ui,
                             label,
                             Weight::Semibold,
@@ -537,7 +530,14 @@ pub fn form_row_error<R>(
                             t.c.text,
                             1.25,
                         );
-                        let _ = galley;
+                        if !hint.is_empty() && error.is_none() {
+                            // The hint is a tooltip on a small (i) after the label.
+                            let spot = Rect::from_center_size(
+                                pos2(shown.rect.right() + 11.0, shown.rect.top() + 8.0),
+                                vec2(14.0, 14.0),
+                            );
+                            ui.put(spot, |ui: &mut Ui| info_icon(ui, hint));
+                        }
                         if let Some(error) = error {
                             widgets::paragraph(
                                 ui,
@@ -547,18 +547,11 @@ pub fn form_row_error<R>(
                                 t.c.danger_text,
                                 1.25,
                             );
-                        } else if !hint.is_empty() {
-                            widgets::paragraph(
-                                ui,
-                                hint,
-                                Weight::Regular,
-                                t.s.hint,
-                                t.c.muted,
-                                1.25,
-                            );
                         }
+                        shown.id
                     },
                 );
+                let label_id = label_box.inner;
                 // The control sits in a box as high as the label: without a fixed box a layout
                 // that centres or right-aligns takes all the height there is.
                 let height = label_box.response.rect.height().max(t.s.input);
@@ -729,4 +722,25 @@ pub fn avatar(
         font(Weight::Bold, 10.0),
         if signed_in { t.c.panel } else { t.c.muted },
     );
+}
+
+/// A small (i) that shows `text` as a tooltip.
+pub fn info_icon(ui: &mut Ui, text: &str) -> Response {
+    let t = tokens(ui.ctx());
+    let (rect, response) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+    let ink = if response.hovered() {
+        t.c.accent
+    } else {
+        t.c.muted
+    };
+    ui.painter()
+        .circle_stroke(rect.center(), 6.0, Stroke::new(1.0, ink));
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        "i",
+        font(Weight::Semibold, 9.0),
+        ink,
+    );
+    response.on_hover_text(text)
 }
