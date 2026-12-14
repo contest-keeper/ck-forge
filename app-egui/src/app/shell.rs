@@ -139,7 +139,7 @@ impl Forge {
     }
 
     /// The last sub-step's Save: back to the page the editor came from, once the profile is saved.
-    fn save_and_leave_editor(&mut self, ctx: &egui::Context) {
+    pub(super) fn save_and_leave_editor(&mut self, ctx: &egui::Context) {
         match self.state.save_profile() {
             Ok(path) => {
                 self.contest.sync_hub(ctx, &mut self.state, path);
