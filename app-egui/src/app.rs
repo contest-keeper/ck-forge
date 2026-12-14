@@ -193,8 +193,16 @@ impl Forge {
     /// Whether a step of "Make a stick" is really done. Both sidebars use this one rule.
     fn step_done(&self, at: usize) -> bool {
         match at {
+            // Not while the profile has edits that are not saved or has problems: it is not complete.
             PROFILE => {
-                self.state.profile_path.is_some() && !self.state.pick.contest.name.trim().is_empty()
+                self.state.profile_path.is_some()
+                    && !self.state.pick.contest.name.trim().is_empty()
+                    && !self.state.is_unsaved()
+                    && self
+                        .state
+                        .profile
+                        .as_ref()
+                        .is_some_and(|profile| profile.problems().is_empty())
             }
             MAKE => self.make.image_ready(&self.state),
             STICKS => self.make.chosen_sticks() > 0,
@@ -708,6 +716,13 @@ mod tests {
         assert_eq!(done(&forge), [false; 4]);
         // The profile counts once it is saved and a contest is chosen.
         forge.state.pick.contest.name = "RCPC".to_owned();
+        assert!(!forge.step_done(PROFILE));
+        forge.state.save_profile().expect("saved");
+        assert!(forge.step_done(PROFILE));
+        // An edit that is not saved yet takes the check away until the profile is saved again.
+        if let Some(profile) = &mut forge.state.profile {
+            "Edited".clone_into(&mut profile.name);
+        }
         assert!(!forge.step_done(PROFILE));
         forge.state.save_profile().expect("saved");
         assert!(forge.step_done(PROFILE));
