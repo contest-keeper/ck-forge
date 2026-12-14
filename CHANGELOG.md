@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.9.0](https://github.com/contest-keeper/ck-forge/compare/v0.8.0...v0.9.0) (2026-12-14)
+
+
+### Features
+
+* add a file from this computer to the Hub library ([#283](https://github.com/contest-keeper/ck-forge/issues/283)) ([dd1ab57](https://github.com/contest-keeper/ck-forge/commit/dd1ab5790baafc502c8db450f0c8707fbfc6b4d6))
+* align library pages and dialogs with the new design ([#280](https://github.com/contest-keeper/ck-forge/issues/280)) ([ae45b03](https://github.com/contest-keeper/ck-forge/commit/ae45b0369d031ab5ca3e8831e6696b5bd5ccde58))
+* choose the contest first and show downloads and documents in the steps ([#270](https://github.com/contest-keeper/ck-forge/issues/270)) ([17fcbb4](https://github.com/contest-keeper/ck-forge/commit/17fcbb4344c8ff07a4c4346a35553167fd619242))
+* choose the contest language and tag bookmarks ([#276](https://github.com/contest-keeper/ck-forge/issues/276)) ([15b0c4f](https://github.com/contest-keeper/ck-forge/commit/15b0c4f386839b1a8d7f154af9cca76b454beec1))
+* choose the contest, team and site when writing sticks ([#267](https://github.com/contest-keeper/ck-forge/issues/267)) ([d827c1e](https://github.com/contest-keeper/ck-forge/commit/d827c1e3b2a3f4d5e2c3782dc2075c29e3c559c7))
+* choose the organization when an account has several ([#273](https://github.com/contest-keeper/ck-forge/issues/273)) ([9ed9825](https://github.com/contest-keeper/ck-forge/commit/9ed9825c9d664fc494dd738717bdcbd01336423a))
+* draw the window controls in the app on Windows and macOS ([#282](https://github.com/contest-keeper/ck-forge/issues/282)) ([023f32a](https://github.com/contest-keeper/ck-forge/commit/023f32aa870f2a391f87ffc4a4f78d2aabb6d573))
+* drop the team and site card from the sticks step ([#278](https://github.com/contest-keeper/ck-forge/issues/278)) ([d6b1153](https://github.com/contest-keeper/ck-forge/commit/d6b11534a70da8f0d99beef58710e85f9a8d4e8c))
+* edit the profile step by step ([#272](https://github.com/contest-keeper/ck-forge/issues/272)) ([b07e82a](https://github.com/contest-keeper/ck-forge/commit/b07e82ae11bc20e99068a4aa4ca2962647e7791f))
+* redesign settings page with About and refine the sidebar cards ([#279](https://github.com/contest-keeper/ck-forge/issues/279)) ([e2cf851](https://github.com/contest-keeper/ck-forge/commit/e2cf85196ff353f00f8726ffed0e5c6948918b1a))
+* redesign the profile editor with six tabs and bounded lists ([#281](https://github.com/contest-keeper/ck-forge/issues/281)) ([7918085](https://github.com/contest-keeper/ck-forge/commit/791808591ad627c831b4e5195e9cf1e2dda4411c))
+* regroup the profile tabs and show hints as tooltips ([#269](https://github.com/contest-keeper/ck-forge/issues/269)) ([faa0f1a](https://github.com/contest-keeper/ck-forge/commit/faa0f1a1a4af860cd0d1e073ad5ed059e218533e))
+
+
+### Bug Fixes
+
+* check step 1 only when the profile is complete ([#277](https://github.com/contest-keeper/ck-forge/issues/277)) ([3e4e2a5](https://github.com/contest-keeper/ck-forge/commit/3e4e2a56427887bf772aac7f0989026beb01cfb4))
+* save, delete and fetch profiles in the chosen organization ([#275](https://github.com/contest-keeper/ck-forge/issues/275)) ([d114d66](https://github.com/contest-keeper/ck-forge/commit/d114d66d438be4f48c3680f694baf3ad3d178c43))
+* stop the images shot asking the Hub without a session ([#274](https://github.com/contest-keeper/ck-forge/issues/274)) ([c56f878](https://github.com/contest-keeper/ck-forge/commit/c56f8781d161a1cc1bf9b00ef92efe7636d0ddb7))
+
 ## [0.8.0](https://github.com/contest-keeper/ck-forge/compare/v0.7.1...v0.8.0) (2026-12-13)
 
 
