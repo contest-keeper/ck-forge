@@ -336,7 +336,7 @@ impl Screen {
                     chosen = Some(path.to_path_buf());
                 }
             }
-            for (at, image) in hub.iter().take(shown).enumerate() {
+            for image in hub.iter().take(shown) {
                 if !first {
                     kit::row_line(ui);
                 }
@@ -347,7 +347,7 @@ impl Screen {
                 let sub = match progress {
                     Some((step, _)) => step.to_owned(),
                     None => format!(
-                        "Debian \u{b7} {} \u{b7} {} \u{b7} on the Hub",
+                        "{} \u{b7} {} \u{b7} on the Hub",
                         image.profile,
                         format::bytes(image.size)
                     ),
@@ -372,7 +372,7 @@ impl Screen {
                             }
                         });
                     }
-                    if at == 0 {
+                    if image.latest {
                         widgets::pill(ui, Tone::Info, "Recommended");
                     }
                 });

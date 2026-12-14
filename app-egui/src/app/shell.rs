@@ -138,6 +138,17 @@ impl Forge {
         }
     }
 
+    /// The last sub-step's Save: back to the page the editor came from, once the profile is saved.
+    pub(super) fn save_and_leave_editor(&mut self, ctx: &egui::Context) {
+        match self.state.save_profile() {
+            Ok(path) => {
+                self.contest.sync_hub(ctx, &mut self.state, path);
+                self.go(self.edit_from, ctx);
+            }
+            Err(why) => self.leave_failure = why,
+        }
+    }
+
     pub(super) fn open_editor(&mut self, ctx: &egui::Context) {
         if self.step != EDIT {
             self.edit_from = self.step;
@@ -585,12 +596,17 @@ impl Forge {
                 ui.horizontal(|ui| {
                     let editing = self.step == EDIT;
                     if self.step > PROFILE && Btn::new("Back").show(ui).clicked() {
-                        let back = if editing {
-                            self.edit_from
+                        // Editing steps through the sub-steps; the first one leaves the editor.
+                        if editing && let Some(prev) = self.tab.prev() {
+                            self.tab = prev;
                         } else {
-                            self.step - 1
-                        };
-                        self.go(back, ui.ctx());
+                            let back = if editing {
+                                self.edit_from
+                            } else {
+                                self.step - 1
+                            };
+                            self.go(back, ui.ctx());
+                        }
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         match self.step {
@@ -606,6 +622,18 @@ impl Forge {
                                 }
                             }
                             WRITE => {}
+                            EDIT => {
+                                let ready = self.state.profile.is_some();
+                                let last = self.tab.next().is_none();
+                                let label = if last { "Save" } else { "Next" };
+                                if Btn::new(label).primary().enabled(ready).show(ui).clicked() {
+                                    if let Some(next) = self.tab.next() {
+                                        self.tab = next;
+                                    } else {
+                                        self.save_and_leave_editor(ui.ctx());
+                                    }
+                                }
+                            }
                             _ => {
                                 let ready = self.state.profile.is_some();
                                 if Btn::new("Continue")
@@ -614,8 +642,7 @@ impl Forge {
                                     .show(ui)
                                     .clicked()
                                 {
-                                    let next = if editing { MAKE } else { self.step + 1 };
-                                    self.go(next, ui.ctx());
+                                    self.go(self.step + 1, ui.ctx());
                                 }
                             }
                         }

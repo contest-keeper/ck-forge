@@ -1,7 +1,7 @@
 //! The pages of the profile: the list to choose from, the editor with its tabs, and what a row's
 //! action does.
 
-use eframe::egui::{self, Align, Layout, Rect, Sense, Stroke, Ui, vec2};
+use eframe::egui::{self, Align, Layout, Sense, Stroke, Ui, vec2};
 
 use super::{Entry, PendingDiscard, RowAction, Screen, checked, is_open, merged, summary};
 use crate::contest::{Ask, Library, Tab, forms};
@@ -16,7 +16,6 @@ const SHOWN: usize = 4;
 /// The summary lines shown before "+n more".
 const SUMMARY: usize = 5;
 const SUMMARY_WIDTH: f32 = 250.0;
-const TABS_WIDTH: f32 = 190.0;
 
 const TABS: [(Tab, &str, Icon); 5] = [
     (Tab::General, "General", Icon::Document),
@@ -315,32 +314,17 @@ impl Screen {
         }
         self.follow(ui.ctx(), state);
         let mut ask = None;
-        let width = ui.available_width();
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = 16.0;
-            ui.allocate_ui_with_layout(vec2(TABS_WIDTH, 0.0), Layout::top_down(Align::Min), |ui| {
-                ui.set_width(TABS_WIDTH);
-                ui.spacing_mut().item_spacing.y = 1.0;
-                for (candidate, label, icon) in TABS {
-                    if tab_row(ui, icon, label, *tab == candidate).clicked() {
-                        *tab = candidate;
-                    }
+        // The sub-steps, numbered; the foot has Back and Next.
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for (at, (candidate, label, _)) in TABS.into_iter().enumerate() {
+                if step_chip(ui, at + 1, label, *tab == candidate).clicked() {
+                    *tab = candidate;
                 }
-                ui.add_space(20.0);
-                if tab_row(ui, Icon::Trash, "Delete profile\u{2026}", false).clicked() {
-                    self.confirm_delete = Some((
-                        state.profile_path.clone(),
-                        state.profile.as_ref().and_then(|p| p.hub_id.clone()),
-                    ));
-                }
-            });
-            let rest = width - TABS_WIDTH - 16.0;
-            ui.allocate_ui_with_layout(vec2(rest, 0.0), Layout::top_down(Align::Min), |ui| {
-                ui.set_width(rest);
-                ui.spacing_mut().item_spacing.y = tokens(ui.ctx()).s.gap;
-                self.tab_page(ui, state, *tab, library);
-            });
+            }
         });
+        ui.spacing_mut().item_spacing.y = tokens(ui.ctx()).s.gap;
+        self.tab_page(ui, state, *tab, library);
         if self.delete_question(ui.ctx(), state) {
             ask = Some(Ask::Leave);
         }
@@ -385,6 +369,17 @@ impl Screen {
                 if let Some(profile) = &state.profile {
                     let settings = profile.settings.clone();
                     forms::more(ui, &settings, HUB_URL, |ui| self.other_places(ui, state));
+                }
+                if Btn::new("Delete profile\u{2026}")
+                    .danger()
+                    .small()
+                    .show(ui)
+                    .clicked()
+                {
+                    self.confirm_delete = Some((
+                        state.profile_path.clone(),
+                        state.profile.as_ref().and_then(|p| p.hub_id.clone()),
+                    ));
                 }
             }
         }
@@ -513,35 +508,27 @@ fn link(ui: &mut Ui, text: &str) -> egui::Response {
 }
 
 /// One tab of the editor, painted like a sidebar row.
-fn tab_row(ui: &mut Ui, icon: Icon, label: &str, on: bool) -> egui::Response {
+/// One numbered sub-step of the editor.
+fn step_chip(ui: &mut Ui, number: usize, label: &str, on: bool) -> egui::Response {
     let t = tokens(ui.ctx());
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
+    let text = format!("{number}  {label}");
+    let galley = ui.painter().layout_no_wrap(
+        text,
+        font(Weight::Semibold, t.s.rem),
+        if on { t.c.selected_text } else { t.c.text },
+    );
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(galley.size().x + 24.0, 28.0), Sense::click());
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, label));
     if on {
         ui.painter().rect_filled(rect, t.s.radius, t.c.accent_soft);
     } else if response.hovered() {
         ui.painter().rect_filled(rect, t.s.radius, t.c.soft);
     }
-    let danger = label.starts_with("Delete");
-    let ink = if danger {
-        t.c.danger_text
-    } else if on {
-        t.c.selected_text
-    } else {
-        t.c.text
-    };
-    kit::paint_icon(
-        ui.painter(),
-        icon,
-        egui::pos2(rect.left() + 16.0, rect.center().y),
-        if on { t.c.accent } else { ink },
-    );
-    ui.painter().text(
-        egui::pos2(rect.left() + 32.0, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        label,
-        font(Weight::Semibold, t.s.rem),
-        ink,
+    ui.painter().galley(
+        egui::pos2(rect.left() + 12.0, rect.center().y - galley.size().y / 2.0),
+        galley,
+        t.c.text,
     );
     if response.has_focus() {
         ui.painter().rect_stroke(
@@ -551,7 +538,6 @@ fn tab_row(ui: &mut Ui, icon: Icon, label: &str, on: bool) -> egui::Response {
             egui::StrokeKind::Inside,
         );
     }
-    let _ = Rect::NOTHING;
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
