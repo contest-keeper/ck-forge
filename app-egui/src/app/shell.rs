@@ -540,16 +540,11 @@ impl Forge {
                     self.go(MAKE, &ctx);
                 }
                 let signed = self.state.hub_email.is_some();
-                match kit::icon_group(
-                    ui,
-                    &[
-                        (Icon::Plus, "New profile", true),
-                        (Icon::Refresh, "Refresh from the Hub", signed),
-                    ],
-                ) {
-                    Some(0) => self.new_profile(&ctx),
-                    Some(1) => self.contest.refresh_hub(&ctx),
-                    _ => {}
+                if kit::icon_group(ui, &[(Icon::Plus, "New profile", true)]) == Some(0) {
+                    self.new_profile(&ctx);
+                }
+                if refresh_button(ui, "Refresh", "Refresh from the Hub", signed) {
+                    self.contest.refresh_hub(&ctx);
                 }
             }
             EDIT => self.contest.editor_tools(ui, &mut self.state),
@@ -559,22 +554,19 @@ impl Forge {
                 let items = [
                     (Icon::Plus, "Build one here", true),
                     (Icon::Folder, "Use an image file from this computer", true),
-                    (Icon::Refresh, "Check the Hub for images", signed),
                 ];
                 match kit::icon_group(ui, &items) {
                     Some(0) => self.make.open_build(),
                     Some(1) => self.make.pick_image_file(&ctx),
-                    Some(2) => self.make.refresh_images(&ctx),
                     _ => {}
+                }
+                if refresh_button(ui, "Check the Hub", "Check the Hub for images", signed) {
+                    self.make.refresh_images(&ctx);
                 }
             }
             FILES => {
-                let items = [(
-                    Icon::Refresh,
-                    "Refresh from the Hub",
-                    self.state.hub_email.is_some(),
-                )];
-                if kit::icon_group(ui, &items) == Some(0) {
+                let signed = self.state.hub_email.is_some();
+                if refresh_button(ui, "Refresh", "Refresh from the Hub", signed) {
                     self.files.refresh(&ctx);
                 }
             }
@@ -904,4 +896,14 @@ impl Forge {
             ui.data_mut(|d| d.insert_temp(asking, ask));
         });
     }
+}
+
+/// A small text button for the title bar that asks the Hub again. Off when signed out.
+fn refresh_button(ui: &mut Ui, text: &str, tip: &str, signed: bool) -> bool {
+    Btn::new(text)
+        .small()
+        .enabled(signed)
+        .show(ui)
+        .on_hover_text(tip)
+        .clicked()
 }
