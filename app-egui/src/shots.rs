@@ -138,9 +138,6 @@ pub fn signed_in(forge: &mut Forge, contest: &str) {
     let email = "admin@example.org";
     forge.hub.state = crate::side::hub_sign_in::State::SignedIn(email.to_owned());
     forge.state.hub_email = Some(email.to_owned());
-    if let Some(profile) = &mut forge.state.profile {
-        contest.clone_into(&mut profile.settings.contest.name);
-    }
     forge
         .files
         .sample(email, contest, sample_docs(), &["start", "cpp", "rules"]);
@@ -155,12 +152,13 @@ pub fn signed_in(forge: &mut Forge, contest: &str) {
         starts_at: None,
         ends_at: None,
         notice_language: None,
+        default_profile_id: None,
     };
-    forge.contest.sample_hub(email, vec![finals]);
-    if let Some(profile) = &mut forge.state.profile {
-        profile.settings.contest.platform = ck_protocol::Platform::Codeforces;
-        profile.settings.contest.contest_id = "1985".to_owned();
+    if !contest.is_empty() {
+        forge.state.pick.contest =
+            ck_admin_core::ContestChoice::from_hub(&finals).expect("contest");
     }
+    forge.contest.sample_hub(email, vec![finals]);
 }
 
 /// The pages of the redesign, one picture each: `CK_SHOTS_DIR=<folder> cargo test shots_of_the_pages -- --ignored`
@@ -172,14 +170,13 @@ fn shots_of_the_pages() {
     };
     use crate::contest::Tab;
     let data = tempfile::tempdir().expect("folder");
-    for (name, site) in [
-        ("ONI 2026 \u{b7} Finals", "Hall A"),
-        ("ONI 2026 \u{b7} Qualifier", "Hall B"),
-        ("Regional 2026", "Hall C"),
+    for name in [
+        "ONI 2026 \u{b7} Finals",
+        "ONI 2026 \u{b7} Qualifier",
+        "Regional 2026",
     ] {
         let mut profile = ck_admin_core::Profile::template();
         name.clone_into(&mut profile.name);
-        site.clone_into(&mut profile.settings.site);
         crate::folder::save_in(data.path(), &profile, None).expect("save");
     }
     let pages = [

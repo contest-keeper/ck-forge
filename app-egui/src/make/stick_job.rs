@@ -60,6 +60,8 @@ pub struct Request {
     pub allow_virtual: bool,
     /// The admin accepted a stick without contest documents when the Hub has no list for the contest.
     pub allow_no_docs: bool,
+    /// The contest, team and site every stick of this write gets on top of the profile.
+    pub pick: crate::state::WritePick,
 }
 
 /// A stick the job made: what the Hub is told about it once its write is finished.
@@ -403,6 +405,12 @@ fn each_image(
         }
         if snapshot.is_none() {
             let profile = Profile::load(&request.profile).map_err(|e| e.to_string())?;
+            // The chosen contest wins over any a profile saved before the split still holds.
+            let profile = profile.for_contest(
+                &request.pick.contest,
+                &request.pick.team,
+                &request.pick.site,
+            );
             step(&format!(
                 "image: profile {} loaded",
                 request.profile.display()
@@ -1345,6 +1353,7 @@ mod tests {
             to_file: None,
             allow_virtual: true,
             allow_no_docs: false,
+            pick: crate::state::WritePick::default(),
         };
         let arguments = elevated_arguments(
             &[PathBuf::from("a.img"), PathBuf::from("b.img")],
@@ -1474,6 +1483,7 @@ mod tests {
             to_file: None,
             allow_virtual: false,
             allow_no_docs: false,
+            pick: crate::state::WritePick::default(),
         };
         let mut seen = Vec::new();
         let images = each_image(
@@ -1509,6 +1519,7 @@ mod tests {
             to_file: None,
             allow_virtual: false,
             allow_no_docs: false,
+            pick: crate::state::WritePick::default(),
         };
         let mut recipients = Vec::new();
         each_image(
@@ -1537,6 +1548,7 @@ mod tests {
             to_file: None,
             allow_virtual: false,
             allow_no_docs: false,
+            pick: crate::state::WritePick::default(),
         };
         let cancel = AtomicBool::new(true);
         let work = tempfile::tempdir().expect("folder");
@@ -1561,6 +1573,7 @@ mod tests {
             to_file: None,
             allow_virtual: false,
             allow_no_docs: false,
+            pick: crate::state::WritePick::default(),
         };
         let work = tempfile::tempdir().expect("folder");
         let result = make_and_write(

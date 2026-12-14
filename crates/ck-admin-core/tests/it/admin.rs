@@ -558,3 +558,126 @@ fn a_new_profile_has_the_network_fallback_on_after_two_minutes() {
     assert!(policy.enabled);
     assert_eq!(policy.after_s, 120);
 }
+
+#[test]
+fn a_stick_takes_the_contest_from_the_choice_team_and_site_from_the_page_and_the_rest_from_the_profile()
+ {
+    let mut profile = Profile::template();
+    profile.settings.recording.mode = ck_protocol::RecordingMode::Snapshots;
+    let choice = ck_admin_core::ContestChoice {
+        name: "Finals".to_owned(),
+        platform: Some(Platform::Codeforces),
+        contest_id: "1985".to_owned(),
+        admin_password_hash: Some("$6$hash".to_owned()),
+        notice_language: Some("ro".to_owned()),
+        ..Default::default()
+    };
+    let built = profile
+        .for_contest(&choice, " Alpha ", "Room 2")
+        .stick_settings();
+    assert_eq!(built.contest.name, "Finals");
+    assert_eq!(built.contest.platform, Platform::Codeforces);
+    assert_eq!(built.contest.contest_id, "1985");
+    assert_eq!(
+        (built.team.as_str(), built.site.as_str()),
+        ("Alpha", "Room 2")
+    );
+    assert_eq!(built.admin_password_hash.as_deref(), Some("$6$hash"));
+    assert_eq!(built.notice_language.as_deref(), Some("ro"));
+    assert_eq!(built.recording.mode, ck_protocol::RecordingMode::Snapshots);
+    assert_eq!(
+        built.branding.bookmarks[0].url,
+        "https://codeforces.com/contest/1985"
+    );
+    assert!(
+        built
+            .network
+            .allowed_domains
+            .contains(&".codeforces.com".to_owned())
+    );
+    assert!(
+        built
+            .network
+            .allowed_domains
+            .contains(&".cppreference.com".to_owned())
+    );
+    // The profile itself is untouched.
+    assert_eq!(profile.settings.contest.name, "");
+}
+
+#[test]
+fn an_older_profile_with_a_contest_loads_and_the_chosen_contest_wins() {
+    let dir = TempDir::new().expect("temp dir");
+    let path = dir.path().join("old.json");
+    let mut old = Profile::template();
+    old.name = "Old".to_owned();
+    choose(&mut old, Platform::Codeforces, "2042");
+    old.settings.contest.name = "Spring".to_owned();
+    old.settings.team = "Old team".to_owned();
+    old.settings.site = "Old site".to_owned();
+    old.save(&path).expect("save");
+
+    let loaded = Profile::load(&path).expect("an older profile still loads");
+    assert_eq!(loaded.settings.contest.name, "Spring");
+    let choice = ck_admin_core::ContestChoice::typed("Autumn", Platform::Vjudge, "871412");
+    let built = loaded.for_contest(&choice, "", "").stick_settings();
+    assert_eq!(built.contest.name, "Autumn");
+    assert_eq!(built.contest.contest_id, "871412");
+    assert_eq!(
+        built.team, "default team",
+        "the old team is not carried over"
+    );
+    assert_eq!(built.site, "default site");
+    let urls: Vec<&str> = built
+        .branding
+        .bookmarks
+        .iter()
+        .map(|b| b.url.as_str())
+        .collect();
+    assert!(urls.contains(&"https://vjudge.net/contest/871412"));
+    assert!(
+        !urls.contains(&"https://codeforces.com/contest/2042"),
+        "{urls:?}"
+    );
+
+    // Dropped when the profile is next saved from the window.
+    let mut dropped = loaded;
+    dropped.without_contest();
+    assert!(dropped.settings.contest.name.is_empty() && dropped.settings.team.is_empty());
+    assert!(
+        !dropped
+            .settings
+            .branding
+            .bookmarks
+            .iter()
+            .any(|b| b.url.contains("codeforces.com"))
+    );
+    assert_eq!(dropped.settings.branding.home_page, None);
+    assert_eq!(dropped.problems(), []);
+}
+
+#[test]
+fn a_contest_typed_while_signed_out_is_trimmed_and_needs_no_hub_values() {
+    let choice = ck_admin_core::ContestChoice::typed("  Cup ", Platform::Other, " ");
+    let built = Profile::template()
+        .for_contest(&choice, "", "")
+        .stick_settings();
+    assert_eq!(built.contest.name, "Cup");
+    assert_eq!(built.contest.platform, Platform::Other);
+    assert_eq!(built.contest.contest_id, "");
+    assert_eq!(built.admin_password_hash, None);
+    assert_eq!(
+        built.branding.bookmarks.len(),
+        1,
+        "no judge page without a round"
+    );
+}
+
+#[test]
+fn a_new_profile_starts_with_the_default_allowed_sites() {
+    // The image's own list is empty; what a new profile shows is the C++ reference, as its bookmark needs.
+    assert_eq!(
+        Profile::template().settings.network.allowed_domains,
+        [".cppreference.com"]
+    );
+}

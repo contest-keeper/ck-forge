@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use ck_protocol::{
-    Bookmark, FallbackPolicy, Platform, RecordingMode, Settings, UploadMode, WifiPassword,
+    Bookmark, Contest, FallbackPolicy, Platform, RecordingMode, Settings, UploadMode, WifiPassword,
 };
 use serde::{Deserialize, Serialize};
 use time::format_description::well_known::Rfc3339;
@@ -218,6 +218,58 @@ impl ContestBookmark {
     }
 }
 
+/// The contest a write is for: what a stick gets from the contest and not from the profile.
+/// It comes from the Hub's list, or is typed when the admin is signed out.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ContestChoice {
+    pub name: String,
+    pub platform: Option<Platform>,
+    pub contest_id: String,
+    pub window: Option<ck_protocol::ContestWindow>,
+    pub notice_language: Option<String>,
+    /// The hash of the contest's `admin` password; none when the Hub sent none.
+    pub admin_password_hash: Option<String>,
+    /// The Hub id of the profile the contest starts from.
+    pub default_profile_id: Option<String>,
+}
+
+impl ContestChoice {
+    /// A contest of the Hub, with the judge and number of its first round.
+    pub fn from_hub(hub: &crate::HubContest) -> Result<Self, Error> {
+        let (platform, contest_id) = match hub.rounds.first() {
+            Some(round) if round.judge == "vjudge" => {
+                (Platform::Vjudge, round.round_id.to_string())
+            }
+            Some(round) => (Platform::Codeforces, round.round_id.to_string()),
+            None => (Platform::Other, String::new()),
+        };
+        Ok(Self {
+            name: hub.name.clone(),
+            platform: Some(platform),
+            contest_id,
+            window: hub.window(),
+            notice_language: hub.notice_language(),
+            admin_password_hash: hub
+                .admin_password
+                .as_ref()
+                .map(crate::HubSecret::hash)
+                .transpose()?,
+            default_profile_id: hub.default_profile_id.clone(),
+        })
+    }
+
+    /// A contest typed by hand, without the Hub.
+    #[must_use]
+    pub fn typed(name: &str, platform: Platform, contest_id: &str) -> Self {
+        Self {
+            name: name.trim().to_owned(),
+            platform: Some(platform),
+            contest_id: contest_id.trim().to_owned(),
+            ..Self::default()
+        }
+    }
+}
+
 /// The admin's settings for one contest, saved as a JSON file.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Profile {
@@ -271,6 +323,56 @@ impl Profile {
             contest_bookmark: ContestBookmark::default(),
             files: Vec::new(),
         }
+    }
+
+    /// The profile as one stick of `contest` gets it: the contest's name, judge, number, times,
+    /// language and password come from the contest, `team` and `site` from the sticks page, and
+    /// the rest stays the profile's. Whatever contest, team or site an older profile still holds
+    /// is overwritten, so the chosen contest always wins.
+    #[must_use]
+    pub fn for_contest(&self, contest: &ContestChoice, team: &str, site: &str) -> Self {
+        let mut profile = self.clone();
+        let (was_platform, was_id) = (
+            profile.settings.contest.platform,
+            profile.settings.contest.contest_id.clone(),
+        );
+        let settings = &mut profile.settings;
+        settings.contest.name.clone_from(&contest.name);
+        settings.contest.platform = contest.platform.unwrap_or(Platform::Other);
+        settings.contest.contest_id.clone_from(&contest.contest_id);
+        settings.contest_window = contest.window;
+        settings
+            .notice_language
+            .clone_from(&contest.notice_language);
+        settings
+            .admin_password_hash
+            .clone_from(&contest.admin_password_hash);
+        team.trim().clone_into(&mut settings.team);
+        site.trim().clone_into(&mut settings.site);
+        follow_contest(&mut profile, was_platform, &was_id);
+        profile
+    }
+
+    /// Drops what belongs to a contest or a stick, which an older profile may still hold: the
+    /// contest, team and site, and the contest's bookmark. A saved profile keeps none of them.
+    pub fn without_contest(&mut self) {
+        let settings = &mut self.settings;
+        if let Some(url) = self.contest_bookmark.managed.take() {
+            settings.branding.bookmarks.retain(|b| b.url != url);
+            if settings.branding.home_page.as_ref() == Some(&url) {
+                settings.branding.home_page = None;
+            }
+        }
+        self.contest_bookmark = ContestBookmark::default();
+        settings.contest = Contest {
+            platform: Platform::Other,
+            ..Contest::default()
+        };
+        settings.team.clear();
+        settings.site.clear();
+        settings.contest_window = None;
+        settings.notice_language = None;
+        settings.admin_password_hash = None;
     }
 
     pub fn credential_scope(&self) -> Result<Option<CredentialScope>, Error> {

@@ -187,27 +187,6 @@ pub(super) fn summary(profile: &Profile) -> Vec<(&'static str, String)> {
         .map(|b| b.title.as_str())
         .collect();
     vec![
-        ("Contest", or_dash(&s.contest.name)),
-        (
-            "Platform",
-            format!("{:?}", s.contest.platform).replace("Vjudge", "VJudge"),
-        ),
-        ("Contest ID", or_dash(&s.contest.contest_id)),
-        (
-            "Ends",
-            s.contest
-                .end
-                .map_or_else(|| "Not set".to_owned(), |end| end.to_string()),
-        ),
-        (
-            "Team",
-            if s.team.trim().is_empty() {
-                "Left to the stick".to_owned()
-            } else {
-                s.team.trim().to_owned()
-            },
-        ),
-        ("Site", or_dash(&s.site)),
         (
             "Wi-Fi",
             s.wifi
@@ -304,6 +283,11 @@ impl Screen {
             .hub
             .busy()
             .then(|| "Please wait until the Hub request has finished.".to_owned());
+    }
+
+    /// The contests of the Hub, once it has answered.
+    pub fn hub_contests(&self) -> Option<&[ck_admin_core::HubContest]> {
+        self.hub_contests.as_deref()
     }
 
     /// The Hub's answers as the pictures of the window show them, without asking it.
@@ -745,10 +729,12 @@ mod tests {
                 .find(|(l, _)| *l == label)
                 .map(|(_, v)| v.as_str())
         };
-        assert_eq!(get("Team"), Some("Left to the stick"));
-        assert_eq!(get("Site"), Some("\u{2014}"));
+        assert!(
+            ["Contest", "Platform", "Contest ID", "Team", "Site"]
+                .iter()
+                .all(|label| get(label).is_none())
+        );
         assert_eq!(get("Screen recording"), Some("Off"));
-        assert_eq!(get("Platform"), Some("Other"));
         assert_eq!(get("Wi-Fi"), Some("none"));
         assert_eq!(get("Other Wi-Fi networks"), Some("Blocked"));
         assert_eq!(get("Contestant sign-in"), Some("Not asked"));
