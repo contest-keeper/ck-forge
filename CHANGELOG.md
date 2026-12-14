@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.10.0](https://github.com/contest-keeper/ck-forge/compare/v0.9.0...v0.10.0) (2026-12-14)
+
+
+### Features
+
+* finish the redesign polish ([#285](https://github.com/contest-keeper/ck-forge/issues/285)) ([7741f67](https://github.com/contest-keeper/ck-forge/commit/7741f6792ca149455543f3bf8bf4afaf006e213a))
+
+
+### Bug Fixes
+
+* address forge UX and UI audit findings ([#287](https://github.com/contest-keeper/ck-forge/issues/287)) ([9f4ae9d](https://github.com/contest-keeper/ck-forge/commit/9f4ae9dc792e8b1f7e3b8013dec1f3c540d78607))
+
 ## [0.9.0](https://github.com/contest-keeper/ck-forge/compare/v0.8.0...v0.9.0) (2026-12-14)
 
 
