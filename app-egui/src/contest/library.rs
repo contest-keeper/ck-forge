@@ -92,9 +92,9 @@ fn ask_hub<T: Send + 'static>(
     });
 }
 
-/// The contest of the profile in the editor, when it has a name.
+/// The contest chosen for the next write, when it has a name.
 fn contest_of(state: &AppState) -> Option<String> {
-    let name = state.profile.as_ref()?.settings.contest.name.trim();
+    let name = state.pick.contest.name.trim();
     (!name.is_empty()).then(|| name.to_owned())
 }
 
@@ -354,7 +354,8 @@ impl Library {
         }
         if contest.is_none() {
             return Some(
-                "Choose a contest on the General tab. Files are picked for a contest.".to_owned(),
+                "Choose a contest on the Sticks to write page. Files are picked for a contest."
+                    .to_owned(),
             );
         }
         match &self.docs {

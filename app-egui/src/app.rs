@@ -441,7 +441,11 @@ impl Forge {
                                     self.after_pick(ask, ui.ctx());
                                 }
                                 MAKE | IMAGES => self.make.show_image(ui, &mut self.state),
-                                STICKS => self.make.show_sticks(ui, &mut self.state),
+                                STICKS => self.make.show_sticks(
+                                    ui,
+                                    &mut self.state,
+                                    self.contest.hub_contests(),
+                                ),
                                 WRITE => self.make.show_write(ui, &mut self.state),
                                 FILES => self.files.show(ui, &self.state),
                                 RETIRE => self.make.show_retire(ui, &self.state),

@@ -633,6 +633,9 @@ pub struct HubContest {
     /// The language the organiser chose for the notice and How-to. Left out for English.
     #[serde(default)]
     pub notice_language: Option<String>,
+    /// The Hub id of the profile the contest starts from, to suggest it when the contest is chosen.
+    #[serde(default)]
+    pub default_profile_id: Option<String>,
 }
 
 impl HubContest {

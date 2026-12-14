@@ -27,7 +27,7 @@ const TABS: [(Tab, &str, Icon); 5] = [
 ];
 
 /// The lines of the summary that come first, in this order; the rest follow under "+n more".
-const FIRST: [&str; 4] = ["Contest", "Wi-Fi", "Screen recording", "Allowed sites"];
+const FIRST: [&str; 3] = ["Wi-Fi", "Screen recording", "Allowed sites"];
 
 fn kept_text(entry: &Entry) -> &'static str {
     match (&entry.file, &entry.hub_id) {
@@ -140,6 +140,12 @@ impl Screen {
                     row.pick(Pick::Radio)
                 };
                 let (response, ()) = row.show(ui, |ui| {
+                    // The profile the contest chosen for the next write starts from.
+                    if entry.hub_id.is_some()
+                        && entry.hub_id == state.pick.contest.default_profile_id
+                    {
+                        widgets::pill(ui, Tone::Info, "Suggested");
+                    }
                     if !entry.default_for.is_empty() {
                         widgets::pill(ui, Tone::Info, "Default");
                     }
@@ -339,15 +345,7 @@ impl Screen {
             Tab::General => {
                 let stored = self.stored_text(state);
                 if let Some(profile) = &mut state.profile {
-                    forms::contest(
-                        ui,
-                        profile,
-                        state.profile_revision,
-                        self.hub_contests.as_deref(),
-                        // Signed in and the Hub is answering: the list is on its way.
-                        state.hub_email.is_some() && self.hub_contests.is_none() && self.hub.busy(),
-                        Some(&stored),
-                    );
+                    forms::general(ui, profile, Some(&stored));
                 }
             }
             Tab::Branding => self.desktop(ui, state),

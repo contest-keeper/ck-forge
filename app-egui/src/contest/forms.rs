@@ -3,10 +3,10 @@
 
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
-use ck_admin_core::{HostWifi, HubContest, Profile};
+use ck_admin_core::{HostWifi, Profile};
 use ck_protocol::{
-    Bookmark, Contest, FallbackPolicy, IdentityRequired, Platform, RecordingMode, Settings,
-    UploadMode, Wifi, WifiPassword,
+    Bookmark, FallbackPolicy, IdentityRequired, RecordingMode, Settings, UploadMode, Wifi,
+    WifiPassword,
 };
 use eframe::egui::{self, Align, Layout, Ui, vec2};
 
@@ -592,20 +592,9 @@ fn number_row(ui: &mut Ui, label: &str, hint: &str, held: String, apply: impl Fn
     });
 }
 
-/// The page "General": the profile, its contest, how its sticks are named and the contestant login.
-/// `stored` says where the profile is kept, when that is known.
-pub fn contest(
-    ui: &mut Ui,
-    profile: &mut Profile,
-    revision: u64,
-    hub: Option<&[HubContest]>,
-    loading: bool,
-    stored: Option<&str>,
-) {
-    let was = (
-        profile.settings.contest.platform,
-        profile.settings.contest.contest_id.clone(),
-    );
+/// The page "General": the profile and the contestant login. The contest, team and site are not
+/// here: they are chosen on the page "Sticks to write". `stored` says where the profile is kept.
+pub fn general(ui: &mut Ui, profile: &mut Profile, stored: Option<&str>) {
     titled(ui, "Profile", |ui| {
         text_row(
             ui,
@@ -618,91 +607,21 @@ pub fn contest(
             value_row(ui, "Stored", "", stored, true);
         }
     });
-    // Signed in with contests on the Hub: choose one, and its judge and number follow from it.
-    // A local contest the Hub does not list stays editable by hand, also while its name passes a
-    // Hub name on the way; clearing the name brings the list back. Kept until another profile is opened.
-    let manual_key = ui.make_persistent_id(("contest-manual", revision));
-    let mut manual = ui
-        .data(|data| data.get_temp::<bool>(manual_key))
-        .unwrap_or(false);
-    if profile.settings.contest.name.is_empty() {
-        manual = false;
-    } else if hub.is_some_and(|contests| is_local_only(contests, &profile.settings.contest)) {
-        manual = true;
-    }
-    ui.data_mut(|data| data.insert_temp(manual_key, manual));
-    let listed = hub.filter(|contests| !contests.is_empty() && !manual);
-    titled(ui, "Contest", |ui| {
-        if let Some(contests) = listed {
-            hub_contest_field(ui, &mut profile.settings, contests);
-            let contest = &profile.settings.contest;
-            kit::separator(ui);
-            let platform = format!("{:?}", contest.platform).replace("Vjudge", "VJudge");
-            value_row(ui, "Platform", "From the Hub: read-only.", &platform, true);
-            kit::separator(ui);
-            value_row(
-                ui,
-                "Contest ID",
-                "From the Hub: read-only.",
-                &contest.contest_id,
-                true,
-            );
-        } else if loading {
-            kit::form_row(ui, "Contest", "", |ui, _| {
-                widgets::skeleton(ui, &[(1.0, 24.0)]);
-            });
-        } else {
-            let hint = if hub.is_some() {
-                "There are no contests on the Hub yet. Please add one on the Contests page of the Hub."
-            } else {
-                "Sign in to the Hub to select one of its contests."
-            };
-            text_row(ui, "Contest", hint, &mut profile.settings.contest.name);
-            // Without the Hub the judge and the number are typed, as before.
-            kit::separator(ui);
-            platform_field(ui, &mut profile.settings.contest);
-            kit::separator(ui);
-            contest_id(ui, &mut profile.settings.contest);
-        }
-    });
-    // The contest's page joins the bookmarks and becomes the home page, for the admin to change.
-    ck_admin_core::follow_contest(profile, was.0, &was.1);
-    stick_naming(ui, &mut profile.settings);
+    computer_name(ui, &mut profile.settings);
     identity_card(ui, &mut profile.settings);
 }
 
-/// Team, site and the computer name of the sticks. An empty team or site goes back to the default
-/// once the box loses the keyboard.
-fn stick_naming(ui: &mut Ui, settings: &mut Settings) {
+/// The pattern of the computer name, with a preview made from the default team and site.
+fn computer_name(ui: &mut Ui, settings: &mut Settings) {
     let defaults = Settings::default();
     titled(ui, "Stick naming", |ui| {
-        for (label, hint, text, default) in [
-            (
-                "Team",
-                "{team} in the computer name. Empty: default team.",
-                &mut settings.team,
-                &defaults.team,
-            ),
-            (
-                "Site",
-                "{site} in the computer name. Empty: default site.",
-                &mut settings.site,
-                &defaults.site,
-            ),
-        ] {
-            let edited = text_row(ui, label, hint, text);
-            if !edited.has_focus() && text.trim().is_empty() {
-                text.clone_from(default);
-            }
-            kit::separator(ui);
-        }
         let preview = ck_protocol::render_computer_name(
             &settings.branding.computer_name_pattern,
-            &settings.team,
-            &settings.site,
+            &defaults.team,
+            &defaults.site,
             1,
         );
-        let hint = format!("Preview: {preview}");
+        let hint = format!("{{team}} and {{site}} come from the sticks page. Preview: {preview}");
         kit::form_row(ui, "Computer name", &hint, |ui, id| {
             Input::new(&mut settings.branding.computer_name_pattern)
                 .mono()
@@ -710,175 +629,6 @@ fn stick_naming(ui: &mut Ui, settings: &mut Settings) {
                 .show(ui)
                 .labelled_by(id)
         });
-    });
-}
-
-/// The contests of the Hub as a list to choose from. Choosing one sets the name, the judge and the
-/// contest number of the profile from the contest's first round, and the stick's admin password
-/// from the contest's password (as a hash).
-fn hub_contest_field(ui: &mut Ui, settings: &mut Settings, contests: &[HubContest]) {
-    let contest = &mut settings.contest;
-    // The name alone is not enough: a profile with the same name but another judge or number is
-    // not this contest until the admin chooses it, which sets the Hub's values.
-    let current = contests
-        .iter()
-        .position(|c| c.name == contest.name && round_matches(c, contest));
-    let mut chosen = current.unwrap_or(usize::MAX);
-    let mut options: Vec<(usize, &str)> = contests
-        .iter()
-        .enumerate()
-        .map(|(at, c)| (at, c.name.as_str()))
-        .collect();
-    if current.is_none() {
-        options.insert(0, (usize::MAX, "Choose a contest"));
-    }
-    let mut hint = current
-        .and_then(|at| contests[at].rounds.first())
-        .map(|round| format!("{}, contest {}.", judge_name(&round.judge), round.round_id));
-    if current.is_some_and(|at| contests[at].admin_password.is_some()) {
-        // Without this the organiser would not know the sticks have a password, or where it is.
-        let note = "Stick account: admin. Password: Hub contest page.";
-        hint = Some(hint.map_or_else(|| note.to_owned(), |text| format!("{text} {note}")));
-    }
-    kit::form_row(ui, "Contest", hint.as_deref().unwrap_or(""), |ui, id| {
-        narrow(ui, |ui| {
-            widgets::select(ui, "hub-contest", &mut chosen, &options).labelled_by(id);
-        });
-    });
-    if let Some(window) = current.and_then(|at| contests[at].window()) {
-        // The Hub's UTC window follows the Hub, so an extension reaches the next build. A Hub
-        // without times leaves the saved window alone.
-        if settings.contest_window != Some(window) {
-            settings.contest_window = Some(window);
-        }
-    }
-    if let Some(at) = current {
-        // Follows the Hub, also back to none: the stick then shows English first again.
-        settings.notice_language = contests[at].notice_language();
-    }
-    if let Some(at) = current
-        && settings.admin_password_hash.is_none()
-    {
-        // A profile saved before the contest had a password gets it once, without choosing again.
-        // A failure is retried in the next frame and shown, so it is not mistaken for "no password".
-        match hub_hash(&contests[at]) {
-            Ok(hash) => settings.admin_password_hash = hash,
-            Err(error) => {
-                widgets::hint(ui, &error.to_string());
-            }
-        }
-    }
-    if current != Some(chosen).filter(|at| *at != usize::MAX) && chosen != usize::MAX {
-        let picked = &contests[chosen];
-        // Only the hash is kept; a contest without a password leaves the account as the image has it.
-        // When hashing fails the choice is not taken, so the old settings stay together.
-        match hub_hash(picked) {
-            Ok(hash) => settings.admin_password_hash = hash,
-            Err(error) => {
-                widgets::hint(ui, &error.to_string());
-                return;
-            }
-        }
-        settings.contest_window = picked.window();
-        settings.notice_language = picked.notice_language();
-        let contest = &mut settings.contest;
-        contest.name.clone_from(&picked.name);
-        match picked.rounds.first() {
-            Some(round) if round.judge == "vjudge" => {
-                contest.platform = Platform::Vjudge;
-                contest.contest_id = round.round_id.to_string();
-            }
-            Some(round) => {
-                contest.platform = Platform::Codeforces;
-                contest.contest_id = round.round_id.to_string();
-            }
-            None => {
-                contest.platform = Platform::Other;
-                contest.contest_id.clear();
-            }
-        }
-    }
-}
-
-/// The hash of the contest's admin password, or `None` when the Hub sent none.
-fn hub_hash(hub: &HubContest) -> Result<Option<String>, ck_admin_core::Error> {
-    hub.admin_password
-        .as_ref()
-        .map(ck_admin_core::HubSecret::hash)
-        .transpose()
-}
-
-/// Whether the profile names a contest that is not on the Hub.
-fn is_local_only(contests: &[HubContest], contest: &Contest) -> bool {
-    !contest.name.is_empty()
-        && !contests
-            .iter()
-            .any(|c| c.name == contest.name && round_matches(c, contest))
-}
-
-/// Whether the profile already has the judge and number of the contest's first round.
-fn round_matches(hub: &HubContest, contest: &Contest) -> bool {
-    match hub.rounds.first() {
-        Some(round) => {
-            let platform = if round.judge == "vjudge" {
-                Platform::Vjudge
-            } else {
-                Platform::Codeforces
-            };
-            contest.platform == platform && contest.contest_id == round.round_id.to_string()
-        }
-        None => contest.platform == Platform::Other && contest.contest_id.is_empty(),
-    }
-}
-
-fn judge_name(judge: &str) -> &'static str {
-    if judge == "vjudge" {
-        "VJudge"
-    } else {
-        "Codeforces"
-    }
-}
-
-/// The judge the contest is on. A platform an older profile has is kept in the list.
-fn platform_field(ui: &mut Ui, contest: &mut Contest) {
-    let mut options = vec![
-        (Platform::Codeforces, "Codeforces"),
-        (Platform::Vjudge, "VJudge"),
-    ];
-    for (platform, name) in [(Platform::Kilonova, "Kilonova"), (Platform::Other, "Other")] {
-        if contest.platform == platform {
-            options.push((platform, name));
-        }
-    }
-    let hint = "Adds the platform as a bookmark and home page.";
-    kit::form_row(ui, "Platform", hint, |ui, id| {
-        narrow(ui, |ui| {
-            widgets::select(ui, "contest-platform", &mut contest.platform, &options)
-                .labelled_by(id);
-        });
-    });
-}
-
-fn contest_id(ui: &mut Ui, contest: &mut Contest) {
-    let id = contest.contest_id.trim();
-    // Codeforces and VJudge number their contests with digits only, and a wrong number gives a
-    // stick that opens a page that is not there.
-    let numbered = matches!(contest.platform, Platform::Codeforces | Platform::Vjudge);
-    let wrong = numbered && !id.chars().all(|c| c.is_ascii_digit());
-    let (site, name) = match contest.platform {
-        Platform::Vjudge => ("vjudge.net/contest/", "VJudge contest ID"),
-        _ => ("codeforces.com/contest/", "Codeforces contest ID"),
-    };
-    let error = wrong.then(|| {
-        format!("Please enter digits only, for example 1985. This is the number in {site}1985.")
-    });
-    let hint = format!("The number in {site}\u{2026}");
-    kit::form_row_error(ui, name, &hint, error.as_deref(), |ui, label| {
-        Input::new(&mut contest.contest_id)
-            .invalid(wrong)
-            .width(ui.available_width().min(FIELD))
-            .show(ui)
-            .labelled_by(label);
     });
 }
 
@@ -1460,28 +1210,6 @@ mod tests {
     }
 
     #[test]
-    fn a_contest_missing_from_the_hub_list_is_edited_by_hand() {
-        let hub = HubContest {
-            name: "Cup".to_owned(),
-            rounds: Vec::new(),
-            admin_password: None,
-            starts_at: None,
-            ends_at: None,
-            notice_language: None,
-        };
-        let mut contest = Contest::default();
-        assert!(!is_local_only(std::slice::from_ref(&hub), &contest));
-        contest.name = "Cup".to_owned();
-        contest.platform = Platform::Other;
-        assert!(!is_local_only(std::slice::from_ref(&hub), &contest));
-        // Same name, other number: not the Hub's contest, so the fields stay.
-        contest.contest_id = "5".to_owned();
-        assert!(is_local_only(std::slice::from_ref(&hub), &contest));
-        contest.name = "Local".to_owned();
-        assert!(is_local_only(&[hub], &contest));
-    }
-
-    #[test]
     fn the_sites_are_one_per_line_without_blanks() {
         assert_eq!(
             parse_domains(" codeforces.com \n\n  example.org\n"),
@@ -1696,30 +1424,5 @@ mod tests {
         assert!(!is_home(Some("https://a.example"), "https://b.example"));
         assert!(!is_home(Some(""), ""));
         assert!(!is_home(None, "https://a.example"));
-    }
-
-    #[test]
-    fn a_contest_with_the_same_name_but_another_judge_is_not_the_chosen_one() {
-        let hub = HubContest {
-            name: "Finals".to_owned(),
-            rounds: vec![ck_admin_core::HubRound {
-                judge: "vjudge".to_owned(),
-                round_id: 200,
-            }],
-            admin_password: None,
-            starts_at: None,
-            ends_at: None,
-            notice_language: None,
-        };
-        let mut contest = Contest {
-            name: "Finals".to_owned(),
-            platform: Platform::Codeforces,
-            contest_id: "100".to_owned(),
-            ..Contest::default()
-        };
-        assert!(!round_matches(&hub, &contest));
-        contest.platform = Platform::Vjudge;
-        contest.contest_id = "200".to_owned();
-        assert!(round_matches(&hub, &contest));
     }
 }

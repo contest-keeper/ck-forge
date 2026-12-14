@@ -88,6 +88,8 @@ pub struct Screen {
     pub(super) base: Option<PathBuf>,
     /// The saved profile the sticks get their settings from.
     pub(super) profile: Option<PathBuf>,
+    /// The contest, team and site every stick of the next write gets.
+    pick: crate::state::WritePick,
     /// The signed-in admin.
     pub(super) email: Option<String>,
     pub(super) support: Support,
@@ -150,6 +152,7 @@ impl Default for Screen {
             generation: 0,
             base: None,
             profile: None,
+            pick: crate::state::WritePick::default(),
             email: None,
             support: Support::default(),
             allow_virtual: false,
@@ -245,9 +248,11 @@ impl Screen {
         base: Option<&Path>,
         profile: Option<&Path>,
         email: Option<&str>,
+        pick: &crate::state::WritePick,
         ctx: &Context,
     ) {
         self.profile = profile.map(Path::to_owned);
+        self.pick.clone_from(pick);
         let mut ask = false;
         if self.base.as_deref() != base {
             // The disks were checked against the size of the old image.
@@ -442,7 +447,10 @@ impl Screen {
     }
 
     fn can_write(&self, locked: bool) -> bool {
+        // A stick belongs to a contest: its name, the Hub's documents and the machine numbers
+        // all follow it, so none is written before one is chosen.
         self.ready()
+            && !self.pick.contest.name.trim().is_empty()
             && !self.must_sign_in()
             && !self.enrolment_missing()
             && self.job.is_none()
@@ -510,6 +518,7 @@ impl Screen {
             to_file,
             allow_virtual: self.allow_virtual,
             allow_no_docs: self.allow_no_docs,
+            pick: self.pick.clone(),
         })
     }
 
@@ -1063,6 +1072,14 @@ pub(super) mod tests {
             size: 5_000_000_000,
             base: Some(PathBuf::from("base.img")),
             profile: Some(PathBuf::from("profile.json")),
+            pick: crate::state::WritePick {
+                contest: ck_admin_core::ContestChoice::typed(
+                    "Cup",
+                    ck_protocol::Platform::Other,
+                    "",
+                ),
+                ..crate::state::WritePick::default()
+            },
             email: Some("admin@example.org".to_owned()),
             support: Support {
                 enrolment: Some(true),
@@ -1092,6 +1109,17 @@ pub(super) mod tests {
         assert_eq!(asking.disks, tokens);
         assert_eq!(asking.before.len(), 1);
         assert!(screen.job.is_none());
+    }
+
+    #[test]
+    fn nothing_is_written_before_a_contest_is_chosen() {
+        let mut screen = two_chosen();
+        screen.understood = true;
+        assert!(screen.can_erase(false));
+        screen.pick.contest.name = "  ".to_owned();
+        assert!(!screen.can_erase(false));
+        screen.press(&Context::default());
+        assert!(screen.job.is_none() && screen.asking.is_none());
     }
 
     #[test]
@@ -1217,6 +1245,7 @@ pub(super) mod tests {
             base.as_deref(),
             profile.as_deref(),
             Some("b@example.org"),
+            &crate::state::WritePick::default(),
             &Context::default(),
         );
         assert!(matches!(screen.lookup, Lookup::Pending));

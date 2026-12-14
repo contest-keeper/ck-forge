@@ -3,6 +3,7 @@
 
 mod add_to_hub;
 mod apps_picker;
+pub mod contest_pick;
 pub mod format;
 pub mod images;
 mod progress;
@@ -68,6 +69,8 @@ impl Page {
         }
         if self.email != state.hub_email {
             self.email.clone_from(&state.hub_email);
+            // A contest chosen from one account's Hub is not another account's.
+            state.pick = crate::state::WritePick::default();
             self.sticks.forget();
             self.add.forget();
             self.images.forget_account();
@@ -76,6 +79,7 @@ impl Page {
             state.base_path(),
             state.profile_path.as_deref(),
             state.hub_email.as_deref(),
+            &state.pick,
             ctx,
         );
     }
@@ -93,11 +97,17 @@ impl Page {
     }
 
     /// The page "Sticks to write".
-    pub fn show_sticks(&mut self, ui: &mut Ui, state: &mut AppState) {
+    pub fn show_sticks(
+        &mut self,
+        ui: &mut Ui,
+        state: &mut AppState,
+        contests: Option<&[ck_admin_core::HubContest]>,
+    ) {
         Self::profile_note(ui, state);
         let locked = self.locked();
         self.follow(ui.ctx(), state);
         let dev = state.dev_tools();
+        contest_pick::show(ui, &mut state.pick, contests, !locked);
         self.write.sticks_ui(ui, locked, dev);
         self.write.dialog_ui(ui.ctx(), Self::profile_name(state));
     }
@@ -187,7 +197,7 @@ impl Page {
         let sticks = self.write.chosen.len();
         let items = [
             ("Profile", profile.name.clone()),
-            ("Contest", profile.settings.contest.name.clone()),
+            ("Contest", state.pick.contest.name.clone()),
             ("Base image", base),
             ("Wi-Fi", wifi),
             (

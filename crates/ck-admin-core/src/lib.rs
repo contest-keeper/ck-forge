@@ -61,7 +61,8 @@ pub use image::{
     show_image, stick_config_sha256, supports_enrolment,
 };
 pub use profile::{
-    ContestBookmark, Profile, StickKeyWindow, added_sites, contest_url, follow_contest, site_of,
+    ContestBookmark, ContestChoice, Profile, StickKeyWindow, added_sites, contest_url,
+    follow_contest, site_of,
 };
 pub use registry::{CredentialScope, Registry, RegistryEntry};
 pub use stick::local_now;

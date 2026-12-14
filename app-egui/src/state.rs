@@ -54,6 +54,8 @@ pub struct AppState {
     pub written: bool,
     /// The admin signed in to the Hub: sticks made now report to it.
     pub hub_email: Option<String>,
+    /// The contest, team and site chosen on the page "Sticks to write".
+    pub pick: WritePick,
     /// Something long is running (an import, a download or a write), so other buttons wait.
     pub busy: bool,
     /// Goes up when a wallpaper file is replaced; replacing keeps the name, so previews watch this.
@@ -90,7 +92,18 @@ const HEARTBEAT_S: u64 = 20;
 fn normalised(mut profile: Profile) -> Profile {
     profile.settings.api.heartbeat_s = HEARTBEAT_S;
     profile.stick_key_window = None;
+    // A profile has no contest, team or site; an older one that still holds them loses them here,
+    // and they leave the file when it is next saved. The sticks page chooses them for each write.
+    profile.without_contest();
     profile
+}
+
+/// What a write takes besides the profile: the contest and the team and site of the sticks.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WritePick {
+    pub contest: ck_admin_core::ContestChoice,
+    pub team: String,
+    pub site: String,
 }
 
 fn text_of(profile: &Profile) -> Option<String> {
@@ -115,6 +128,7 @@ impl AppState {
             images: remembered.images,
             written: false,
             hub_email: None,
+            pick: WritePick::default(),
             busy: false,
             wallpaper_revision: 0,
             look: Look {
@@ -346,6 +360,21 @@ mod tests {
         let profile = state.profile.as_ref().expect("profile");
         assert_eq!(profile.settings.api.heartbeat_s, 20);
         assert!(profile.stick_key_window.is_none());
+    }
+
+    #[test]
+    fn an_older_profile_loses_its_contest_team_and_site_when_it_is_saved_again() {
+        let data = tempfile::tempdir().expect("folder");
+        let mut state = AppState::load(Some(data.path().to_owned()));
+        let mut old = Profile::template();
+        "Cup".clone_into(&mut old.settings.contest.name);
+        "Alpha".clone_into(&mut old.settings.team);
+        "Hall".clone_into(&mut old.settings.site);
+        state.use_profile(old, None);
+        let path = state.save_profile().expect("saved");
+        let saved = Profile::load(&path).expect("loads");
+        assert_eq!(saved.settings.contest.name, "");
+        assert!(saved.settings.team.is_empty() && saved.settings.site.is_empty());
     }
 
     #[test]
