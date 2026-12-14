@@ -682,6 +682,23 @@ mod tests {
     }
 
     #[test]
+    fn the_editor_starts_at_the_first_sub_step_and_saves_back_to_where_it_came_from() {
+        let ctx = egui::Context::default();
+        for from in [PROFILE, PROFILES] {
+            let data = tempfile::tempdir().expect("folder");
+            let mut forge = Forge::sample();
+            forge.state = AppState::load(Some(data.path().to_owned()));
+            forge.go(from, &ctx);
+            forge.tab = contest::Tab::Advanced;
+            forge.open_editor(&ctx);
+            assert!(forge.step == EDIT && forge.tab == contest::Tab::General);
+            forge.save_and_leave_editor(&ctx);
+            assert_eq!(forge.step, from);
+            assert!(forge.state.profile_path.is_some());
+        }
+    }
+
+    #[test]
     fn a_step_is_checked_only_when_it_is_really_done() {
         let data = tempfile::tempdir().expect("folder");
         let mut forge = Forge::sample();
