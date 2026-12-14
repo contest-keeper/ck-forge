@@ -722,7 +722,7 @@ impl Screen {
 
 #[cfg(test)]
 impl Screen {
-    pub(super) fn sample_hub(&mut self, images: Vec<HubImage>) {
+    pub(crate) fn sample_hub(&mut self, images: Vec<HubImage>) {
         self.hub = Some(images);
     }
 

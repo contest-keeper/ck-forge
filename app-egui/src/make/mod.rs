@@ -19,12 +19,12 @@ use crate::widgets::{self, Tone};
 
 #[derive(Default)]
 pub struct Page {
-    images: images::Screen,
+    pub(crate) images: images::Screen,
     write: write::Screen,
     sticks: sticks::Screen,
     add: add_to_hub::Screen,
     /// The admin the old keys were listed for.
-    email: Option<String>,
+    pub(crate) email: Option<String>,
     /// The organization (slug) they were listed for.
     org: Option<String>,
 }

@@ -159,6 +159,15 @@ pub fn signed_in(forge: &mut Forge, contest: &str) {
             ck_admin_core::ContestChoice::from_hub(&finals).expect("contest");
     }
     forge.contest.sample_hub(email, vec![finals]);
+    // The pages ask the Hub for these when empty; the shots have no vault session, so that would
+    // print a "sign in" banner on a signed-in window.
+    let image = serde_json::from_str(
+        r#"{"id":"i1","name":"Keeper OS","version":"0.4.1","profile":"standard","size":3200000000,"filename":"k.img.zst","url":"","sha256":""}"#,
+    )
+    .expect("image");
+    forge.make.images.sample_hub(vec![image]);
+    // Else the page sees a new account, forgets the sample and asks the Hub again.
+    forge.make.email = Some(email.to_owned());
 }
 
 /// The pages of the redesign, one picture each: `CK_SHOTS_DIR=<folder> cargo test shots_of_the_pages -- --ignored`
