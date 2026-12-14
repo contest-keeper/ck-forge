@@ -9,10 +9,9 @@ use time::{OffsetDateTime, UtcOffset};
 
 use crate::error::Error;
 use crate::file::{read_json, write_json_atomically};
+use crate::language::{LANGUAGES, set_language};
 use crate::registry::CredentialScope;
 use crate::stick_files::ProfileFile;
-
-const DEFAULT_BOOKMARKS: [(&str, &str); 1] = [("C++ reference", "https://en.cppreference.com")];
 
 /// The sites of the default bookmarks. The judge is added when the admin picks the platform.
 const DEFAULT_ALLOWED_DOMAINS: [&str; 1] = [".cppreference.com"];
@@ -304,13 +303,7 @@ impl Profile {
             after_s: 120,
             resolvers: Vec::new(),
         });
-        settings.branding.bookmarks = DEFAULT_BOOKMARKS
-            .iter()
-            .map(|(title, url)| Bookmark {
-                title: (*title).to_owned(),
-                url: (*url).to_owned(),
-            })
-            .collect();
+        set_language(&mut settings, Some(LANGUAGES[0].code));
         settings.network.allowed_domains = DEFAULT_ALLOWED_DOMAINS
             .iter()
             .map(|domain| (*domain).to_owned())
