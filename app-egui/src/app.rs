@@ -6,6 +6,7 @@ use eframe::egui::{
     TextFormat, Ui, WidgetInfo, pos2, text::LayoutJob, vec2,
 };
 
+use crate::chrome;
 use crate::side::{hub_sign_in, settings, update_prompt};
 use crate::state::AppState;
 use crate::theme::{self, Tokens, Weight, font, tokens};
@@ -264,6 +265,18 @@ impl Forge {
         let t = tokens(&ctx);
         ui.painter().rect_filled(ui.max_rect(), 0.0, t.c.bg);
         let window = ui.available_rect_before_wrap();
+        if chrome::controls() == chrome::Controls::Strip {
+            chrome::strip(
+                ui,
+                &t,
+                if t.classic() {
+                    SIDEBAR
+                } else {
+                    shell::SIDEBAR_MODERN
+                },
+            );
+            chrome::edge_resize(&ctx);
+        }
         if t.classic() {
             self.sidebar(ui, &t);
         } else {
