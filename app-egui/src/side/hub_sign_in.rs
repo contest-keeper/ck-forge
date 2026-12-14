@@ -16,6 +16,7 @@ use eframe::egui::{
     text::LayoutJob, vec2,
 };
 
+use crate::kit;
 use crate::state::AppState;
 use crate::theme::{Tokens, Weight, font, tokens};
 use crate::widgets::{self, Btn};
@@ -122,6 +123,8 @@ pub struct Screen {
     current: Option<String>,
     /// The chooser is open: an account with several organizations has not picked one, or is switching.
     choosing: bool,
+    /// The row of the chooser that is selected, before Continue.
+    picked: Option<String>,
     /// Counts the sign-ins and sign-outs, so a lookup that answers late is known to be old.
     generation: u64,
     /// The saved session has not been checked with the Hub yet.
@@ -146,6 +149,7 @@ impl Screen {
             organizations: Vec::new(),
             current: None,
             choosing: false,
+            picked: None,
             generation: 0,
             check: false,
             restored: false,
@@ -430,11 +434,13 @@ impl Screen {
         }
     }
 
-    /// The list of organizations to pick from. It can be closed only when one is already in use.
+    /// The list of organizations to pick from. It can be closed only when one is already in use, and
+    /// Continue waits for a row to be chosen.
     fn organization_dialog(&mut self, ctx: &Context) {
-        let mut picked = None;
         let closable = self.current.is_some();
-        let ((), cancelled, closed, _) = widgets::dialog_parts(
+        let on = self.picked.clone().or_else(|| self.current.clone());
+        let mut clicked = None;
+        let ((), (cancelled, go), closed, _) = widgets::dialog_parts(
             ctx,
             "hub-organization",
             460.0,
@@ -446,29 +452,39 @@ impl Screen {
                     "This account belongs to several organizations. Forge works in one at a time.",
                 );
                 for found in &self.organizations {
-                    let on = self.current.as_deref() == Some(found.slug.as_str());
-                    let mut button = Btn::new(found.title()).full_width();
-                    if on {
-                        button = button.primary();
-                    }
-                    if button.show(ui).clicked() {
-                        picked = Some(found.slug.clone());
+                    let sub = if found.name.is_empty() { "" } else { &found.slug };
+                    let row = kit::ListRow::new(found.title(), sub)
+                        .pick(kit::Pick::Radio)
+                        .selected(on.as_deref() == Some(found.slug.as_str()));
+                    if row.show(ui, |_| {}).0.clicked() {
+                        clicked = Some(found.slug.clone());
                     }
                 }
             },
             |ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    closable && Btn::new("Cancel").show(ui).clicked()
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    let go = Btn::new("Continue")
+                        .primary()
+                        .enabled(on.is_some())
+                        .show(ui)
+                        .clicked();
+                    (closable && Btn::new("Cancel").show(ui).clicked(), go)
                 })
                 .inner
             },
             closable,
         );
-        let close = closed || cancelled;
-        if let Some(slug) = picked {
+        if clicked.is_some() {
+            self.picked = clicked;
+        }
+        if let (true, Some(slug)) = (go, on) {
             self.choose(&slug);
-        } else if close && self.current.is_some() {
+        } else if (closed || cancelled) && closable {
             self.choosing = false;
+        }
+        if !self.choosing {
+            self.picked = None;
         }
     }
 

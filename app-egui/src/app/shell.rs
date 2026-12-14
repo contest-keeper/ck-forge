@@ -754,15 +754,19 @@ impl Forge {
         kit::section_label(ui, "About");
         let waiting = self.update.waiting_version().is_some();
         kit::group(ui, |ui| {
-            let status = if waiting {
+            let status = if self.update.checking() {
+                "Checking\u{2026}"
+            } else if waiting {
                 "Update available"
             } else {
                 "Up to date"
             };
             let version = format!("Version {} \u{b7} {status}", crate::update::VERSION);
-            let icon = app_icon(ui.ctx());
-            settings_row_with(ui, t, icon.as_ref(), "Keeper Forge", &version, |ui| {
-                if Btn::new("Check for updates").small().show(ui).clicked() {
+            settings_row_with(ui, t, true, "Keeper Forge", &version, |ui| {
+                let button = Btn::new("Check for updates")
+                    .small()
+                    .enabled(!self.update.checking());
+                if button.show(ui).clicked() {
                     self.update.check_now(ui.ctx());
                 }
             });
@@ -800,13 +804,13 @@ impl Forge {
 
 /// A row of a settings group: the title with a muted line under it, the control at the right.
 fn settings_row(ui: &mut Ui, t: &Tokens, title: &str, sub: &str, control: impl FnOnce(&mut Ui)) {
-    settings_row_with(ui, t, None, title, sub, control);
+    settings_row_with(ui, t, false, title, sub, control);
 }
 
 fn settings_row_with(
     ui: &mut Ui,
     t: &Tokens,
-    icon: Option<&egui::TextureHandle>,
+    icon: bool,
     title: &str,
     sub: &str,
     control: impl FnOnce(&mut Ui),
@@ -814,10 +818,10 @@ fn settings_row_with(
     Frame::new()
         .inner_margin(Margin::symmetric(12, 8))
         .show(ui, |ui| {
-            ui.set_min_height(if icon.is_some() { 52.0 } else { 28.0 });
+            ui.set_min_height(if icon { 52.0 } else { 28.0 });
             ui.horizontal(|ui| {
-                if let Some(icon) = icon {
-                    ui.add(egui::Image::new((icon.id(), vec2(36.0, 36.0))));
+                if icon {
+                    widgets::forge_icon(ui, 36.0);
                 }
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
@@ -833,20 +837,6 @@ fn settings_row_with(
                 ui.with_layout(Layout::right_to_left(Align::Center), control);
             });
         });
-}
-
-/// The app icon as a texture, made once.
-fn app_icon(ctx: &egui::Context) -> Option<egui::TextureHandle> {
-    let id = egui::Id::unique("app-icon-texture");
-    if let Some(texture) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
-        return Some(texture);
-    }
-    let icon = crate::icon()?;
-    let size = [icon.width as usize, icon.height as usize];
-    let picture = egui::ColorImage::from_rgba_unmultiplied(size, &icon.rgba);
-    let texture = ctx.load_texture("app-icon", picture, egui::TextureOptions::LINEAR);
-    ctx.data_mut(|d| d.insert_temp(id, texture.clone()));
-    Some(texture)
 }
 
 impl Forge {
