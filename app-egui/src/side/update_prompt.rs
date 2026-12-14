@@ -134,6 +134,12 @@ impl Banner {
         }
     }
 
+    /// The Check for updates button: asks the feed now. A build that was put off is offered again.
+    pub fn check_now(&mut self, ctx: &Context) {
+        self.put_off = None;
+        self.check(ctx.clone());
+    }
+
     /// Whether a mandatory update is about to be on screen for the first time.
     pub fn appearing(&self) -> bool {
         !self.shown

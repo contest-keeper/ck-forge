@@ -253,6 +253,14 @@ impl Forge {
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
+                        let (rect, _) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::hover());
+                        ui.painter().circle_filled(rect.center(), 13.0, t.c.accent);
+                        kit::paint_icon(
+                            ui.painter(),
+                            Icon::Download,
+                            rect.center(),
+                            t.c.accent_text,
+                        );
                         ui.vertical(|ui| {
                             ui.spacing_mut().item_spacing.y = 0.0;
                             widgets::strong(ui, "Update available");
@@ -413,7 +421,7 @@ impl Forge {
                 if open {
                     Icon::ChevronDown
                 } else {
-                    Icon::ChevronRight
+                    Icon::ChevronUp
                 },
                 pos2(rect.right() - 12.0, rect.center().y),
                 t.c.muted,
@@ -668,38 +676,28 @@ impl Forge {
         kit::section_label(ui, "Hub account");
         let account = self.hub.account();
         kit::group(ui, |ui| {
-            kit::form_row(
-                ui,
-                &account.subtitle,
-                if account.signed_in {
-                    "Keeper Hub \u{b7} signed in"
-                } else {
-                    "Not signed in"
-                },
-                |ui, _| {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if account.signed_in {
-                            if Btn::new("Sign out").small().show(ui).clicked() {
-                                ui.data_mut(|d| {
-                                    d.insert_temp(egui::Id::unique("sign-out-ask"), true)
-                                });
-                            }
-                        } else if Btn::new("Sign in").small().show(ui).clicked() {
-                            self.hub.begin_sign_in(ui.ctx(), &self.state);
-                        }
-                    });
-                },
-            );
             if let (true, Some((_, name))) = (account.signed_in, self.state.hub_org.clone()) {
-                kit::separator(ui);
-                kit::form_row(ui, &name, "Organization", |ui, _| {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if account.can_switch && Btn::new("Switch").small().show(ui).clicked() {
-                            self.hub.switch_organization();
-                        }
-                    });
+                settings_row(ui, t, "Organization", &name, |ui| {
+                    if account.can_switch && Btn::new("Switch").small().show(ui).clicked() {
+                        self.hub.switch_organization();
+                    }
                 });
+                kit::separator(ui);
             }
+            let title = if account.signed_in {
+                format!("Signed in as {}", account.subtitle)
+            } else {
+                "Not signed in".to_owned()
+            };
+            settings_row(ui, t, &title, "", |ui| {
+                if !account.signed_in {
+                    if Btn::new("Sign in").small().show(ui).clicked() {
+                        self.hub.begin_sign_in(ui.ctx(), &self.state);
+                    }
+                } else if Btn::new("Sign out").small().danger().show(ui).clicked() {
+                    ui.data_mut(|d| d.insert_temp(egui::Id::unique("sign-out-ask"), true));
+                }
+            });
         });
         kit::section_label(ui, "Appearance");
         let look = self.state.look();
@@ -744,56 +742,102 @@ impl Forge {
                 }
             });
         });
-        kit::section_label(ui, "Updates");
-        let waiting = self.update.waiting_version().map(str::to_owned);
+        kit::section_label(ui, "About");
+        let waiting = self.update.waiting_version().is_some();
         kit::group(ui, |ui| {
-            let (title, hint) = match &waiting {
-                Some(version) => (
-                    format!("Keeper Forge {version} is available"),
-                    "Updated builds are checked for their signature.",
-                ),
-                None => (
-                    "Keeper Forge is up to date".to_owned(),
-                    "Forge looks for updates when it starts.",
-                ),
+            let status = if waiting {
+                "Update available"
+            } else {
+                "Up to date"
             };
-            kit::form_row(ui, &title, hint, |ui, _| {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if waiting.is_some()
-                        && Btn::new("Install\u{2026}")
-                            .primary()
-                            .small()
-                            .show(ui)
-                            .clicked()
-                    {
-                        self.update.reopen();
-                    }
-                });
+            let version = format!("Version {} \u{b7} {status}", crate::update::VERSION);
+            let icon = app_icon(ui.ctx());
+            settings_row_with(ui, t, icon.as_ref(), "Keeper Forge", &version, |ui| {
+                if Btn::new("Check for updates").small().show(ui).clicked() {
+                    self.update.check_now(ui.ctx());
+                }
             });
         });
         kit::section_label(ui, "More");
         kit::group(ui, |ui| {
-            let (title, hint) = ("Advanced", "Developer tools, Forge folder, log file");
-            let open = kit::form_row(ui, title, hint, |ui, _| {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    Btn::new("Open").small().show(ui).clicked()
-                })
-                .inner
-            });
-            if open {
+            let (rect, response) =
+                ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::click());
+            response.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Advanced"));
+            if response.hovered() {
+                ui.painter().rect_filled(rect, t.s.radius, t.c.soft);
+            }
+            ui.painter().text(
+                pos2(rect.left() + 12.0, rect.center().y),
+                Align2::LEFT_CENTER,
+                "Advanced",
+                font(Weight::Semibold, t.s.rem),
+                t.c.text,
+            );
+            kit::paint_icon(
+                ui.painter(),
+                Icon::ChevronRight,
+                pos2(rect.right() - 16.0, rect.center().y),
+                t.c.muted,
+            );
+            if response
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+            {
                 self.settings_advanced = true;
             }
-            kit::separator(ui);
-            let version = format!("Keeper Forge {}", crate::update::VERSION);
-            kit::form_row(
-                ui,
-                &version,
-                "Language: English (no other language yet).",
-                |_, _| {},
-            );
         });
-        let _ = t;
     }
+}
+
+/// A row of a settings group: the title with a muted line under it, the control at the right.
+fn settings_row(ui: &mut Ui, t: &Tokens, title: &str, sub: &str, control: impl FnOnce(&mut Ui)) {
+    settings_row_with(ui, t, None, title, sub, control);
+}
+
+fn settings_row_with(
+    ui: &mut Ui,
+    t: &Tokens,
+    icon: Option<&egui::TextureHandle>,
+    title: &str,
+    sub: &str,
+    control: impl FnOnce(&mut Ui),
+) {
+    Frame::new()
+        .inner_margin(Margin::symmetric(12, 8))
+        .show(ui, |ui| {
+            ui.set_min_height(if icon.is_some() { 52.0 } else { 28.0 });
+            ui.horizontal(|ui| {
+                if let Some(icon) = icon {
+                    ui.add(egui::Image::new((icon.id(), vec2(36.0, 36.0))));
+                }
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    widgets::strong(ui, title);
+                    if !sub.is_empty() {
+                        ui.label(
+                            egui::RichText::new(sub)
+                                .font(font(Weight::Regular, t.s.hint))
+                                .color(t.c.muted),
+                        );
+                    }
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), control);
+            });
+        });
+}
+
+/// The app icon as a texture, made once.
+fn app_icon(ctx: &egui::Context) -> Option<egui::TextureHandle> {
+    let id = egui::Id::unique("app-icon-texture");
+    if let Some(texture) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
+        return Some(texture);
+    }
+    let icon = crate::icon()?;
+    let size = [icon.width as usize, icon.height as usize];
+    let picture = egui::ColorImage::from_rgba_unmultiplied(size, &icon.rgba);
+    let texture = ctx.load_texture("app-icon", picture, egui::TextureOptions::LINEAR);
+    ctx.data_mut(|d| d.insert_temp(id, texture.clone()));
+    Some(texture)
 }
 
 impl Forge {
@@ -913,4 +957,27 @@ fn refresh_button(ui: &mut Ui, text: &str, tip: &str, signed: bool) -> bool {
         .show(ui)
         .on_hover_text(tip)
         .clicked()
+}
+
+#[cfg(test)]
+mod tests {
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable;
+
+    use super::*;
+
+    #[test]
+    fn about_shows_the_built_version_and_the_check_button() {
+        let mut forge = Forge::sample();
+        forge.step = SETTINGS;
+        let mut harness = Harness::builder()
+            .with_size([1100.0, 756.0])
+            .with_accessibility_check(false)
+            .build_ui(move |ui| forge.draw(ui));
+        harness.run_steps(4);
+        let version = format!("Version {} \u{b7} Up to date", crate::update::VERSION);
+        harness.get_by_label(&version);
+        harness.get_by_label("Check for updates");
+        harness.get_by_label("Advanced");
+    }
 }
