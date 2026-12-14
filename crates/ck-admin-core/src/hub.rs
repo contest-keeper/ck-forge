@@ -1052,11 +1052,11 @@ struct WallpaperName {
     name: String,
 }
 
-/// The profiles of the signed-in admin's organization.
+/// The profiles of the organization the admin works in (the chosen one when there are several).
 pub fn list_profiles(hub: &str, session: &HubSession) -> Result<Vec<ProfileSummary>, Error> {
     let base = checked_base(hub)?;
     let mut answer = agent()
-        .get(format!("{base}/api/v1/profiles"))
+        .get(session.org_url(base, "/profiles")?)
         .header(AUTHORIZATION, session.authorization()?)
         .call()
         .map_err(|e| unreachable_hub(base, &e))?;
@@ -1084,7 +1084,7 @@ pub(crate) fn request_profile(
     let base = checked_base(hub)?;
     let bearer = session.authorization()?;
     let mut answer = agent()
-        .get(format!("{base}/api/v1/profiles/{id}"))
+        .get(session.org_url(base, &format!("/profiles/{id}"))?)
         .header(AUTHORIZATION, bearer.clone())
         .call()
         .map_err(|e| unreachable_hub(base, &e))?;
@@ -1113,7 +1113,7 @@ pub(crate) fn request_profile(
     let wallpaper = match profile.wallpaper.filter(|_| with_wallpaper) {
         Some(WallpaperName { name }) => {
             let mut picture = agent()
-                .get(format!("{base}/api/v1/profiles/{id}/wallpaper"))
+                .get(session.org_url(base, &format!("/profiles/{id}/wallpaper"))?)
                 .header(AUTHORIZATION, bearer.clone())
                 .call()
                 .map_err(|e| unreachable_hub(base, &e))?;
@@ -1163,7 +1163,7 @@ pub fn upload_profile(
         settings["stick_key_window"] = json!(window);
     }
     let mut answer = agent()
-        .put(format!("{base}/api/v1/profiles/{id}"))
+        .put(session.org_url(base, &format!("/profiles/{id}"))?)
         .header(AUTHORIZATION, session.authorization()?)
         .send_json(json!({ "name": profile.name, "settings": settings, "wallpaper": wallpaper }))
         .map_err(|e| unreachable_hub(base, &e))?;
@@ -1175,7 +1175,7 @@ pub fn delete_profile(hub: &str, session: &HubSession, id: &str) -> Result<(), E
     check_profile_id(id)?;
     let base = checked_base(hub)?;
     let mut answer = agent()
-        .delete(format!("{base}/api/v1/profiles/{id}"))
+        .delete(session.org_url(base, &format!("/profiles/{id}"))?)
         .header(AUTHORIZATION, session.authorization()?)
         .call()
         .map_err(|e| unreachable_hub(base, &e))?;
@@ -1220,8 +1220,6 @@ fn check_profile_status(answer: &mut ureq::http::Response<ureq::Body>) -> Result
         }
         403 => "This account is not an administrator.".to_owned(),
         404 => "The Hub has no such profile.".to_owned(),
-        409 => "This account belongs to several organizations; profiles require exactly one."
-            .to_owned(),
         400 | 413 => format!("The Hub refused the profile: {text}"),
         code => format!("The Hub responded with {code}."),
     }))
