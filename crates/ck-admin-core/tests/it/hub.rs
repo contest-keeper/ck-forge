@@ -771,7 +771,7 @@ mod enrolment {
     // The password typed on the Network card goes to the Hub with the profile and nowhere else: the file stays free of it.
     #[test]
     fn a_wifi_password_goes_to_the_hub_with_the_profile_and_never_into_the_file() {
-        let (hub, requests) = fake_hub(vec![reply("200 OK", "", "{}")]);
+        let (hub, requests) = fake_hub(vec![me(), reply("200 OK", "", "{}")]);
         let folder = tempfile::tempdir().expect("folder");
         let path = folder.path().join("profile.json");
         let mut profile = ck_admin_core::Profile::template();
@@ -785,8 +785,8 @@ mod enrolment {
         ck_admin_core::save_hub_profile(&hub, &session(), &path, profile, Some(&password))
             .expect("saved");
         let requests = requests.join().expect("Hub requests");
-        assert!(requests[0].starts_with("PUT /api/v1/profiles/"));
-        assert!(requests[0].contains("correct horse battery"));
+        assert!(requests[1].starts_with("PUT /api/v1/orgs/acm/profiles/"));
+        assert!(requests[1].contains("correct horse battery"));
         let file = std::fs::read_to_string(&path).expect("file");
         assert!(!file.contains("correct horse battery"));
     }
@@ -1210,6 +1210,7 @@ mod profiles {
             "valid_from": "2026-11-19T08:00:00Z", "valid_until": "2026-11-19T13:00:00Z"
         });
         let mut replies = signed_in_replies();
+        replies.push(me());
         replies.push(reply(
             "200 OK",
             "",
@@ -1255,17 +1256,17 @@ mod profiles {
         });
         upload_profile(&hub, &session, "p1", &loaded).expect("upload");
         let seen = handle.join().expect("hub");
-        assert!(seen[2].starts_with("GET /api/v1/profiles "));
-        assert!(seen[5].starts_with("PUT /api/v1/profiles/p1"));
+        assert!(seen[3].starts_with("GET /api/v1/orgs/acm/profiles "));
+        assert!(seen[6].starts_with("PUT /api/v1/orgs/acm/profiles/p1"));
         assert!(
-            seen[5].contains("UE5HQllURVM="),
+            seen[6].contains("UE5HQllURVM="),
             "wallpaper goes as base64: {}",
-            seen[5]
+            seen[6]
         );
-        assert!(seen[5].contains("venue"), "the network name is shared");
-        assert!(seen[5].contains("2026-11-19T13:00:00Z"));
+        assert!(seen[6].contains("venue"), "the network name is shared");
+        assert!(seen[6].contains("2026-11-19T13:00:00Z"));
         assert!(
-            seen[5].contains("hunter2-hunter2"),
+            seen[6].contains("hunter2-hunter2"),
             "the Hub keeps the Wi-Fi password encrypted, so it is sent to this PC's Hub"
         );
         assert!(
@@ -1279,6 +1280,7 @@ mod profiles {
     fn a_look_at_a_profile_does_not_ask_for_its_wallpaper() {
         let settings = serde_json::to_value(&Profile::template().settings).expect("json");
         let mut replies = signed_in_replies();
+        replies.push(me());
         // No reply for a picture: asking for it would fail the request.
         replies.push(reply(
             "200 OK",
@@ -1307,6 +1309,7 @@ mod profiles {
         let dir = tempfile::TempDir::new().expect("dir");
 
         let mut replies = signed_in_replies();
+        replies.push(me());
         replies.push(profile_reply("w.png"));
         replies.push(reply("200 OK", "", "PNGBYTES"));
         replies.push(profile_reply("../w.png"));
@@ -1339,6 +1342,7 @@ mod profiles {
     fn a_saved_profile_that_cannot_be_read_is_not_replaced_by_the_hub_one() {
         let settings = serde_json::to_value(&Profile::template().settings).expect("json");
         let mut replies = signed_in_replies();
+        replies.push(me());
         replies.push(reply(
             "200 OK",
             "",
@@ -1399,6 +1403,7 @@ mod profiles {
     #[test]
     fn a_viewer_or_an_ended_session_gets_a_plain_answer() {
         let mut replies = signed_in_replies();
+        replies.push(me());
         replies.push(reply("403 Forbidden", "", "{}"));
         let (hub, _handle) = fake_hub(replies);
         let session = paired(&hub);
@@ -1412,6 +1417,7 @@ mod profiles {
     #[test]
     fn an_ended_session_is_a_typed_error_not_a_sentence_to_search() {
         let mut replies = signed_in_replies();
+        replies.push(me());
         replies.push(reply("401 Unauthorized", "", "{}"));
         let (hub, _handle) = fake_hub(replies);
         let session = paired(&hub);
