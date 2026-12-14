@@ -718,7 +718,10 @@ impl Screen {
         if !CAN_WRITE {
             Self::unsupported_ui(ui);
         } else if self.chosen.is_empty() {
-            widgets::hint(ui, "Please select at least one stick above.");
+            widgets::hint(
+                ui,
+                "Please select at least one stick on the Sticks to write step.",
+            );
         } else {
             self.summary_ui(ui, profile);
             self.danger_ui(ui, locked);
