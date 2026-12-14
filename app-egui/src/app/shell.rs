@@ -442,6 +442,7 @@ impl Forge {
         ui.data_mut(|d| d.insert_temp(open_id, open));
         self.sign_out_question(ui.ctx());
         self.hub.dialog(ui.ctx());
+        self.files.dialog(ui.ctx());
     }
 
     /// One stray press must not end the session: ask first.
@@ -590,6 +591,14 @@ impl Forge {
             }
             FILES => {
                 let signed = self.state.hub_email.is_some();
+                if Btn::new("Add from this computer\u{2026}")
+                    .primary()
+                    .enabled(signed)
+                    .show(ui)
+                    .clicked()
+                {
+                    self.files.add_from_computer();
+                }
                 if refresh_button(ui, "Refresh", "Refresh from the Hub", signed) {
                     self.files.refresh(&ctx);
                 }
