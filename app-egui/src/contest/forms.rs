@@ -15,7 +15,8 @@ use crate::theme::tokens;
 use crate::widgets::{self, Btn, Input};
 
 /// How wide a text box beside its label is.
-const FIELD: f32 = 220.0;
+/// Text inputs fill the value column of their row.
+const FIELD: f32 = f32::INFINITY;
 
 /// Text as it was typed, which is not always what the profile holds.
 #[derive(Default)]
@@ -634,16 +635,11 @@ fn computer_name(ui: &mut Ui, settings: &mut Settings) {
 
 /// The welcome text row of the desktop group.
 pub fn welcome_text(ui: &mut Ui, settings: &mut Settings) {
-    let t = tokens(ui.ctx());
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         ui.add_space(12.0);
         widgets::strong(ui, "Welcome text");
-        ui.label(
-            egui::RichText::new("Shown at login")
-                .font(crate::theme::font(crate::theme::Weight::Regular, t.s.hint))
-                .color(t.c.muted),
-        );
+        kit::info_icon(ui, "Shown at login");
     });
     ui.horizontal(|ui| {
         ui.add_space(12.0);
@@ -849,7 +845,7 @@ fn name_for_readers(ui: &Ui, response: &egui::Response, name: &str) {
         .accesskit_node_builder(response.id, |node| node.set_label(name));
 }
 
-/// The page "Network": Wi-Fi, the sites a stick may open, and the devices it blocks.
+/// The page "Network": Wi-Fi, the sites a stick may open, the bookmarks and the fallback.
 pub fn connectivity(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
     titled(ui, "Wi-Fi", |ui| {
         let hint = if cfg!(any(windows, target_os = "macos")) {
@@ -892,18 +888,12 @@ pub fn connectivity(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
     });
     host_wifi_note(ui, typed);
     allowed_sites(ui, settings, typed);
-    // What a stick gets on top of the list: the sites of the bookmarks, and the ones judges
-    // need for their anti-bot check. Shown so the admin sees the whole list.
-    let added = ck_admin_core::added_sites(settings);
-    if !added.is_empty() {
-        widgets::hint(
-            ui,
-            &format!(
-                "Also allowed, from the bookmarks and for judges' anti-bot checks: {}",
-                added.join("   ")
-            ),
-        );
-    }
+    bookmarks(ui, settings);
+    titled(ui, "Fallback", |ui| network_fallback(ui, settings));
+}
+
+/// The page "Devices": what a stick blocks.
+pub fn devices(ui: &mut Ui, settings: &mut Settings) {
     titled(ui, "Devices", |ui| {
         switch_row(ui, "Block Bluetooth", "", &mut settings.block_bluetooth);
         kit::separator(ui);
@@ -914,16 +904,17 @@ pub fn connectivity(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
             &mut settings.block_usb_storage,
         );
     });
-    titled(ui, "Fallback", |ui| network_fallback(ui, settings));
 }
 
 /// The group "Allowed sites": one per line, and a box to add one from a pasted address.
 fn allowed_sites(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
-    kit::section_label_note(
-        ui,
-        "Allowed sites",
-        ".example.org also lets subdomains through",
-    );
+    // A stick also gets the sites of the bookmarks and the ones judges need for their anti-bot check.
+    let added = ck_admin_core::added_sites(settings);
+    let mut note = ".example.org also lets subdomains through.".to_owned();
+    if !added.is_empty() {
+        note = format!("{note} Also allowed: {}", added.join(", "));
+    }
+    kit::section_label_note(ui, "Allowed sites", &note);
     kit::group(ui, |ui| {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
@@ -1083,7 +1074,7 @@ pub fn more(ui: &mut Ui, settings: &Settings, hub: &str, body: impl FnOnce(&mut 
         kit::disclosure_row(ui, "more-admin", "Admin account password", password, |ui| {
             widgets::hint(
                 ui,
-                "The password of the stick's admin account comes from the contest on the Hub and is kept as a hash. It is never shown here.",
+                "Comes from the contest on the Hub. Kept as a hash, never shown.",
             );
         });
         kit::separator(ui);
@@ -1128,10 +1119,7 @@ fn mode_cards(ui: &mut Ui, mode: &mut RecordingMode) {
     ui.horizontal(|ui| {
         ui.add_space(12.0);
         kit::segmented(ui, mode, &options);
-    });
-    ui.horizontal(|ui| {
-        ui.add_space(12.0);
-        widgets::hint(ui, mode_text(*mode));
+        kit::info_icon(ui, mode_text(*mode));
     });
     ui.add_space(8.0);
 }

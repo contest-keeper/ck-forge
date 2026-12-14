@@ -463,7 +463,7 @@ impl Screen {
         }
     }
 
-    /// The card with the wallpaper, the welcome text and the bookmarks.
+    /// The card with the wallpaper and the welcome text.
     pub(super) fn desktop(&mut self, ui: &mut Ui, state: &mut AppState) {
         let Some(profile) = &mut state.profile else {
             return;
@@ -488,9 +488,6 @@ impl Screen {
                 }
             }
             None => {}
-        }
-        if let Some(profile) = &mut state.profile {
-            forms::bookmarks(ui, &mut profile.settings);
         }
     }
 

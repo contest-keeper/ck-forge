@@ -194,9 +194,9 @@ fn shots_of_the_pages() {
     ];
     for (name, tab) in [
         ("general", Tab::General),
-        ("branding", Tab::Branding),
         ("network", Tab::Network),
         ("recording", Tab::Recording),
+        ("devices", Tab::Devices),
         ("advanced", Tab::Advanced),
     ] {
         capture(&format!("page-edit-{name}"), 0.0, |forge| {
