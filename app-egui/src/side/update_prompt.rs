@@ -225,7 +225,12 @@ impl Banner {
                 ctx,
                 "update",
                 460.0,
-                "Update Keeper Forge",
+                if update.mandatory {
+                    "Update required"
+                } else {
+                    "Update Keeper Forge"
+                },
+                true,
                 |ui| self.body(ui, &update, app.busy, first),
                 |ui| self.footer(ui, &update, app.busy),
                 closable,
@@ -606,7 +611,9 @@ mod tests {
                 harness.state_mut().state.set_theme(theme);
                 harness.run_steps(3);
                 // Only the modern dialog has a title bar, so this proves which look was drawn.
-                let title = harness.query_by_label("Update Keeper Forge");
+                let title = harness
+                    .query_by_label("Update Keeper Forge")
+                    .or_else(|| harness.query_by_label("Update required"));
                 assert_eq!(title.is_some(), theme == Theme::Modern);
                 harness
             };
