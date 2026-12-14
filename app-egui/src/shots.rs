@@ -204,6 +204,7 @@ fn shots_of_the_pages() {
     for (name, tab) in [
         ("general", Tab::General),
         ("network", Tab::Network),
+        ("bookmarks", Tab::Bookmarks),
         ("recording", Tab::Recording),
         ("devices", Tab::Devices),
         ("advanced", Tab::Advanced),

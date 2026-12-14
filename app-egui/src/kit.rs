@@ -31,6 +31,7 @@ pub enum Icon {
     ChevronRight,
     ChevronDown,
     Close,
+    Globe,
 }
 
 /// Paints an icon about 14 points across, centred on `c`, as a few strokes.
@@ -156,6 +157,18 @@ pub fn paint_icon(painter: &egui::Painter, icon: Icon, c: Pos2, color: Color32) 
             );
             line(v(-2.0, 0.0), v(6.0, 0.0));
             poly(&[v(3.0, -3.0), v(6.0, 0.0), v(3.0, 3.0)], false);
+        }
+        Icon::Globe => {
+            painter.circle_stroke(c, 6.0, stroke);
+            line(v(-6.0, 0.0), v(6.0, 0.0));
+            poly(
+                &[v(0.0, -6.0), v(-2.5, -2.0), v(-2.5, 2.0), v(0.0, 6.0)],
+                false,
+            );
+            poly(
+                &[v(0.0, -6.0), v(2.5, -2.0), v(2.5, 2.0), v(0.0, 6.0)],
+                false,
+            );
         }
         Icon::Gear => {
             painter.circle_stroke(c, 3.0, stroke);
@@ -295,6 +308,8 @@ pub struct ListRow<'a> {
     pub pick: Option<Pick>,
     pub icon: Option<Icon>,
     pub dim: bool,
+    /// A ticked row is not tinted; only its box shows it.
+    pub plain: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -312,6 +327,7 @@ impl<'a> ListRow<'a> {
             pick: None,
             icon: None,
             dim: false,
+            plain: false,
         }
     }
 
@@ -330,6 +346,11 @@ impl<'a> ListRow<'a> {
         self
     }
 
+    pub fn plain(mut self) -> Self {
+        self.plain = true;
+        self
+    }
+
     pub fn dim(mut self, dim: bool) -> Self {
         self.dim = dim;
         self
@@ -344,17 +365,14 @@ impl<'a> ListRow<'a> {
         response
             .widget_info(|| WidgetInfo::selected(Role::Button, enabled, self.selected, self.title));
         let inner = rect.shrink2(vec2(4.0, 1.0));
-        if self.selected {
+        let tinted = self.selected && !self.plain;
+        if tinted {
             ui.painter().rect_filled(inner, t.s.radius, t.c.accent_soft);
         } else if response.hovered() && enabled {
             ui.painter().rect_filled(inner, t.s.radius, t.c.soft);
         }
         let ink = if enabled { t.c.text } else { t.c.disabled };
-        let title_ink = if self.selected {
-            t.c.selected_text
-        } else {
-            ink
-        };
+        let title_ink = if tinted { t.c.selected_text } else { ink };
         let mut left = rect.left() + 14.0;
         let centre = rect.center().y;
         match self.pick {
@@ -554,59 +572,6 @@ pub fn form_row_error<R>(
             .inner
         })
         .inner
-}
-
-/// A row that opens to show more: a chevron, the title, a note at the right edge.
-pub fn disclosure_row(ui: &mut Ui, id: &str, title: &str, note: &str, body: impl FnOnce(&mut Ui)) {
-    let t = tokens(ui.ctx());
-    let key = ui.make_persistent_id(id);
-    let open = ui.data(|data| data.get_temp::<bool>(key)).unwrap_or(false);
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
-    response.widget_info(|| WidgetInfo::selected(Role::Button, true, open, title));
-    if response.hovered() {
-        ui.painter().rect_filled(rect, t.s.radius, t.c.soft);
-    }
-    paint_icon(
-        ui.painter(),
-        if open {
-            Icon::ChevronDown
-        } else {
-            Icon::ChevronRight
-        },
-        pos2(rect.left() + 20.0, rect.center().y),
-        t.c.muted,
-    );
-    ui.painter().text(
-        pos2(rect.left() + 40.0, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        title,
-        font(Weight::Semibold, t.s.rem),
-        t.c.text,
-    );
-    ui.painter().text(
-        pos2(rect.right() - 12.0, rect.center().y),
-        egui::Align2::RIGHT_CENTER,
-        note,
-        font(Weight::Regular, t.s.hint),
-        t.c.muted,
-    );
-    if response.clicked() {
-        ui.data_mut(|data| data.insert_temp(key, !open));
-    }
-    if open {
-        Frame::new()
-            .inner_margin(egui::Margin {
-                left: 40,
-                right: 12,
-                top: 0,
-                bottom: 8,
-            })
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                body(ui);
-            });
-    }
-    response.on_hover_cursor(CursorIcon::PointingHand);
 }
 
 /// An on/off switch.

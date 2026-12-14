@@ -317,57 +317,184 @@ impl Library {
         });
     }
 
-    /// The picker of the profile's Advanced tab: the Hub's files, ticked for the profile's contest.
+    /// The picker of the page "Base image": the Hub's files, ticked for the contest.
     pub fn picker(&mut self, ui: &mut Ui, state: &AppState, ctx: &Context) {
-        let contest = contest_of(state);
-        let note = match (&self.picks, &self.draft) {
-            (Picks::Known(ids), draft) => format!("{} picked", draft.as_ref().unwrap_or(ids).len()),
+        let note = match &self.picks {
+            Picks::Known(_) => format!("{} picked", self.picked_count()),
             _ => String::new(),
         };
         kit::section_label_note(ui, "Documents", &note);
         kit::group(ui, |ui| {
-            if let Some(why) = self.cannot_pick(state, contest.as_deref()) {
-                row_text(ui, &why);
-                // Without a contest the list can still be read, and its files opened.
-                if contest.is_none() && state.hub_email.is_some() {
-                    self.browse(ui, ctx);
-                }
-                return;
-            }
-            let Some(contest) = contest else { return };
-            match &self.picks {
-                Picks::Waiting => {
-                    row_text(ui, "Asking the Hub\u{2026}");
-                    return;
-                }
-                Picks::NotOnHub => {
-                    row_text(
-                        ui,
-                        &format!(
-                            "The Hub has no contest named \"{contest}\", so files cannot be picked for it."
-                        ),
-                    );
-                    return;
-                }
-                Picks::Failed(why) => {
-                    let why = why.clone();
-                    ui.horizontal(|ui| {
-                        ui.add_space(12.0);
-                        widgets::note(ui, Tone::Error, &why);
-                    });
-                    ui.horizontal(|ui| {
-                        ui.add_space(12.0);
-                        if Btn::new("Try again").small().show(ui).clicked() {
-                            self.ask_picks(ctx);
-                        }
-                    });
-                    ui.add_space(6.0);
-                    return;
-                }
-                Picks::Known(_) => {}
-            }
-            self.tick_list(ui, &contest, ctx);
+            self.picker_rows(ui, state, ctx, "", usize::MAX, |_, _| {});
+            self.picker_footer(ui, state, ctx);
         });
+        self.picker_notes(ui);
+    }
+
+    /// The ids picked for the contest now, saved or not.
+    fn current_picks(&self) -> Vec<String> {
+        match (&self.draft, &self.picks) {
+            (Some(ids), _) | (None, Picks::Known(ids)) => ids.clone(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// How many Hub files are picked for the stick.
+    pub fn picked_count(&self) -> usize {
+        self.current_picks().len()
+    }
+
+    /// Why the Hub's files cannot be added now, or none.
+    pub fn cannot_add(&self, state: &AppState) -> Option<String> {
+        let contest = contest_of(state);
+        self.cannot_pick(state, contest.as_deref())
+            .or_else(|| match &self.picks {
+                Picks::Known(_) => None,
+                Picks::Failed(why) => Some(why.clone()),
+                _ => Some("Asking the Hub\u{2026}".to_owned()),
+            })
+    }
+
+    /// The rows of the dialog "Add a file", tab "From the Hub library": the files not picked yet that
+    /// match `search`, by language, with a box each. `room` is how many more a stick takes.
+    pub fn addable_rows(
+        &mut self,
+        ui: &mut Ui,
+        ctx: &Context,
+        search: &str,
+        ticked: &mut Vec<String>,
+        room: usize,
+    ) {
+        let Some(docs) = self.docs.clone() else {
+            return;
+        };
+        let picked = self.current_picks();
+        let docs: Vec<LibraryDoc> = docs
+            .into_iter()
+            .filter(|doc| !picked.contains(&doc.id) && found(search, doc))
+            .collect();
+        if docs.is_empty() {
+            row_text(ui, "Nothing more to add.");
+            return;
+        }
+        for (language, members) in by_language(&docs) {
+            group_title(ui, &language);
+            for (at, doc) in members.into_iter().map(|at| &docs[at]).enumerate() {
+                if at > 0 {
+                    kit::row_line(ui);
+                }
+                let on = ticked.contains(&doc.id);
+                let sub = doc.description.as_deref().unwrap_or(&doc.filename);
+                let (response, ()) = ListRow::new(&doc.name, sub)
+                    .pick(Pick::Box)
+                    .selected(on)
+                    .plain()
+                    .dim(!on && ticked.len() >= room)
+                    .show(ui, |ui| {
+                        self.eye(ui, doc, ctx);
+                        ui.add_space(8.0);
+                        widgets::hint(ui, &format::bytes(doc.size));
+                    });
+                if response.clicked() {
+                    if let Some(at) = ticked.iter().position(|id| *id == doc.id) {
+                        ticked.remove(at);
+                    } else if ticked.len() < room {
+                        ticked.push(doc.id.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    /// Picks `ids` too and saves the picks for the contest.
+    pub fn add_picks(&mut self, ctx: &Context, state: &AppState, ids: &[String]) {
+        let Some(contest) = contest_of(state) else {
+            return;
+        };
+        let mut all = self.current_picks();
+        let new: Vec<String> = ids.iter().filter(|id| !all.contains(id)).cloned().collect();
+        all.extend(new);
+        self.draft = Some(all);
+        self.saved.clear();
+        self.save_draft(ctx, &contest);
+    }
+
+    /// The rows of the picker of the profile's Advanced tab: the Hub's files, ticked for the
+    /// profile's contest, those matching `search`, then what `extra` draws (the files from this
+    /// computer). The caller puts them in a scroll area.
+    pub fn picker_rows(
+        &mut self,
+        ui: &mut Ui,
+        state: &AppState,
+        ctx: &Context,
+        search: &str,
+        mut budget: usize,
+        extra: impl FnOnce(&mut Ui, &mut usize),
+    ) {
+        let contest = contest_of(state);
+        self.hub_rows(ui, state, contest.as_deref(), ctx, search, &mut budget);
+        extra(ui, &mut budget);
+    }
+
+    fn hub_rows(
+        &mut self,
+        ui: &mut Ui,
+        state: &AppState,
+        contest: Option<&str>,
+        ctx: &Context,
+        search: &str,
+        budget: &mut usize,
+    ) {
+        if let Some(why) = self.cannot_pick(state, contest) {
+            row_text(ui, &why);
+            // Without a contest the list can still be read, and its files opened.
+            if contest.is_none() && state.hub_email.is_some() {
+                self.browse(ui, ctx, search, budget);
+            }
+            return;
+        }
+        let Some(contest) = contest else { return };
+        match &self.picks {
+            Picks::Waiting => row_text(ui, "Asking the Hub\u{2026}"),
+            Picks::NotOnHub => row_text(
+                ui,
+                &format!(
+                    "The Hub has no contest named \"{contest}\", so files cannot be picked for it."
+                ),
+            ),
+            Picks::Failed(why) => {
+                let why = why.clone();
+                ui.horizontal(|ui| {
+                    ui.add_space(12.0);
+                    widgets::note(ui, Tone::Error, &why);
+                });
+                ui.horizontal(|ui| {
+                    ui.add_space(12.0);
+                    if Btn::new("Try again").small().show(ui).clicked() {
+                        self.ask_picks(ctx);
+                    }
+                });
+                ui.add_space(6.0);
+            }
+            Picks::Known(_) => self.tick_rows(ui, ctx, search, budget),
+        }
+    }
+
+    /// The row under the picker with "Save picks"; nothing while the Hub's list cannot be picked from.
+    pub fn picker_footer(&mut self, ui: &mut Ui, state: &AppState, ctx: &Context) {
+        let contest = contest_of(state);
+        if self.cannot_pick(state, contest.as_deref()).is_some()
+            || !matches!(self.picks, Picks::Known(_))
+        {
+            return;
+        }
+        if let Some(contest) = contest {
+            self.save_row(ui, &contest, ctx);
+        }
+    }
+
+    /// What the last save of the picks said.
+    pub fn picker_notes(&self, ui: &mut Ui) {
         if !self.save_failure.is_empty() {
             widgets::note(ui, Tone::Error, &self.save_failure);
         } else if !self.saved.is_empty() {
@@ -399,14 +526,24 @@ impl Library {
     }
 
     /// The files grouped by language, to read and open but not to pick.
-    fn browse(&mut self, ui: &mut Ui, ctx: &Context) {
+    fn browse(&mut self, ui: &mut Ui, ctx: &Context, search: &str, budget: &mut usize) {
         let Some(docs) = self.docs.clone() else {
             return;
         };
         for (language, members) in by_language(&docs) {
-            kit::row_line(ui);
+            let members: Vec<usize> = members
+                .into_iter()
+                .filter(|at| found(search, &docs[*at]))
+                .collect();
+            if members.is_empty() || *budget == 0 {
+                continue;
+            }
             group_title(ui, &language);
             for (at, doc) in members.into_iter().map(|at| &docs[at]).enumerate() {
+                if *budget == 0 {
+                    break;
+                }
+                *budget -= 1;
                 if at > 0 {
                     kit::row_line(ui);
                 }
@@ -420,7 +557,7 @@ impl Library {
         }
     }
 
-    fn tick_list(&mut self, ui: &mut Ui, contest: &str, ctx: &Context) {
+    fn tick_rows(&mut self, ui: &mut Ui, ctx: &Context, search: &str, budget: &mut usize) {
         let Picks::Known(known) = &self.picks else {
             return;
         };
@@ -431,14 +568,20 @@ impl Library {
         };
         let full = ids.len() >= MAX_DOC_PACKAGES;
         let mut toggled = None;
-        let mut first = true;
         for (language, members) in by_language(&docs) {
-            if !first {
-                kit::row_line(ui);
+            let members: Vec<usize> = members
+                .into_iter()
+                .filter(|at| found(search, &docs[*at]))
+                .collect();
+            if members.is_empty() || *budget == 0 {
+                continue;
             }
-            first = false;
             group_title(ui, &language);
             for (at, doc) in members.into_iter().map(|at| &docs[at]).enumerate() {
+                if *budget == 0 {
+                    break;
+                }
+                *budget -= 1;
                 if at > 0 {
                     kit::row_line(ui);
                 }
@@ -448,6 +591,7 @@ impl Library {
                 let (response, ()) = ListRow::new(&doc.name, sub)
                     .pick(Pick::Box)
                     .selected(on)
+                    .plain()
                     .dim(full && !on)
                     .show(ui, |ui| {
                         self.eye(ui, doc, ctx);
@@ -468,6 +612,28 @@ impl Library {
             self.draft = (ids != changed_from).then(|| ids.clone());
             self.saved.clear();
         }
+    }
+
+    /// Sends the ticked files of the draft to the Hub as the picks of `contest`.
+    fn save_draft(&mut self, ctx: &Context, contest: &str) {
+        let Some(ids) = self.draft.clone() else {
+            return;
+        };
+        self.saving = true;
+        self.save_failure.clear();
+        let name = contest.to_owned();
+        ask_hub(
+            ctx,
+            &self.sender,
+            {
+                let (name, ids) = (name.clone(), ids);
+                move |session| save_contest_picks(HUB_URL, session, &name, &ids)
+            },
+            move |answer| Event::Saved(name, answer),
+        );
+    }
+
+    fn save_row(&mut self, ui: &mut Ui, contest: &str, ctx: &Context) {
         kit::row_line(ui);
         ui.add_space(4.0);
         ui.horizontal(|ui| {
@@ -478,21 +644,8 @@ impl Library {
                 .primary()
                 .enabled(dirty && !self.saving)
                 .show(ui);
-            if save.clicked()
-                && let Some(ids) = self.draft.clone()
-            {
-                self.saving = true;
-                self.save_failure.clear();
-                let name = contest.to_owned();
-                ask_hub(
-                    ctx,
-                    &self.sender,
-                    {
-                        let (name, ids) = (name.clone(), ids);
-                        move |session| save_contest_picks(HUB_URL, session, &name, &ids)
-                    },
-                    move |answer| Event::Saved(name, answer),
-                );
+            if save.clicked() {
+                self.save_draft(ctx, contest);
             }
             widgets::hint(
                 ui,
@@ -501,6 +654,11 @@ impl Library {
         });
         ui.add_space(4.0);
     }
+}
+
+/// Whether the search lets a file of the Hub through.
+fn found(search: &str, doc: &LibraryDoc) -> bool {
+    super::lists::matches(search, &[&doc.name, &doc.filename])
 }
 
 /// The ids of the files made for `language`, at most as many as a stick takes.
@@ -529,13 +687,21 @@ fn by_language(docs: &[LibraryDoc]) -> Vec<(String, Vec<usize>)> {
     groups
 }
 
-fn group_title(ui: &mut Ui, language: &str) {
-    ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        ui.add_space(12.0);
-        widgets::strong(ui, language);
-    });
-    ui.add_space(2.0);
+/// A group's name: small grey capitals on a light band.
+pub(super) fn group_title(ui: &mut Ui, language: &str) {
+    let t = crate::theme::tokens(ui.ctx());
+    let (rect, _) = ui.allocate_exact_size(
+        eframe::egui::vec2(ui.available_width(), 24.0),
+        eframe::egui::Sense::hover(),
+    );
+    ui.painter().rect_filled(rect, 0.0, t.c.soft);
+    ui.painter().text(
+        eframe::egui::pos2(rect.left() + 14.0, rect.center().y),
+        eframe::egui::Align2::LEFT_CENTER,
+        language.to_uppercase(),
+        crate::theme::font(crate::theme::Weight::Semibold, t.s.hint),
+        t.c.muted,
+    );
 }
 
 fn row_text(ui: &mut Ui, text: &str) {

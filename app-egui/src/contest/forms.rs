@@ -10,9 +10,10 @@ use ck_protocol::{
 };
 use eframe::egui::{self, Align, Layout, Ui, vec2};
 
-use crate::kit;
+use crate::contest::lists::{self, ListInput, Spec};
+use crate::kit::{self, Icon, ListRow};
 use crate::theme::tokens;
-use crate::widgets::{self, Btn, Input};
+use crate::widgets::{self, Btn, Input, Tone};
 
 /// How wide a text box beside its label is.
 /// Text inputs fill the value column of their row.
@@ -21,10 +22,9 @@ const FIELD: f32 = f32::INFINITY;
 /// Text as it was typed, which is not always what the profile holds.
 #[derive(Default)]
 pub struct Typed {
-    /// One site name per line.
-    domains: String,
-    /// An address typed to be added to the sites, before it is normalized.
-    new_site: String,
+    /// What is typed beside the allowed sites and the bookmarks.
+    sites: ListInput,
+    marks: ListInput,
     ssid: String,
     /// Typed for the network above. It is held here only until the profile is sent to the Hub, which keeps
     /// it encrypted; it never goes into the saved file.
@@ -83,11 +83,8 @@ impl Typed {
     pub fn read(profile: &Profile) -> Self {
         let settings = &profile.settings;
         Self {
-            domains: settings.network.allowed_domains.join(
-                "
-",
-            ),
-            new_site: String::new(),
+            sites: ListInput::default(),
+            marks: ListInput::default(),
             ssid: settings
                 .wifi
                 .as_ref()
@@ -102,15 +99,6 @@ impl Typed {
             choices: Vec::new(),
         }
     }
-}
-
-/// The sites as the profile keeps them: one per non-empty line.
-fn parse_domains(text: &str) -> Vec<String> {
-    text.lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .map(str::to_owned)
-        .collect()
 }
 
 /// A typed site as the list stores it: lower case, no scheme, `www.`, port or path, with a leading
@@ -231,7 +219,7 @@ fn host_wifi_ui(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
             Err(TryRecvError::Disconnected) => typed.host = None,
         }
     }
-    let button = Btn::new("Use this PC's Wi-Fi").small();
+    let button = Btn::new("Copy this computer's Wi-Fi").small();
     if button.enabled(typed.host.is_none()).show(ui).clicked() {
         // On the window's thread: macOS shows its Location question only from there.
         ck_admin_core::request_location_access();
@@ -461,59 +449,10 @@ fn wifi_picker_ui(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
     }
 }
 
-/// A required number: a whole number of at least `min`, otherwise `min`.
-fn whole_number(text: &str, min: u64) -> u64 {
-    text.parse().ok().filter(|n| *n >= min).unwrap_or(min)
-}
-
-/// An optional number: none when blank or too large. A typed zero is kept, so the profile's check
-/// can say "at least 1" instead of the field emptying itself.
-fn optional_count<N: std::str::FromStr>(text: &str) -> Option<N> {
-    text.parse().ok()
-}
-
 /// Cuts typed text to `characters` (the `maxlength` of the earlier window).
 fn limit(text: &mut String, characters: usize) {
     if let Some((at, _)) = text.char_indices().nth(characters) {
         text.truncate(at);
-    }
-}
-
-/// Which recording settings matter for a mode, so only those are shown. Hidden settings keep their
-/// values: switching the mode back brings them back as they were.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum RecordingField {
-    StartDelay,
-    SnapshotInterval,
-    Upload,
-}
-
-fn recording_fields(mode: RecordingMode) -> Vec<RecordingField> {
-    use RecordingField as F;
-    match mode {
-        RecordingMode::Off => vec![],
-        RecordingMode::Snapshots => {
-            vec![F::StartDelay, F::SnapshotInterval, F::Upload]
-        }
-        _ => vec![F::StartDelay, F::Upload],
-    }
-}
-
-fn mode_name(mode: RecordingMode) -> &'static str {
-    match mode {
-        RecordingMode::Off => "Off",
-        RecordingMode::Snapshots => "Screenshots",
-        RecordingMode::Low => "Video, low",
-        RecordingMode::Standard => "Video, standard",
-    }
-}
-
-fn mode_text(mode: RecordingMode) -> &'static str {
-    match mode {
-        RecordingMode::Off => "Nothing is recorded.",
-        RecordingMode::Snapshots => "A picture every few seconds.",
-        RecordingMode::Low => "Video, 1 frame a second, half size.",
-        RecordingMode::Standard => "Video, 2 frames a second, full size.",
     }
 }
 
@@ -603,8 +542,6 @@ pub fn general(ui: &mut Ui, profile: &mut Profile, stored: Option<&str>) {
             "Only for you. Saved with the profile.",
             &mut profile.name,
         );
-        kit::separator(ui);
-        language_row(ui, &mut profile.settings);
         if let Some(stored) = stored {
             kit::separator(ui);
             value_row(ui, "Stored", "", stored, true);
@@ -615,7 +552,7 @@ pub fn general(ui: &mut Ui, profile: &mut Profile, stored: Option<&str>) {
 }
 
 /// The programming language, C++ first. It decides which bookmarks come with the profile.
-fn language_row(ui: &mut Ui, settings: &mut Settings) {
+fn language_select(ui: &mut Ui, settings: &mut Settings) {
     let mut options: Vec<(Option<usize>, &str)> = (ck_admin_core::LANGUAGES.iter().enumerate())
         .map(|(at, language)| (Some(at), language.name))
         .collect();
@@ -623,21 +560,14 @@ fn language_row(ui: &mut Ui, settings: &mut Settings) {
     let mut chosen = ck_admin_core::LANGUAGES
         .iter()
         .position(|language| Some(language.code) == settings.language.as_deref());
-    kit::form_row(
-        ui,
-        "Language",
-        "Adds its bookmarks. Chosen documents are set in Base image.",
-        |ui, id| {
-            narrow(ui, |ui| {
-                let before = chosen;
-                widgets::select(ui, "language", &mut chosen, &options).labelled_by(id);
-                if chosen != before {
-                    let code = chosen.map(|at| ck_admin_core::LANGUAGES[at].code);
-                    ck_admin_core::set_language(settings, code);
-                }
-            });
-        },
-    );
+    let before = chosen;
+    ui.allocate_ui(vec2(170.0, tokens(ui.ctx()).s.input), |ui| {
+        widgets::select(ui, "language", &mut chosen, &options);
+    });
+    if chosen != before {
+        let code = chosen.map(|at| ck_admin_core::LANGUAGES[at].code);
+        ck_admin_core::set_language(settings, code);
+    }
 }
 
 /// The pattern of the computer name, with a preview made from the default team and site.
@@ -650,7 +580,9 @@ fn computer_name(ui: &mut Ui, settings: &mut Settings) {
             &defaults.site,
             1,
         );
-        let hint = format!("{{team}} and {{site}} come from the sticks page. Preview: {preview}");
+        let hint = format!(
+            "{{team}} and {{site}} are set in Advanced, under Team and site. Preview: {preview}"
+        );
         kit::form_row(ui, "Computer name", &hint, |ui, id| {
             Input::new(&mut settings.branding.computer_name_pattern)
                 .mono()
@@ -680,118 +612,9 @@ pub fn welcome_text(ui: &mut Ui, settings: &mut Settings) {
     ui.add_space(8.0);
 }
 
-/// The bookmarks group. The house beside a bookmark makes it the home page.
-pub fn bookmarks(ui: &mut Ui, settings: &mut Settings) {
-    let language = settings.language.as_deref();
-    let branding = &mut settings.branding;
-    kit::section_label_note(ui, "Bookmarks", "House icon: start page");
-    kit::group(ui, |ui| bookmark_rows(ui, branding, language));
-}
-
-fn bookmark_rows(ui: &mut Ui, branding: &mut ck_protocol::Branding, language: Option<&str>) {
-    let mut add = false;
-    let mut remove = None;
-    for at in 0..branding.bookmarks.len() {
-        let was_home = is_home(branding.home_page.as_deref(), &branding.bookmarks[at].url);
-        let before = branding.bookmarks[at].url.clone();
-        ui.push_id(("bookmark", at), |ui| {
-            let tag = ck_admin_core::bookmark_tag(language, &branding.bookmarks[at].url);
-            let row = bookmark_row(ui, &mut branding.bookmarks[at], was_home, tag);
-            remove = remove.or(row.remove.then_some(at));
-            if row.toggle_home {
-                let url = &branding.bookmarks[at].url;
-                branding.home_page = if was_home { None } else { optional_text(url) };
-            }
-        });
-        // Typing in the home bookmark moves the home page with it.
-        let url = &branding.bookmarks[at].url;
-        if was_home && *url != before {
-            branding.home_page = optional_text(url);
-        }
-    }
-    if let Some(at) = remove {
-        if is_home(branding.home_page.as_deref(), &branding.bookmarks[at].url) {
-            branding.home_page = None;
-        }
-        branding.bookmarks.remove(at);
-    }
-    ui.horizontal(|ui| {
-        ui.add_space(12.0);
-        add = Btn::new("+ Add a bookmark").small().show(ui).clicked();
-    });
-    ui.add_space(6.0);
-    if add {
-        // Empty, for the admin to fill in; the check reports it until it has a title and a link.
-        branding.bookmarks.push(Bookmark {
-            title: String::new(),
-            url: String::new(),
-        });
-    }
-}
-
 /// Whether a bookmark's address is the home page. An empty address never is.
 fn is_home(home: Option<&str>, url: &str) -> bool {
     !url.trim().is_empty() && home == Some(url.trim())
-}
-
-/// What a click in a bookmark row asked for.
-struct Row {
-    remove: bool,
-    toggle_home: bool,
-}
-
-#[derive(Clone, Copy)]
-enum Glyph {
-    Trash,
-}
-
-/// A square button with only an icon, named for screen readers and in a tooltip.
-fn icon_button(ui: &mut Ui, glyph: Glyph, label: &str) -> egui::Response {
-    let t = tokens(ui.ctx());
-    let size = t.s.button_small;
-    let (rect, response) = ui.allocate_exact_size(vec2(size, size), egui::Sense::click());
-    let radius = if t.classic() { 0 } else { t.s.radius };
-    let fill = if response.hovered() {
-        t.c.soft
-    } else {
-        egui::Color32::TRANSPARENT
-    };
-    let painter = ui.painter();
-    painter.rect_filled(rect, radius, fill);
-    painter.rect_stroke(
-        rect,
-        radius,
-        egui::Stroke::new(1.0, t.c.line_strong),
-        egui::StrokeKind::Inside,
-    );
-    let c = rect.center();
-    let stroke = egui::Stroke::new(1.5, t.c.text);
-    match glyph {
-        Glyph::Trash => {
-            painter.line_segment([c + vec2(-6.0, -4.0), c + vec2(6.0, -4.0)], stroke);
-            painter.add(egui::Shape::line(
-                vec![
-                    c + vec2(-2.0, -4.0),
-                    c + vec2(-2.0, -6.5),
-                    c + vec2(2.0, -6.5),
-                    c + vec2(2.0, -4.0),
-                ],
-                stroke,
-            ));
-            painter.rect_stroke(
-                egui::Rect::from_min_max(c + vec2(-4.5, -3.0), c + vec2(4.5, 6.5)),
-                1.0,
-                stroke,
-                egui::StrokeKind::Inside,
-            );
-            painter.line_segment([c + vec2(-1.5, -0.5), c + vec2(-1.5, 4.0)], stroke);
-            painter.line_segment([c + vec2(1.5, -0.5), c + vec2(1.5, 4.0)], stroke);
-        }
-    }
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-    response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(label)
 }
 
 /// The house button: filled when the bookmark is the home page.
@@ -838,42 +661,137 @@ fn house(ui: &mut Ui, on: bool) -> egui::Response {
         .on_hover_text("Home page")
 }
 
-/// The room of the tag after the address: the language's name, or "Added".
-const TAG_WIDTH: f32 = 56.0;
+/// Most bookmarks a profile takes in this editor; the protocol sets no limit, a list this long is
+/// already more than a browser bar can show.
+pub const MAX_BOOKMARKS: usize = 50;
 
-/// House, title and address in the proportion 1 to 2, then the button.
-fn bookmark_row(ui: &mut Ui, bookmark: &mut Bookmark, home: bool, tag: &str) -> Row {
-    let t = tokens(ui.ctx());
-    let button = t.s.button_small;
-    let third =
-        (ui.available_width() - 24.0 - button - t.s.button_small - TAG_WIDTH - 4.0 * t.s.gap) / 3.0;
-    ui.add_space(4.0);
-    let row = ui.horizontal(|ui| {
-        ui.add_space(12.0);
-        ui.spacing_mut().item_spacing.x = t.s.gap;
-        let toggle_home = house(ui, home).clicked();
-        let title = Input::new(&mut bookmark.title)
-            .placeholder("Title")
-            .width(third)
-            .show(ui);
-        name_for_readers(ui, &title, "Bookmark title");
-        let url = Input::new(&mut bookmark.url)
-            .placeholder("https://\u{2026}")
-            .width(2.0 * third)
-            .show(ui);
-        name_for_readers(ui, &url, "Bookmark address");
-        ui.allocate_ui(vec2(TAG_WIDTH, button), |ui| {
-            ui.centered_and_justified(|ui| widgets::hint(ui, tag));
-        });
-        let remove = icon_button(ui, Glyph::Trash, "Remove bookmark").clicked();
-        Row {
-            remove,
-            toggle_home,
+/// A typed "name and address" as a bookmark: the address is the last word, the name what comes
+/// before it, or the site when there is none.
+fn parse_bookmark(text: &str) -> Option<Bookmark> {
+    let text = text.trim();
+    let (title, url) = text.rsplit_once(char::is_whitespace).unwrap_or(("", text));
+    let url = url.trim();
+    if url.is_empty() {
+        return None;
+    }
+    let title = title.trim();
+    let title = if title.is_empty() {
+        ck_admin_core::site_of(url).map_or_else(
+            || url.to_owned(),
+            |site| site.trim_start_matches('.').to_owned(),
+        )
+    } else {
+        title.to_owned()
+    };
+    Some(Bookmark {
+        title,
+        url: url.to_owned(),
+    })
+}
+
+/// The tag of a bookmark: where it came from, and whether the stick shows it from its own disk.
+fn bookmark_tag_text(language: Option<&str>, url: &str) -> String {
+    match ck_admin_core::bookmark_tag(language, url) {
+        "Added" => "Added".to_owned(),
+        name if url.starts_with("file:") => format!("{name} \u{b7} offline"),
+        name => format!("{name} \u{b7} online"),
+    }
+}
+
+/// The page "Bookmarks": the language, and the bookmarks every stick's browser shows.
+pub fn bookmarks_page(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
+    section_head(
+        ui,
+        "Bookmarks",
+        "Shown in the browser of every stick. The house marks the start page.",
+        |ui| language_select(ui, settings),
+    );
+    let language = settings.language.clone();
+    let branding = &mut settings.branding;
+    let spec = Spec {
+        title: "Bookmarks",
+        noun: "bookmarks",
+        cap: MAX_BOOKMARKS,
+        add_hint: "Name and address, e.g. Rules  https://example.org/rules",
+        add_label: "Add bookmark",
+        add_name: "Bookmark to add",
+        search_hint: "Search bookmarks",
+        full: "The list is full: 50 bookmarks at most.",
+        first: 3,
+    };
+    let total = branding.bookmarks.len();
+    let visible: Vec<usize> = (0..total)
+        .filter(|at| {
+            let b = &branding.bookmarks[*at];
+            lists::matches(&typed.marks.search, &[&b.title, &b.url])
+        })
+        .collect();
+    let mut remove = None;
+    let mut toggle = None;
+    let add = {
+        let home = branding.home_page.clone();
+        let bookmarks = &branding.bookmarks;
+        lists::list_card(
+            ui,
+            &mut typed.marks,
+            &spec,
+            total,
+            total,
+            &visible,
+            |ui, at| {
+                let b = &bookmarks[at];
+                let tag = bookmark_tag_text(language.as_deref(), &b.url);
+                let on = is_home(home.as_deref(), &b.url);
+                let sub = if b.url.is_empty() {
+                    "(no address)"
+                } else {
+                    b.url.as_str()
+                };
+                ui.push_id(("bookmark", at), |ui| {
+                    let (_, ()) = ListRow::new(&b.title, sub)
+                        .icon(Icon::Document)
+                        .show(ui, |ui| {
+                            if kit::icon_button(
+                                ui,
+                                Icon::Close,
+                                &format!("Remove bookmark {}", b.title),
+                            )
+                            .clicked()
+                            {
+                                remove = Some(at);
+                            }
+                            widgets::pill(ui, Tone::Off, &tag);
+                            if house(ui, on).clicked() {
+                                toggle = Some(at);
+                            }
+                        });
+                });
+            },
+        )
+    };
+    if let Some(at) = toggle {
+        let url = branding.bookmarks[at].url.clone();
+        let was_home = is_home(branding.home_page.as_deref(), &url);
+        branding.home_page = if was_home { None } else { optional_text(&url) };
+    }
+    if let Some(at) = remove {
+        if is_home(branding.home_page.as_deref(), &branding.bookmarks[at].url) {
+            branding.home_page = None;
         }
-    });
-    ui.add_space(4.0);
-    kit::separator(ui);
-    row.inner
+        branding.bookmarks.remove(at);
+    }
+    if add {
+        match parse_bookmark(&typed.marks.add) {
+            Some(bookmark) if branding.bookmarks.iter().any(|b| b.url == bookmark.url) => {
+                "That address is already in the list.".clone_into(&mut typed.marks.note);
+            }
+            Some(bookmark) => {
+                branding.bookmarks.push(bookmark);
+                typed.marks.add.clear();
+            }
+            None => {}
+        }
+    }
 }
 
 /// The name of a field that has no label on the screen.
@@ -882,118 +800,214 @@ fn name_for_readers(ui: &Ui, response: &egui::Response, name: &str) {
         .accesskit_node_builder(response.id, |node| node.set_label(name));
 }
 
-/// The page "Network": Wi-Fi, the sites a stick may open, the bookmarks and the fallback.
-pub fn connectivity(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
-    titled(ui, "Wi-Fi", |ui| {
-        let hint = if cfg!(any(windows, target_os = "macos")) {
-            "Or fill everything from the network this computer is on."
+/// A section heading with a line under it, and an action at the right edge of the heading line.
+pub(super) fn section_head(ui: &mut Ui, title: &str, desc: &str, action: impl FnOnce(&mut Ui)) {
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        if desc.is_empty() {
+            widgets::subtitle(ui, title);
         } else {
-            "Use a name no other network at the venue has."
-        };
-        kit::form_row(ui, "Network name (SSID)", hint, |ui, id| {
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if cfg!(any(windows, target_os = "macos")) {
-                    host_wifi_ui(ui, settings, typed);
-                }
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    let width = ui.available_width().min(FIELD);
-                    let name = Input::new(&mut typed.ssid)
-                        .width(width)
-                        .show(ui)
-                        .labelled_by(id);
-                    if name.changed() {
-                        limit(&mut typed.ssid, 32);
-                        settings.wifi = wifi_for(&typed.ssid);
-                        // The password was typed, or saved, for the earlier name.
-                        typed.wifi_password.clear();
-                        typed.forget_saved();
-                        typed.host_note.clear();
-                        // An answer still on its way would replace what was just typed.
-                        typed.host = None;
-                    }
-                });
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 1.0;
+                widgets::subtitle(ui, title);
+                widgets::hint(ui, desc);
             });
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), action);
+    });
+}
+
+/// The page "Network": Wi-Fi, the sites a stick may open, and the fallback. It fits one page.
+pub fn network(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
+    section_head(ui, "Wi-Fi", "", |ui| {
+        if cfg!(any(windows, target_os = "macos")) {
+            host_wifi_ui(ui, settings, typed);
+        }
+    });
+    kit::group(ui, |ui| {
+        kit::form_row(ui, "Network name", "", |ui, id| {
+            let name = Input::new(&mut typed.ssid)
+                .width(ui.available_width().min(FIELD))
+                .show(ui)
+                .labelled_by(id);
+            if name.changed() {
+                limit(&mut typed.ssid, 32);
+                settings.wifi = wifi_for(&typed.ssid);
+                // The password was typed, or saved, for the earlier name.
+                typed.wifi_password.clear();
+                typed.forget_saved();
+                typed.host_note.clear();
+                // An answer still on its way would replace what was just typed.
+                typed.host = None;
+            }
         });
         wifi_password_ui(ui, settings, typed);
         kit::separator(ui);
         switch_row(
             ui,
-            "Let contestants add other Wi-Fi networks",
-            "Off: they cannot add or edit networks, including DNS. Needs a Keeper OS image that supports it.",
+            "Let contestants add other networks",
+            "",
             &mut settings.allow_other_wifi,
         );
     });
     host_wifi_note(ui, typed);
+    section_head(
+        ui,
+        "Allowed websites",
+        "These sites and their subdomains. Everything else is blocked.",
+        |_| {},
+    );
     allowed_sites(ui, settings, typed);
-    bookmarks(ui, settings);
-    titled(ui, "Fallback", |ui| network_fallback(ui, settings));
+    kit::group(ui, |ui| network_fallback(ui, settings));
+}
+
+/// A row with a title, one line of explanation and a switch.
+fn hinted_switch(ui: &mut Ui, label: &str, hint: &str, on: &mut bool) {
+    let (response, ()) = ListRow::new(label, hint).show(ui, |ui| {
+        kit::switch(ui, on, label);
+    });
+    if response.clicked() {
+        *on = !*on;
+    }
 }
 
 /// The page "Devices": what a stick blocks.
 pub fn devices(ui: &mut Ui, settings: &mut Settings) {
-    titled(ui, "Devices", |ui| {
-        switch_row(ui, "Block Bluetooth", "", &mut settings.block_bluetooth);
+    section_head(ui, "Devices", "", |_| {});
+    kit::group(ui, |ui| {
+        hinted_switch(
+            ui,
+            "Block Bluetooth",
+            "Contestants cannot pair phones, headphones or keyboards",
+            &mut settings.block_bluetooth,
+        );
         kit::separator(ui);
-        switch_row(
+        hinted_switch(
             ui,
             "Block contestant USB storage",
-            "",
+            "Other USB sticks and drives do not show up on the stick",
             &mut settings.block_usb_storage,
         );
     });
 }
 
-/// The group "Allowed sites": one per line, and a box to add one from a pasted address.
-fn allowed_sites(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
-    // A stick also gets the sites of the bookmarks and the ones judges need for their anti-bot check.
-    let added = ck_admin_core::added_sites(settings);
-    let mut note = ".example.org also lets subdomains through.".to_owned();
-    if !added.is_empty() {
-        note = format!("{note} Also allowed: {}", added.join(", "));
+/// Where an allowed site comes from, in words: the contest's judge, the language's references, a
+/// bookmark, or the admin.
+fn site_source(settings: &Settings, site: &str) -> String {
+    let covers = |other: &str| {
+        let (a, b) = (site.trim_start_matches('.'), other.trim_start_matches('.'));
+        a == b || a.ends_with(&format!(".{b}"))
+    };
+    let judge = ck_admin_core::contest_url(settings.contest.platform, "1")
+        .and_then(|u| ck_admin_core::site_of(&u));
+    if judge.as_deref().is_some_and(covers) {
+        return "From the contest".to_owned();
     }
-    kit::section_label_note(ui, "Allowed sites", &note);
-    kit::group(ui, |ui| {
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            ui.add_space(12.0);
-            let sites = Input::new(&mut typed.domains)
-                .multiline(4)
-                .width(ui.available_width() - 12.0)
-                .show(ui);
-            name_for_readers(ui, &sites, "Allowed sites, one per line");
-            if sites.changed() {
-                settings.network.allowed_domains = parse_domains(&typed.domains);
+    let language = ck_admin_core::LANGUAGES
+        .iter()
+        .find(|l| Some(l.code) == settings.language.as_deref());
+    if let Some(language) = language
+        && language
+            .bookmarks
+            .iter()
+            .filter_map(|(_, url)| ck_admin_core::site_of(url))
+            .any(|s| covers(&s))
+    {
+        return format!("From the {} language", language.name);
+    }
+    if settings
+        .branding
+        .bookmarks
+        .iter()
+        .filter_map(|b| ck_admin_core::site_of(&b.url))
+        .any(|s| covers(&s))
+    {
+        return "From a bookmark".to_owned();
+    }
+    "Added by you".to_owned()
+}
+
+/// Why a typed site cannot be added, or the site as the list stores it.
+fn site_to_add(settings: &Settings, text: &str) -> Result<String, String> {
+    let site = normalize_site(text);
+    if site.is_empty() {
+        return Err("Paste a link or a site name.".to_owned());
+    }
+    if settings.network.allowed_domains.contains(&site) {
+        return Err("That site is already in the list.".to_owned());
+    }
+    ck_protocol::validate_allowed_site(&site).map_err(|error| error.to_string())?;
+    Ok(site)
+}
+
+/// The group "Allowed websites": the sites the admin added, then the ones the stick gets anyway
+/// (from the bookmarks and the judges' anti-bot check), which cannot be removed here.
+fn allowed_sites(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
+    let added = ck_admin_core::added_sites(settings);
+    let own = settings.network.allowed_domains.len();
+    let total = own + added.len();
+    let rows: Vec<(String, bool)> = settings
+        .network
+        .allowed_domains
+        .iter()
+        .map(|site| (site.clone(), true))
+        .chain(added.into_iter().map(|site| (site, false)))
+        .collect();
+    let visible: Vec<usize> = (0..total)
+        .filter(|at| lists::matches(&typed.sites.search, &[&rows[*at].0]))
+        .collect();
+    let spec = Spec {
+        title: "Allowed websites",
+        noun: "sites",
+        cap: ck_protocol::MAX_ALLOWED_SITES,
+        add_hint: "Paste a link, e.g. https://www.kilonova.ro/problems",
+        add_label: "Add site",
+        add_name: "Site to add",
+        search_hint: "Search sites",
+        full: "The list is full: 200 sites at most.",
+        first: 3,
+    };
+    let mut remove = None;
+    let add = {
+        let view = &*settings;
+        lists::list_card(
+            ui,
+            &mut typed.sites,
+            &spec,
+            own,
+            rows.len(),
+            &visible,
+            |ui, at| {
+                let (site, removable) = &rows[at];
+                let source = site_source(view, site);
+                let shown = site.trim_start_matches('.');
+                let sub = if *removable {
+                    format!("{source} \u{b7} saved as {site}")
+                } else {
+                    format!("{source} \u{b7} added for you")
+                };
+                let (_, ()) = ListRow::new(shown, &sub).icon(Icon::Globe).show(ui, |ui| {
+                    if *removable
+                        && kit::icon_button(ui, Icon::Close, &format!("Remove {shown}")).clicked()
+                    {
+                        remove = Some(at);
+                    }
+                });
+            },
+        )
+    };
+    if let Some(at) = remove {
+        settings.network.allowed_domains.remove(at);
+    }
+    if add {
+        match site_to_add(settings, &typed.sites.add) {
+            Ok(site) => {
+                settings.network.allowed_domains.push(site);
+                typed.sites.add.clear();
             }
-        });
-        ui.add_space(4.0);
-        kit::separator(ui);
-        ui.add_space(4.0);
-        // The box comes first, so Tab goes from it to the button; it is sized to leave the
-        // button's room.
-        ui.horizontal(|ui| {
-            ui.add_space(12.0);
-            let button = Btn::new("Add a site").small();
-            let room = ui.available_width()
-                - button.natural_width(ui)
-                - ui.spacing().item_spacing.x
-                - 12.0;
-            let site = Input::new(&mut typed.new_site)
-                .placeholder("Paste an address, e.g. https://www.kilonova.ro/problems")
-                .width(room)
-                .show(ui);
-            name_for_readers(ui, &site, "Site to add");
-            let site_name = normalize_site(&typed.new_site);
-            let add = ui.add_enabled_ui(!site_name.is_empty(), |ui| button.show(ui).clicked());
-            if add.inner {
-                if !settings.network.allowed_domains.contains(&site_name) {
-                    settings.network.allowed_domains.push(site_name);
-                    typed.domains = settings.network.allowed_domains.join("\n");
-                }
-                typed.new_site.clear();
-            }
-        });
-        ui.add_space(4.0);
-    });
+            Err(why) => typed.sites.note = why,
+        }
+    }
 }
 
 /// Whether a stick may open the venue network's rules to reach the judges when the Hub and every
@@ -1002,8 +1016,8 @@ fn network_fallback(ui: &mut Ui, settings: &mut Settings) {
     let mut on = settings.fallback.as_ref().is_some_and(|f| f.enabled);
     switch_row(
         ui,
-        "Open a fallback when the judges cannot be reached",
-        "Only when the venue network is up, or gone without the contestant switching it off, and the Hub and every judge are unreachable. DNS is pinned and plain http is refused while it is open.",
+        "Open a fallback page if the judges cannot be reached",
+        "",
         &mut on,
     );
     set_fallback_enabled(settings, on);
@@ -1100,114 +1114,230 @@ pub fn stick_identity(ui: &mut Ui, settings: &mut Settings) {
     });
 }
 
-/// The group "More": what the profile fixes without a choice, folded away.
-pub fn more(ui: &mut Ui, settings: &Settings, hub: &str, body: impl FnOnce(&mut Ui)) {
-    titled(ui, "More", |ui| {
-        let password = if settings.admin_password_hash.is_some() {
-            "hash only"
-        } else {
-            "image default"
-        };
-        kit::disclosure_row(ui, "more-admin", "Admin account password", password, |ui| {
-            widgets::hint(
-                ui,
-                "Comes from the contest on the Hub. Kept as a hash, never shown.",
-            );
+/// "Team and site", a row under "More": folded away because most contests need neither. They belong
+/// to the write, not the profile, and an empty one becomes the default when the sticks are written.
+pub fn team_and_site(ui: &mut Ui, pick: &mut crate::state::WritePick) {
+    let key = ui.make_persistent_id("team-and-site-open");
+    let open = ui.data(|data| data.get_temp::<bool>(key)).unwrap_or(false);
+    let value = match (pick.team.trim(), pick.site.trim()) {
+        ("", "") => "Not set".to_owned(),
+        (team, "") => team.to_owned(),
+        ("", site) => site.to_owned(),
+        (team, site) => format!("{team} \u{b7} {site}"),
+    };
+    kit::section_label(ui, "More");
+    kit::group(ui, |ui| {
+        let (response, ()) = ListRow::new("Team and site", "").show(ui, |ui| {
+            let t = tokens(ui.ctx());
+            let (rect, _) = ui.allocate_exact_size(vec2(14.0, 14.0), egui::Sense::hover());
+            let icon = if open {
+                Icon::ChevronDown
+            } else {
+                Icon::ChevronRight
+            };
+            kit::paint_icon(ui.painter(), icon, rect.center(), t.c.muted);
+            widgets::hint(ui, &value);
         });
-        kit::separator(ui);
-        kit::disclosure_row(ui, "more-fixed", "Fixed by Forge", "4", |ui| {
-            let heartbeat = format!("Every {} seconds", settings.api.heartbeat_s);
-            for (label, value) in [
-                ("Heartbeat to the Hub", heartbeat.as_str()),
-                ("Hub address", hub),
-                ("Stick key window", "None"),
-                ("Recordings", "Stay on the stick"),
-            ] {
-                ui.horizontal(|ui| {
-                    ui.add_space(0.0);
-                    widgets::hint(ui, label);
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        widgets::text(ui, value);
-                    });
-                });
-            }
-        });
-        kit::separator(ui);
-        kit::disclosure_row(ui, "more-file", "Profile file", "", body);
-    });
-}
-
-/// The page "Screen recording".
-pub fn recording_page(ui: &mut Ui, settings: &mut Settings) {
-    titled(ui, "Screen recording", |ui| {
-        mode_cards(ui, &mut settings.recording.mode);
-        // Recordings always stay on the stick: drop any retention an older profile saved.
-        settings.recording.retention_days = None;
-    });
-    if !recording_fields(settings.recording.mode).is_empty() {
-        titled(ui, "Recording settings", |ui| recording(ui, settings));
-    }
-}
-
-/// The four modes in one segmented control, with one line under it about the one that is chosen.
-fn mode_cards(ui: &mut Ui, mode: &mut RecordingMode) {
-    let options = RecordingMode::ALL.map(|candidate| (candidate, mode_name(candidate)));
-    ui.add_space(8.0);
-    ui.horizontal(|ui| {
-        ui.add_space(12.0);
-        kit::segmented(ui, mode, &options);
-        kit::info_icon(ui, mode_text(*mode));
-    });
-    ui.add_space(8.0);
-}
-
-fn recording(ui: &mut Ui, settings: &mut Settings) {
-    let recording = &mut settings.recording;
-    let fields = recording_fields(recording.mode);
-    for (at, shown) in fields.iter().enumerate() {
-        if at > 0 {
+        if response.clicked() {
+            ui.data_mut(|data| data.insert_temp(key, !open));
+        }
+        if open {
             kit::separator(ui);
+            text_row(
+                ui,
+                "Team",
+                "{team} in the computer name. Empty: default team.",
+                &mut pick.team,
+            );
+            kit::separator(ui);
+            text_row(
+                ui,
+                "Site",
+                "{site} in the computer name. Empty: default site.",
+                &mut pick.site,
+            );
         }
-        match shown {
-            RecordingField::StartDelay => {
-                let held = recording.start_delay_s.to_string();
-                number_row(
-                    ui,
-                    "Start after (seconds)",
-                    "Keeps boot and login fast.",
-                    held,
-                    |text| {
-                        recording.start_delay_s = whole_number(text, 0);
-                    },
-                );
-            }
-            RecordingField::SnapshotInterval => {
-                let held = recording.snapshot_interval_s.unwrap_or(10).to_string();
-                number_row(
-                    ui,
-                    "Snapshot every (seconds)",
-                    "Seconds between pictures.",
-                    held,
-                    |text| {
-                        recording.snapshot_interval_s = optional_count(text);
-                    },
-                );
-            }
-            RecordingField::Upload => {
-                let options = [
-                    (UploadMode::Keep, "Keep on the stick"),
-                    (UploadMode::AfterContest, "Upload after the contest"),
-                    (UploadMode::DuringContest, "Upload during the contest"),
-                ];
-                kit::form_row(ui, "Recording upload", "", |ui, id| {
-                    narrow(ui, |ui| {
-                        widgets::select(ui, "recording-upload", &mut recording.upload, &options)
-                            .labelled_by(id);
-                    });
-                });
-            }
+    });
+}
+
+/// The three kinds of recording the page offers; the quality of a video is chosen apart.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Capture {
+    Off,
+    Screenshots,
+    Video,
+}
+
+fn capture_of(mode: RecordingMode) -> Capture {
+    match mode {
+        RecordingMode::Off => Capture::Off,
+        RecordingMode::Snapshots => Capture::Screenshots,
+        _ => Capture::Video,
+    }
+}
+
+/// The mode a chosen kind means: a video keeps the quality it had, or starts low.
+fn mode_for(capture: Capture, was: RecordingMode) -> RecordingMode {
+    match capture {
+        Capture::Off => RecordingMode::Off,
+        Capture::Screenshots => RecordingMode::Snapshots,
+        Capture::Video if capture_of(was) == Capture::Video => was,
+        Capture::Video => RecordingMode::Low,
+    }
+}
+
+/// The small line icon of a kind of recording.
+fn paint_capture(painter: &egui::Painter, capture: Capture, c: egui::Pos2, color: egui::Color32) {
+    let stroke = egui::Stroke::new(1.4, color);
+    match capture {
+        Capture::Off => {
+            painter.circle_stroke(c, 6.5, stroke);
+            painter.line_segment([c + vec2(-4.5, 4.5), c + vec2(4.5, -4.5)], stroke);
+        }
+        Capture::Screenshots => {
+            let body = egui::Rect::from_center_size(c, vec2(14.0, 10.0));
+            painter.rect_stroke(body, 2.0, stroke, egui::StrokeKind::Inside);
+            painter.circle_stroke(c, 2.6, stroke);
+        }
+        Capture::Video => {
+            let body = egui::Rect::from_center_size(c + vec2(-1.5, 0.0), vec2(10.0, 9.0));
+            painter.rect_stroke(body, 2.0, stroke, egui::StrokeKind::Inside);
+            painter.add(egui::Shape::line(
+                vec![
+                    c + vec2(4.0, -1.5),
+                    c + vec2(7.5, -3.5),
+                    c + vec2(7.5, 3.5),
+                    c + vec2(4.0, 1.5),
+                ],
+                stroke,
+            ));
         }
     }
+}
+
+/// A row of pills on a grey track; the chosen one is raised and white. True when it changed.
+fn pill_bar<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    value: &mut T,
+    options: &[(T, &str, Option<Capture>)],
+    height: f32,
+) -> bool {
+    let t = tokens(ui.ctx());
+    let mut changed = false;
+    egui::Frame::new()
+        .fill(t.c.pushed)
+        .corner_radius(height / 2.0 + 3.0)
+        .inner_margin(3)
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.horizontal(|ui| {
+                for (option, label, icon) in options {
+                    let on = *value == *option;
+                    let ink = if on { t.c.selected_text } else { t.c.muted };
+                    let galley = ui.painter().layout_no_wrap(
+                        (*label).to_owned(),
+                        crate::theme::font(crate::theme::Weight::Semibold, t.s.rem),
+                        ink,
+                    );
+                    let lead = if icon.is_some() { 24.0 } else { 0.0 };
+                    let size = vec2(galley.size().x + 36.0 + lead, height);
+                    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+                    response.widget_info(|| {
+                        egui::WidgetInfo::selected(egui::Role::Button, true, on, *label)
+                    });
+                    if on {
+                        ui.painter().rect_filled(rect, height / 2.0, t.c.panel);
+                        ui.painter().rect_stroke(
+                            rect,
+                            height / 2.0,
+                            egui::Stroke::new(1.0, t.c.line),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                    let mut left = rect.left() + 18.0;
+                    if let Some(icon) = icon {
+                        paint_capture(
+                            ui.painter(),
+                            *icon,
+                            egui::pos2(left + 8.0, rect.center().y),
+                            ink,
+                        );
+                        left += lead;
+                    }
+                    ui.painter().galley(
+                        egui::pos2(left, rect.center().y - galley.size().y / 2.0),
+                        galley,
+                        ink,
+                    );
+                    if response
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked()
+                        && !on
+                    {
+                        *value = *option;
+                        changed = true;
+                    }
+                }
+            });
+        });
+    changed
+}
+
+/// The page "Screen recording": what is recorded, and how it is uploaded.
+pub fn recording_page(ui: &mut Ui, settings: &mut Settings) {
+    let t = tokens(ui.ctx());
+    section_head(ui, "Screen recording", "", |_| {});
+    let recording = &mut settings.recording;
+    let mut capture = capture_of(recording.mode);
+    let mut mode = recording.mode;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 14.0;
+        let kinds = [
+            (Capture::Off, "Off", Some(Capture::Off)),
+            (
+                Capture::Screenshots,
+                "Screenshots",
+                Some(Capture::Screenshots),
+            ),
+            (Capture::Video, "Video", Some(Capture::Video)),
+        ];
+        if pill_bar(ui, &mut capture, &kinds, 34.0) {
+            mode = mode_for(capture, mode);
+        }
+        if capture == Capture::Video {
+            let (rect, _) = ui.allocate_exact_size(vec2(1.0, 22.0), egui::Sense::hover());
+            ui.painter().rect_filled(rect, 0.0, t.c.line_strong);
+            let qualities = [
+                (RecordingMode::Low, "Low", None),
+                (RecordingMode::Standard, "Standard", None),
+            ];
+            pill_bar(ui, &mut mode, &qualities, 28.0);
+        }
+    });
+    recording.mode = mode;
+    if mode == RecordingMode::Off {
+        return;
+    }
+    kit::group(ui, |ui| {
+        kit::form_row(ui, "Upload", "", |ui, _| {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let options = [
+                    (UploadMode::DuringContest, "While it runs"),
+                    (UploadMode::AfterContest, "After the contest"),
+                ];
+                kit::segmented(ui, &mut recording.upload, &options);
+            });
+        });
+        kit::separator(ui);
+        // A stick keeps its recordings unless the profile says when to delete them.
+        let mut keep = recording.retention_days.is_none();
+        switch_row(ui, "Keep a copy on the stick", "", &mut keep);
+        recording.retention_days = if keep {
+            None
+        } else {
+            Some(recording.retention_days.unwrap_or(1))
+        };
+    });
 }
 
 #[cfg(test)]
@@ -1235,14 +1365,6 @@ mod tests {
     }
 
     #[test]
-    fn the_sites_are_one_per_line_without_blanks() {
-        assert_eq!(
-            parse_domains(" codeforces.com \n\n  example.org\n"),
-            ["codeforces.com", "example.org"]
-        );
-    }
-
-    #[test]
     fn a_typed_site_is_stored_with_a_leading_dot_and_nothing_else() {
         assert_eq!(
             normalize_site(" https://WWW.Kilonova.ro:443/problems?x=1 "),
@@ -1258,12 +1380,33 @@ mod tests {
     }
 
     #[test]
-    fn only_the_recording_settings_of_the_mode_are_shown() {
-        assert!(recording_fields(RecordingMode::Off).is_empty());
-        let snapshot = RecordingField::SnapshotInterval;
-        assert!(recording_fields(RecordingMode::Snapshots).contains(&snapshot));
-        let low = recording_fields(RecordingMode::Low);
-        assert!(low.len() == 2 && !low.contains(&snapshot));
+    fn the_recording_page_keeps_the_video_quality_and_maps_the_kinds() {
+        assert_eq!(
+            mode_for(Capture::Video, RecordingMode::Standard),
+            RecordingMode::Standard
+        );
+        assert_eq!(
+            mode_for(Capture::Video, RecordingMode::Off),
+            RecordingMode::Low
+        );
+        assert_eq!(
+            mode_for(Capture::Screenshots, RecordingMode::Low),
+            RecordingMode::Snapshots
+        );
+        assert_eq!(capture_of(RecordingMode::Standard), Capture::Video);
+        assert_eq!(capture_of(RecordingMode::Snapshots), Capture::Screenshots);
+    }
+
+    #[test]
+    fn a_typed_bookmark_is_a_name_and_an_address() {
+        let b = parse_bookmark(" Contest rules  https://example.org/rules ").expect("bookmark");
+        assert_eq!(
+            (b.title.as_str(), b.url.as_str()),
+            ("Contest rules", "https://example.org/rules")
+        );
+        let b = parse_bookmark("https://www.kilonova.ro/x").expect("bookmark");
+        assert_eq!(b.title, "kilonova.ro");
+        assert!(parse_bookmark("  ").is_none());
     }
 
     #[test]
@@ -1432,12 +1575,7 @@ mod tests {
     }
 
     #[test]
-    fn numbers_fall_back_and_text_is_cut_at_its_length() {
-        assert_eq!(whole_number("", 1), 1);
-        assert_eq!(whole_number("0", 1), 1);
-        assert_eq!(whole_number("90", 1), 90);
-        assert_eq!(optional_count::<u32>("0"), Some(0));
-        assert_eq!(optional_count::<u32>("7"), Some(7));
+    fn typed_text_is_cut_at_its_length() {
         let mut label = "\u{103}".repeat(12);
         limit(&mut label, 11);
         assert_eq!(label.chars().count(), 11);

@@ -494,13 +494,13 @@ impl Screen {
         }
     }
 
-    /// Saving a profile that has a file to somewhere else. The earlier web window had neither
-    /// button, so they stand apart at the end of the page.
-    pub(super) fn other_places(&mut self, ui: &mut Ui, state: &mut AppState) {
-        let Some(path) = &state.profile_path else {
-            return;
-        };
-        let outside = state.data().is_some_and(|data| !path.starts_with(data));
+    /// The end of the Advanced tab: saving the profile to somewhere else, and deleting it.
+    pub(super) fn profile_actions(&mut self, ui: &mut Ui, state: &mut AppState) {
+        let outside = state
+            .profile_path
+            .as_ref()
+            .zip(state.data())
+            .is_some_and(|(path, data)| !path.starts_with(data));
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = tokens(ui.ctx()).s.gap;
             if Btn::new("Save as\u{2026}").small().show(ui).clicked()
@@ -513,6 +513,17 @@ impl Screen {
             let copy = "Save a copy in the Forge folder";
             if outside && Btn::new(copy).small().show(ui).clicked() {
                 self.save_in_forge_folder(state);
+            }
+            if Btn::new("Delete profile\u{2026}")
+                .danger()
+                .small()
+                .show(ui)
+                .clicked()
+            {
+                self.confirm_delete = Some((
+                    state.profile_path.clone(),
+                    state.profile.as_ref().and_then(|p| p.hub_id.clone()),
+                ));
             }
         });
     }
