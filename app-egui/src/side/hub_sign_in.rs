@@ -16,7 +16,6 @@ use eframe::egui::{
     text::LayoutJob, vec2,
 };
 
-use crate::kit;
 use crate::state::AppState;
 use crate::theme::{Tokens, Weight, font, tokens};
 use crate::widgets::{self, Btn};
@@ -380,43 +379,50 @@ impl Screen {
         }
         let asked = self.cancel.load(Ordering::Relaxed);
         let mut cancel = false;
-        widgets::dialog(ctx, "hub-sign-in", 400.0, |ui| {
-            cancel = widgets::dialog_title(ui, "Sign in to the Hub");
-            let Some((code, url, since)) = &self.code else {
-                widgets::hint(ui, "Asking the Hub for a code\u{2026}");
-                cancel |= Btn::new("Cancel").enabled(!asked).show(ui).clicked();
-                return;
-            };
-            let page = url.strip_prefix("https://").unwrap_or(url);
-            let text = format!(
-                "Check that the Hub page in your browser shows this code, then select Yes. If nothing opens, go to {page} and enter it."
-            );
-            widgets::hint(ui, &text);
-            ui.horizontal(|ui| {
-                code_box(ui, code);
-                if kit::icon_button(ui, kit::Icon::Copy, "Copy the code").clicked() {
-                    ui.ctx().copy_text(code.clone());
+        let code = self.code.clone();
+        let ((), (), closed, _) = widgets::dialog_parts(
+            ctx,
+            "hub-sign-in",
+            440.0,
+            "Sign in to the Hub",
+            false,
+            |ui| match &code {
+                None => {
+                    widgets::hint(ui, "Asking the Hub for a code\u{2026}");
                 }
-            });
-            // Rounded up, so the countdown starts at 10:00.
-            let left = SIGN_IN_WAIT.saturating_sub(since.elapsed());
-            let left = left.as_millis().div_ceil(1000);
-            let waiting = format!(
-                "Waiting for you to confirm on the Hub page \u{b7} {}:{:02}",
-                left / 60,
-                left % 60
-            );
-            widgets::hint(ui, &waiting);
-            ui.ctx().request_repaint_after(Duration::from_secs(1));
-            ui.horizontal(|ui| {
+                Some((code, url, since)) => {
+                    widgets::hint(
+                        ui,
+                        "A page opened in your browser. Check that it shows this code, then confirm there.",
+                    );
+                    code_card(ui, code);
+                    address_line(ui, &plain_address(url));
+                    // Rounded up, so the countdown starts at 10:00.
+                    let left = SIGN_IN_WAIT.saturating_sub(since.elapsed());
+                    let left = left.as_millis().div_ceil(1000);
+                    let waiting = format!(
+                        "Waiting for you to confirm on the Hub page \u{b7} {}:{:02}",
+                        left / 60,
+                        left % 60
+                    );
+                    widgets::hint(ui, &waiting);
+                    ui.ctx().request_repaint_after(Duration::from_secs(1));
+                }
+            },
+            |ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if Btn::new("Open page").primary().show(ui).clicked() {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    if let Some((code, url, _)) = &code
+                        && Btn::new("Open the page").primary().show(ui).clicked()
+                    {
                         let _ = open::that(prefilled(url, code));
                     }
                     cancel |= Btn::new("Cancel").enabled(!asked).show(ui).clicked();
                 });
-            });
-        });
+            },
+            true,
+        );
+        cancel |= closed;
         // Only asks the worker to stop: the screen changes when it has answered, so no second
         // sign-in can start while this one may still get a session.
         if cancel && !asked {
@@ -427,24 +433,38 @@ impl Screen {
     /// The list of organizations to pick from. It can be closed only when one is already in use.
     fn organization_dialog(&mut self, ctx: &Context) {
         let mut picked = None;
-        let mut close = false;
-        widgets::dialog(ctx, "hub-organization", 400.0, |ui| {
-            close = widgets::dialog_title(ui, "Choose an organization");
-            widgets::hint(
-                ui,
-                "This account belongs to several organizations. Forge works in one at a time.",
-            );
-            for found in &self.organizations {
-                let on = self.current.as_deref() == Some(found.slug.as_str());
-                let mut button = Btn::new(found.title()).full_width();
-                if on {
-                    button = button.primary();
+        let closable = self.current.is_some();
+        let ((), cancelled, closed, _) = widgets::dialog_parts(
+            ctx,
+            "hub-organization",
+            460.0,
+            "Choose an organization",
+            false,
+            |ui| {
+                widgets::hint(
+                    ui,
+                    "This account belongs to several organizations. Forge works in one at a time.",
+                );
+                for found in &self.organizations {
+                    let on = self.current.as_deref() == Some(found.slug.as_str());
+                    let mut button = Btn::new(found.title()).full_width();
+                    if on {
+                        button = button.primary();
+                    }
+                    if button.show(ui).clicked() {
+                        picked = Some(found.slug.clone());
+                    }
                 }
-                if button.show(ui).clicked() {
-                    picked = Some(found.slug.clone());
-                }
-            }
-        });
+            },
+            |ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    closable && Btn::new("Cancel").show(ui).clicked()
+                })
+                .inner
+            },
+            closable,
+        );
+        let close = closed || cancelled;
         if let Some(slug) = picked {
             self.choose(&slug);
         } else if close && self.current.is_some() {
@@ -673,6 +693,70 @@ fn instructions(url: &str) -> String {
 }
 
 /// The Hub page for the code, with the code already in it, so the admin only has to confirm it.
+/// The address to type by hand: the Hub's host and path, without the scheme or the query.
+fn plain_address(url: &str) -> String {
+    let url = url.split_once("://").map_or(url, |(_, rest)| rest);
+    url.split(['?', '#']).next().unwrap_or(url).to_owned()
+}
+
+/// The code, large, in a teal card with its Copy button: the one thing to compare with the page.
+fn code_card(ui: &mut Ui, code: &str) {
+    let t = tokens(ui.ctx());
+    Frame::new()
+        .fill(t.c.accent_soft)
+        .stroke(Stroke::new(2.0, t.c.accent))
+        .corner_radius(t.s.radius_lg)
+        .inner_margin(Margin::symmetric(20, 14))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    widgets::paragraph(
+                        ui,
+                        "Enter this code",
+                        Weight::Semibold,
+                        t.s.hint,
+                        t.c.selected_text,
+                        1.3,
+                    );
+                    let size = 36.0;
+                    let format = TextFormat {
+                        font_id: font(Weight::Mono, size),
+                        color: t.c.selected_text,
+                        extra_letter_spacing: 0.12 * size,
+                        ..TextFormat::default()
+                    };
+                    let label = ui.label(LayoutJob::single_section(code.to_owned(), format));
+                    // Read letter by letter.
+                    let spelled: Vec<String> = code.chars().map(String::from).collect();
+                    let name = format!("Your code is {}", spelled.join(" "));
+                    label.widget_info(|| WidgetInfo::labeled(Role::Label, true, &name));
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if Btn::new("Copy").show(ui).clicked() {
+                        ui.ctx().copy_text(code.to_owned());
+                    }
+                });
+            });
+        });
+}
+
+/// The address to type when no page opened: quiet, under the code, selectable, with a Copy button.
+fn address_line(ui: &mut Ui, address: &str) {
+    let t = tokens(ui.ctx());
+    ui.horizontal(|ui| {
+        ui.add_space(4.0);
+        widgets::hint(ui, "Nothing opened? Go to");
+        widgets::paragraph(ui, address, Weight::Mono, t.rem(0.9), t.c.text, 1.3);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if Btn::new("Copy").small().show(ui).clicked() {
+                ui.ctx().copy_text(address.to_owned());
+            }
+        });
+    });
+}
+
 fn prefilled(url: &str, code: &str) -> String {
     format!("{url}?code={code}")
 }
@@ -739,6 +823,16 @@ fn code_box(ui: &mut Ui, code: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_typed_address_is_the_host_and_path_only() {
+        assert_eq!(
+            plain_address("https://hub.example.org/code"),
+            "hub.example.org/code"
+        );
+        assert_eq!(plain_address("https://h.org/code?code=X#a"), "h.org/code");
+        assert_eq!(plain_address("h.org/code"), "h.org/code");
+    }
 
     #[test]
     fn an_answer_ends_only_the_question_that_is_still_open() {

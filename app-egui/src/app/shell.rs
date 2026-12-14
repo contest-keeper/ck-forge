@@ -13,12 +13,13 @@ use super::{
     ADD, EDIT, FILES, Forge, IMAGES, MAKE, PROFILE, PROFILES, RETIRE, SETTINGS, STEPS, STICKS,
     WRITE,
 };
+use crate::chrome;
 use crate::contest::{Ask, Tab};
 use crate::kit::{self, Icon};
 use crate::theme::{Mode, Theme, Tokens, Weight, font};
 use crate::widgets::{self, Btn};
 
-const SIDEBAR_MODERN: f32 = 210.0;
+pub(super) const SIDEBAR_MODERN: f32 = 210.0;
 
 /// The height of the open account menu: two rows, the gaps and the line under them.
 /// The open account menu: `rows` rows of 28, the gaps between them and the line above the card.
@@ -184,6 +185,14 @@ impl Forge {
                     .frame(Frame::new().inner_margin(Margin::symmetric(0, 2)))
                     .show(ui, |ui| self.account_card(ui, t));
                 ui.spacing_mut().item_spacing.y = 1.0;
+                if chrome::controls() == chrome::Controls::Floating {
+                    // Room for the traffic lights, which also move the window.
+                    let (_, response) = ui.allocate_exact_size(
+                        vec2(ui.available_width(), chrome::MAC_SPACER),
+                        Sense::click_and_drag(),
+                    );
+                    chrome::drag_area(ui, &response);
+                }
                 group_label(ui, t, "Make a stick", true);
                 for (at, step) in STEPS.iter().enumerate().take(WRITE + 1) {
                     let download = self.make.download_progress().filter(|_| at == MAKE);
@@ -441,19 +450,26 @@ impl Forge {
         if !ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false) {
             return;
         }
-        let (choice, _) = widgets::dialog(ctx, "sign-out", 380.0, |ui| {
-            widgets::dialog_title(ui, "Sign out of the Hub?");
-            let mut out = None;
-            ui.horizontal(|ui| {
-                if Btn::new("Cancel").show(ui).clicked() {
-                    out = Some(false);
-                }
+        let ((), answer, closed) = widgets::question(
+            ctx,
+            "sign-out",
+            400.0,
+            "Sign out of the Hub?",
+            |ui| {
+                widgets::hint(ui, "You can sign in again any time.");
+            },
+            |ui| {
+                let mut choice = None;
                 if Btn::new("Sign out").danger().show(ui).clicked() {
-                    out = Some(true);
+                    choice = Some(true);
                 }
-            });
-            out
-        });
+                if Btn::new("Cancel").show(ui).clicked() {
+                    choice = Some(false);
+                }
+                choice
+            },
+        );
+        let choice = answer.or(closed.then_some(false));
         match choice {
             Some(true) => {
                 self.hub.end_session();

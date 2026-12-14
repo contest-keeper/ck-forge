@@ -9,7 +9,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 
 use ck_admin_core::{HUB_URL, HubSession, HubStick, list_sticks, retire_stick_credential, vault};
-use eframe::egui::{Align, Context, Frame, Layout, Margin, ScrollArea, Stroke, Ui, vec2};
+use eframe::egui::{Align, Context, Frame, Layout, Margin, ScrollArea, Stroke, Ui};
 
 use crate::kit::{self, Icon, ListRow};
 use crate::make::format::stick_name;
@@ -738,47 +738,59 @@ fn bullet(ui: &mut Ui, text: &str) {
 pub fn confirm_retire(ctx: &Context, sticks: &[HubStick]) -> Option<Choice> {
     let one = sticks.len() == 1;
     let pick = |single: &'static str, many: &'static str| if one { single } else { many };
-    let (answer, dismissed) = widgets::dialog(ctx, "retire-old", 440.0, |ui| {
-        let t = tokens(ui.ctx());
-        let heading = pick(
-            "This stick was written before",
-            "These sticks were written before",
-        );
-        widgets::paragraph(ui, heading, Weight::Bold, t.s.h2, t.c.text, 1.35);
-        widgets::text(
-            ui,
-            &format!(
-                "The Hub has {} from your account on {} you are about to erase:",
-                pick("a stick", "sticks"),
-                pick("the disk", "these disks"),
-            ),
-        );
-        ScrollArea::vertical()
-            .id_salt("retire-old-list")
-            .max_height(160.0)
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
-                for stick in sticks {
-                    let name = stick_name(stick, sticks);
-                    bullet(ui, &name);
-                }
-            });
-        widgets::paragraph(
-            ui,
-            &format!(
-                "Retiring permanently ends the old key at the Hub: that stick can no longer \
-                 report, although its history remains visible. Forge does this only after the new \
-                 {} written and checked. A failed write retires nothing.",
-                pick("stick is", "sticks are"),
-            ),
-            Weight::Regular,
-            t.s.hint,
-            t.c.muted,
-            1.45,
-        );
-        let mut answer = None;
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
+    let heading = pick(
+        "This stick was written before",
+        "These sticks were written before",
+    );
+    let ((), answer, closed) = widgets::question(
+        ctx,
+        "retire-old",
+        460.0,
+        heading,
+        |ui| {
+            let t = tokens(ui.ctx());
+            widgets::text(
+                ui,
+                &format!(
+                    "The Hub has {} from your account on {} you are about to erase:",
+                    pick("a stick", "sticks"),
+                    pick("the disk", "these disks"),
+                ),
+            );
+            ScrollArea::vertical()
+                .id_salt("retire-old-list")
+                .max_height(160.0)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    for stick in sticks {
+                        let name = stick_name(stick, sticks);
+                        bullet(ui, &name);
+                    }
+                });
+            widgets::paragraph(
+                ui,
+                &format!(
+                    "Retiring permanently ends the old key at the Hub: that stick can no longer \
+                     report, although its history remains visible. Forge does this only after the new \
+                     {} written and checked. A failed write retires nothing.",
+                    pick("stick is", "sticks are"),
+                ),
+                Weight::Regular,
+                t.s.hint,
+                t.c.muted,
+                1.45,
+            );
+        },
+        |ui| {
+            let mut answer = None;
+            let retire = pick("Write and retire old key", "Write and retire old keys");
+            if Btn::new(retire).danger().show(ui).clicked() {
+                answer = Some(Choice::Retire);
+            }
+            let keep = pick("Write and keep old key", "Write and keep old keys");
+            if Btn::new(keep).show(ui).clicked() {
+                answer = Some(Choice::Keep);
+            }
             let cancel = Btn::new("Cancel").show(ui);
             // The keyboard starts on the answer that erases nothing.
             if ui.memory(|memory| memory.focused().is_none()) {
@@ -787,18 +799,10 @@ pub fn confirm_retire(ctx: &Context, sticks: &[HubStick]) -> Option<Choice> {
             if cancel.clicked() {
                 answer = Some(Choice::Cancel);
             }
-            let keep = pick("Write and keep old key", "Write and keep old keys");
-            if Btn::new(keep).show(ui).clicked() {
-                answer = Some(Choice::Keep);
-            }
-            let retire = pick("Write and retire old key", "Write and retire old keys");
-            if Btn::new(retire).danger().show(ui).clicked() {
-                answer = Some(Choice::Retire);
-            }
-        });
-        answer
-    });
-    answer.or(dismissed.then_some(Choice::Cancel))
+            answer
+        },
+    );
+    answer.or(closed.then_some(Choice::Cancel))
 }
 
 #[cfg(test)]
