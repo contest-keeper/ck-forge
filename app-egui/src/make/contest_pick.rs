@@ -1,6 +1,6 @@
-//! The contest, team and site of a write, chosen on the page "Sticks to write". They are not part
-//! of a profile: a stick gets the contest from here, team and site from here, the rest from the
-//! profile.
+//! The contest of a write, chosen in the first step, and its team and site, chosen on the page
+//! "Sticks to write". They are not part of a profile: a stick gets them from here, the rest from
+//! the profile.
 
 use ck_admin_core::{ContestChoice, HubContest};
 use ck_protocol::Platform;
@@ -24,16 +24,29 @@ fn judge_name(platform: Option<Platform>) -> &'static str {
 }
 
 /// The Hub's contests as a list to choose from, or the name, judge and round typed by hand when
-/// the admin is signed out or the Hub has none. Team and site follow.
-pub fn show(ui: &mut Ui, pick: &mut WritePick, contests: Option<&[HubContest]>, idle: bool) {
+/// the admin is signed out or the Hub has none. True when the choice changed.
+pub fn contest(
+    ui: &mut Ui,
+    pick: &mut WritePick,
+    contests: Option<&[HubContest]>,
+    idle: bool,
+) -> bool {
+    let before = pick.contest.clone();
     kit::section_label(ui, "Contest");
     ui.add_enabled_ui(idle, |ui| {
+        kit::group(ui, |ui| match contests.filter(|list| !list.is_empty()) {
+            Some(list) => from_hub(ui, &mut pick.contest, list),
+            None => typed(ui, &mut pick.contest, contests.is_some()),
+        });
+    });
+    pick.contest != before
+}
+
+/// Team and site of the sticks about to be written.
+pub fn team_and_site(ui: &mut Ui, pick: &mut WritePick, idle: bool) {
+    kit::section_label(ui, "Team and site");
+    ui.add_enabled_ui(idle, |ui| {
         kit::group(ui, |ui| {
-            match contests.filter(|list| !list.is_empty()) {
-                Some(list) => from_hub(ui, &mut pick.contest, list),
-                None => typed(ui, &mut pick.contest, contests.is_some()),
-            }
-            kit::separator(ui);
             for (label, hint, text) in [
                 (
                     "Team",

@@ -334,6 +334,49 @@ impl LibraryDoc {
     }
 }
 
+/// The most a previewed file may be; a bigger answer is refused instead of filling the disk.
+const MAX_PREVIEW_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Downloads a library file with the Hub session into `folder`, for the system viewer. The session
+/// token only goes in the request header, never into an address another program opens.
+///
+/// # Errors
+/// An invalid id or file name, a Hub error, or a file that cannot be written.
+pub fn download_library_doc(
+    hub: &str,
+    session: &HubSession,
+    doc: &LibraryDoc,
+    folder: &Path,
+) -> Result<std::path::PathBuf, Error> {
+    if !is_valid_doc_name(&doc.id) || !is_valid_stick_file_name(&doc.filename) {
+        return Err(Error::Hub("A document id is not valid.".into()));
+    }
+    let hub = checked_base(hub)?;
+    let url = session.org_url(hub, &format!("/docs/{}/download", doc.id))?;
+    let root = url
+        .strip_prefix(hub)
+        .ok_or_else(|| Error::Hub("The Hub returned an invalid file.".into()))?;
+    let answer = hub_get(hub, session, root)?;
+    if answer.status() != StatusCode::OK {
+        return Err(hub_status(answer.status(), "download the file"));
+    }
+    let io = |_: io::Error| Error::Hub("The file could not be saved on this computer.".into());
+    fs::create_dir_all(folder).map_err(io)?;
+    let path = folder.join(&doc.filename);
+    let mut file = File::create(&path).map_err(io)?;
+    let copied = io::copy(
+        &mut answer.into_body().into_reader().take(MAX_PREVIEW_BYTES + 1),
+        &mut file,
+    )
+    .map_err(io)?;
+    if copied > MAX_PREVIEW_BYTES {
+        drop(file);
+        let _ = fs::remove_file(&path);
+        return Err(Error::Hub("The file is too big to preview.".into()));
+    }
+    Ok(path)
+}
+
 /// The path of a contest's documents on the Hub, below the organization.
 fn contest_docs_url(hub: &str, session: &HubSession, contest: &str) -> Result<String, Error> {
     let name = utf8_percent_encode(contest, PATH_SEGMENT);
@@ -873,6 +916,30 @@ mod library_tests {
         assert!(doc("Rules.PDF").can_preview());
         assert!(doc("a.html").can_preview() && doc("a.txt").can_preview());
         assert!(!doc("cpp.tar.zst").can_preview());
+    }
+
+    #[test]
+    fn a_preview_download_refuses_ids_and_names_that_could_steer_it() {
+        let session = HubSession::restore("token".to_owned(), "a@example.org".to_owned());
+        let doc = |id: &str, filename: &str| LibraryDoc {
+            id: id.to_owned(),
+            name: "x".to_owned(),
+            filename: filename.to_owned(),
+            size: 1,
+            languages: Vec::new(),
+            description: None,
+        };
+        let folder = tempfile::tempdir().expect("folder");
+        for (id, name) in [("../y", "a.pdf"), ("ok", "../a.pdf"), ("ok", "a/b.pdf")] {
+            let refused = download_library_doc(
+                "http://127.0.0.1:9",
+                &session,
+                &doc(id, name),
+                folder.path(),
+            );
+            assert!(refused.is_err(), "{id} {name}");
+        }
+        assert_eq!(fs::read_dir(folder.path()).expect("folder").count(), 0);
     }
 
     #[test]

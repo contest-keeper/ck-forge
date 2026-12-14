@@ -44,6 +44,18 @@ impl Screen {
         (count > 0).then_some(count)
     }
 
+    /// Opens the contest's default profile, when the Hub lists it and it is not open already.
+    pub fn use_default(&mut self, ctx: &egui::Context, state: &mut AppState, hub_id: &str) {
+        let entries = merged(&self.local, self.hub_profiles.as_deref());
+        if let Some(entry) = entries
+            .into_iter()
+            .find(|entry| entry.hub_id.as_deref() == Some(hub_id))
+            && !is_open(state, &entry)
+        {
+            self.apply(ctx, state, entry, false, RowAction::Open);
+        }
+    }
+
     pub fn refresh_hub(&mut self, ctx: &egui::Context) {
         self.clear_messages();
         self.hub.list(ctx);

@@ -20,9 +20,14 @@ use crate::widgets::{self, Btn};
 
 const SIDEBAR_MODERN: f32 = 210.0;
 
+/// The height of the open account menu: two rows, the gaps and the line under them.
+const MENU_HEIGHT: f32 = 28.0 * 2.0 + 2.0 * 2.0 + 1.0;
+
 /// What a sidebar row shows at its left.
 enum Lead {
     Number(usize, bool),
+    /// A download runs: how far it is, 0 to 1.
+    Downloading(f32),
     Icon(Icon),
 }
 
@@ -62,6 +67,19 @@ fn nav_row(
                     mark,
                 );
             }
+        }
+        Lead::Downloading(fraction) => {
+            ui.painter().circle_filled(centre, 9.0, t.c.pushed);
+            let sweep = std::f32::consts::TAU * fraction.clamp(0.0, 1.0);
+            let ring = (0..=32_u8)
+                .map(|at| {
+                    let angle = -std::f32::consts::FRAC_PI_2 + sweep * f32::from(at) / 32.0;
+                    centre + vec2(angle.cos(), angle.sin()) * 8.5
+                })
+                .collect();
+            ui.painter()
+                .add(egui::Shape::line(ring, Stroke::new(2.0, t.c.accent)));
+            kit::paint_icon(ui.painter(), Icon::Download, centre, t.c.accent);
         }
         Lead::Icon(icon) => kit::paint_icon(
             ui.painter(),
@@ -152,24 +170,23 @@ impl Forge {
                     .frame(Frame::new().inner_margin(Margin::symmetric(0, 2)))
                     .show(ui, |ui| self.account_card(ui, t));
                 ui.spacing_mut().item_spacing.y = 1.0;
-                let saved = self.state.profile_path.is_some();
-                let done = [
-                    saved,
-                    self.state.base_path().is_some(),
-                    self.step == WRITE,
-                    self.state.written,
-                ];
                 group_label(ui, t, "Make a stick", true);
-                for (at, done) in done.into_iter().enumerate() {
-                    let done = done && self.step != at;
-                    let row = nav_row(
-                        ui,
-                        t,
-                        &Lead::Number(at, done),
-                        STEPS[at].title,
-                        None,
-                        self.step == at,
-                    );
+                for (at, step) in STEPS.iter().enumerate().take(WRITE + 1) {
+                    let download = self.make.download_progress().filter(|_| at == MAKE);
+                    let lead = match download {
+                        Some(fraction) => Lead::Downloading(fraction),
+                        None => Lead::Number(at, self.step_done(at)),
+                    };
+                    // The profile editor is the first step's page.
+                    let on = self.step == at
+                        || (at == PROFILE && self.step == EDIT && self.edit_from == PROFILE);
+                    let mut row = nav_row(ui, t, &lead, step.title, None, on);
+                    if let Some(fraction) = download {
+                        row = row.on_hover_text(format!(
+                            "Downloading Keeper OS: {:.0}%",
+                            fraction * 100.0
+                        ));
+                    }
                     if row.clicked() {
                         self.go(at, ui.ctx());
                     }
@@ -215,15 +232,32 @@ impl Forge {
         ui.spacing_mut().item_spacing.y = 4.0;
         self.hub.activity(ui);
         if let Some(version) = self.update.waiting_version().map(str::to_owned) {
-            let label = format!("Upgrade to {version}");
-            if Btn::new(&label).primary().full_width().show(ui).clicked() {
-                self.update.reopen();
-            }
-            ui.vertical_centered(|ui| widgets::hint(ui, "New version available"));
+            Frame::new()
+                .fill(t.c.accent_soft)
+                .corner_radius(t.s.radius_lg)
+                .inner_margin(Margin::symmetric(10, 8))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            widgets::strong(ui, "Update available");
+                            widgets::hint(ui, &format!("Version {version}"));
+                        });
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if Btn::new("Update").primary().small().show(ui).clicked() {
+                                self.update.reopen();
+                            }
+                        });
+                    });
+                });
+            ui.add_space(4.0);
         }
         let account = self.hub.account();
         let open_id = egui::Id::unique("account-open");
         let mut open = ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
+        // The menu slides open and shut instead of jumping.
+        let slide = ui.ctx().animate_bool_with_time(open_id, open, 0.15);
         let frame = Frame::new()
             .fill(t.c.panel)
             .stroke(Stroke::new(1.0, if open { t.c.text } else { t.c.line }))
@@ -231,14 +265,21 @@ impl Forge {
             .inner_margin(Margin::symmetric(4, 4));
         frame.show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
-            if open {
-                if self.step == SETTINGS {
-                    ui.painter().rect_filled(
-                        ui.available_rect_before_wrap(),
-                        0.0,
-                        egui::Color32::TRANSPARENT,
-                    );
-                }
+            if slide > 0.0 {
+                let room = ui
+                    .allocate_exact_size(
+                        vec2(ui.available_width(), MENU_HEIGHT * slide),
+                        Sense::hover(),
+                    )
+                    .0;
+                let mut menu = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(room)
+                        .layout(Layout::top_down(Align::Min)),
+                );
+                menu.set_clip_rect(room.intersect(ui.clip_rect()));
+                menu.spacing_mut().item_spacing.y = 2.0;
+                let ui = &mut menu;
                 if nav_row(
                     ui,
                     t,
@@ -279,13 +320,28 @@ impl Forge {
                 &account.initials,
                 account.signed_in,
             );
-            ui.painter().text(
-                pos2(rect.left() + 38.0, rect.center().y - 8.0),
-                Align2::LEFT_CENTER,
-                &account.subtitle,
+            // A long address ends in an ellipsis inside the card; the whole one is on hover.
+            let mut job = egui::text::LayoutJob::simple_singleline(
+                account.subtitle.clone(),
                 font(Weight::Semibold, t.s.rem),
                 t.c.text,
             );
+            job.wrap = egui::text::TextWrapping {
+                max_width: rect.width() - 38.0 - 26.0,
+                max_rows: 1,
+                break_anywhere: true,
+                overflow_character: Some('\u{2026}'),
+            };
+            let galley = ui.painter().layout_job(job);
+            ui.painter().galley(
+                pos2(
+                    rect.left() + 38.0,
+                    rect.center().y - 8.0 - galley.size().y / 2.0,
+                ),
+                galley,
+                t.c.text,
+            );
+            response.clone().on_hover_text(&account.subtitle);
             let dot = if account.signed_in {
                 t.c.ok
             } else {
@@ -464,11 +520,6 @@ impl Forge {
                     _ => {}
                 }
             }
-            STICKS => {
-                if kit::icon_group(ui, &[(Icon::Refresh, "Find sticks again", true)]) == Some(0) {
-                    self.make.refresh_disks(&ctx);
-                }
-            }
             FILES => {
                 let items = [(
                     Icon::Refresh,
@@ -495,8 +546,14 @@ impl Forge {
             )
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
+                    let editing = self.step == EDIT;
                     if self.step > PROFILE && Btn::new("Back").show(ui).clicked() {
-                        self.go(self.step - 1, ui.ctx());
+                        let back = if editing {
+                            self.edit_from
+                        } else {
+                            self.step - 1
+                        };
+                        self.go(back, ui.ctx());
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         match self.step {
@@ -520,7 +577,8 @@ impl Forge {
                                     .show(ui)
                                     .clicked()
                                 {
-                                    self.go(self.step + 1, ui.ctx());
+                                    let next = if editing { MAKE } else { self.step + 1 };
+                                    self.go(next, ui.ctx());
                                 }
                             }
                         }

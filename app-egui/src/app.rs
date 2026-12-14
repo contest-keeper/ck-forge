@@ -23,8 +23,8 @@ struct Step {
 
 const STEPS: [Step; 11] = [
     Step {
-        title: "Profile",
-        hint: "Choose the settings to write",
+        title: "Contest and profile",
+        hint: "Choose the contest and its settings",
     },
     Step {
         title: "Base image",
@@ -190,6 +190,30 @@ impl Forge {
         self.step = target;
     }
 
+    /// Whether a step of "Make a stick" is really done. Both sidebars use this one rule.
+    fn step_done(&self, at: usize) -> bool {
+        match at {
+            PROFILE => {
+                self.state.profile_path.is_some() && !self.state.pick.contest.name.trim().is_empty()
+            }
+            MAKE => self.make.image_ready(&self.state),
+            STICKS => self.make.chosen_sticks() > 0,
+            WRITE => self.state.written,
+            _ => false,
+        }
+    }
+
+    /// The contest comes first: choosing it selects its default profile.
+    fn contest_first(&mut self, ui: &mut Ui) {
+        let contests = self.contest.hub_contests();
+        let idle = !self.make.writing();
+        if make::contest_pick::contest(ui, &mut self.state.pick, contests, idle)
+            && let Some(id) = self.state.pick.contest.default_profile_id.clone()
+        {
+            self.contest.use_default(ui.ctx(), &mut self.state, &id);
+        }
+    }
+
     /// Refuses to close while something runs: a stick write runs on a thread of this program, and
     /// closing would cut it off before the sticks are read back and recorded.
     fn hold_close(&mut self, ctx: &egui::Context) {
@@ -237,7 +261,7 @@ impl Forge {
         } else {
             self.sidebar_modern(ui, &t);
         }
-        if self.step <= WRITE {
+        if self.step <= WRITE || (self.step == EDIT && self.edit_from == PROFILE) {
             self.foot_modern(ui, &t);
         }
         self.head_modern(ui, &t);
@@ -294,10 +318,8 @@ impl Forge {
                 ui.spacing_mut().item_spacing.y = 22.0;
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 4.0;
-                    let saved = self.state.profile_path.is_some();
-                    let done = [saved, false, false, self.state.written];
                     for (at, step) in STEPS.iter().enumerate().take(EDIT) {
-                        let done = done.get(at).copied().unwrap_or(false);
+                        let done = self.step_done(at);
                         if step_button(ui, at, step, at == self.step, done).clicked() {
                             self.go(at, ui.ctx());
                         }
@@ -424,6 +446,9 @@ impl Forge {
                             ui.spacing_mut().item_spacing.y = t.s.gap;
                             match self.step {
                                 PROFILE | PROFILES => {
+                                    if self.step == PROFILE {
+                                        self.contest_first(ui);
+                                    }
                                     let ask = self.contest.show_pick(
                                         ui,
                                         &mut self.state,
@@ -440,12 +465,14 @@ impl Forge {
                                     );
                                     self.after_pick(ask, ui.ctx());
                                 }
-                                MAKE | IMAGES => self.make.show_image(ui, &mut self.state),
-                                STICKS => self.make.show_sticks(
-                                    ui,
-                                    &mut self.state,
-                                    self.contest.hub_contests(),
-                                ),
+                                MAKE | IMAGES => {
+                                    self.make.show_image(ui, &mut self.state);
+                                    if self.step == MAKE && !self.make.is_building() {
+                                        let ctx = ui.ctx().clone();
+                                        self.files.picker(ui, &self.state, &ctx);
+                                    }
+                                }
+                                STICKS => self.make.show_sticks(ui, &mut self.state),
                                 WRITE => self.make.show_write(ui, &mut self.state),
                                 FILES => self.files.show(ui, &self.state),
                                 RETIRE => self.make.show_retire(ui, &self.state),
@@ -655,13 +682,37 @@ mod tests {
     }
 
     #[test]
+    fn a_step_is_checked_only_when_it_is_really_done() {
+        let data = tempfile::tempdir().expect("folder");
+        let mut forge = Forge::sample();
+        forge.state = AppState::load(Some(data.path().to_owned()));
+        let done = |forge: &Forge| [PROFILE, MAKE, STICKS, WRITE].map(|at| forge.step_done(at));
+        // A new window has nothing done, the base image included.
+        assert_eq!(done(&forge), [false; 4]);
+        // The profile counts once it is saved and a contest is chosen.
+        forge.state.pick.contest.name = "RCPC".to_owned();
+        assert!(!forge.step_done(PROFILE));
+        forge.state.save_profile().expect("saved");
+        assert!(forge.step_done(PROFILE));
+        // The checks do not depend on the page that is open.
+        forge.step = PROFILES;
+        assert_eq!(done(&forge), [true, false, false, false]);
+        forge
+            .state
+            .set_base_path(Some(data.path().join("keeper.img")));
+        assert!(forge.step_done(MAKE));
+        forge.state.written = true;
+        assert!(forge.step_done(WRITE));
+    }
+
+    #[test]
     fn the_steps_of_the_design_come_first_and_in_order() {
         let titles: Vec<_> = STEPS.iter().map(|step| step.title).collect();
         assert_eq!(STEPS.len(), SETTINGS + 1);
         assert_eq!(
             [titles[PROFILE], titles[MAKE], titles[STICKS], titles[WRITE]],
             [
-                "Profile",
+                "Contest and profile",
                 "Base image",
                 "Sticks to write",
                 "Erase and write"

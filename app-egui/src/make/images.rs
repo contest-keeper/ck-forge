@@ -170,6 +170,14 @@ impl Screen {
         &self.failure
     }
 
+    /// How far a running download or import is, 0 to 1.
+    pub fn progress(&self) -> Option<f32> {
+        if !self.importing {
+            return None;
+        }
+        Some(self.bar.summary().map_or(0.0, |(_, fraction)| fraction))
+    }
+
     /// Whether a download or an import runs, which the other steps wait for.
     pub fn busy(&self) -> bool {
         self.importing
@@ -338,7 +346,11 @@ impl Screen {
                 let progress = summary.filter(|_| running);
                 let sub = match progress {
                     Some((step, _)) => step.to_owned(),
-                    None => format!("On the Hub \u{b7} {}", format::bytes(image.size)),
+                    None => format!(
+                        "Debian \u{b7} {} \u{b7} {} \u{b7} on the Hub",
+                        image.profile,
+                        format::bytes(image.size)
+                    ),
                 };
                 let row = kit::ListRow::new(&name, &sub).pick(kit::Pick::Radio);
                 let (response, ()) = row.show(ui, |ui| {

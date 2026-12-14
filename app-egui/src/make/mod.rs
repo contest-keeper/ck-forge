@@ -97,17 +97,19 @@ impl Page {
     }
 
     /// The page "Sticks to write".
-    pub fn show_sticks(
-        &mut self,
-        ui: &mut Ui,
-        state: &mut AppState,
-        contests: Option<&[ck_admin_core::HubContest]>,
-    ) {
+    pub fn show_sticks(&mut self, ui: &mut Ui, state: &mut AppState) {
         Self::profile_note(ui, state);
-        let locked = self.locked();
+        // The sticks can be chosen while the image downloads; only the write waits for it.
+        let locked = self.locked() && !self.images.busy();
+        if self.images.busy() {
+            widgets::hint(
+                ui,
+                "Writing starts when the Keeper OS download has finished.",
+            );
+        }
         self.follow(ui.ctx(), state);
         let dev = state.dev_tools();
-        contest_pick::show(ui, &mut state.pick, contests, !locked);
+        contest_pick::team_and_site(ui, &mut state.pick, !locked);
         self.write.sticks_ui(ui, locked, dev);
         self.write.dialog_ui(ui.ctx(), Self::profile_name(state));
     }
@@ -117,6 +119,26 @@ impl Page {
             .profile
             .as_ref()
             .map_or("", |profile| profile.name.as_str())
+    }
+
+    /// How far the download of the base image is, while one runs: for the sidebar.
+    pub fn download_progress(&self) -> Option<f32> {
+        self.images.progress()
+    }
+
+    /// Whether the base image is there and no download or import still changes it.
+    pub fn image_ready(&self, state: &AppState) -> bool {
+        state.base_path().is_some() && !self.images.busy()
+    }
+
+    /// Whether sticks are being written, which nothing of the steps may change.
+    pub fn writing(&self) -> bool {
+        self.write.writing()
+    }
+
+    /// How many sticks are chosen for the write.
+    pub fn chosen_sticks(&self) -> usize {
+        self.write.chosen.len()
     }
 
     /// Whether "Erase and write" can be asked for from the sticks page.
@@ -148,10 +170,6 @@ impl Page {
 
     pub fn refresh_images(&mut self, ctx: &Context) {
         self.images.refresh(ctx.clone());
-    }
-
-    pub fn refresh_disks(&mut self, ctx: &Context) {
-        self.write.find_sticks(ctx);
     }
 
     /// The page "Review and write".
