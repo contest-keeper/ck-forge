@@ -36,11 +36,12 @@ pub use host_wifi::{
 };
 pub use hub::{
     HubContest, HubNotice, HubProfile, HubRound, HubSession, HubStick, HubStickDisk,
-    MintedEnrolmentCode, Pairing, PairingEnd, ProfileSummary, Pushed, delete_profile,
-    fetch_data_recipient, fetch_privacy_notice, fetch_profile, list_contests, list_profiles,
-    list_sticks, mint_enrolment_code, new_profile_id, organization_name, push_registry,
-    push_registry_signed_in, record_config_hash, record_stick_write, retire_stick_credential,
-    sign_out, sign_settings, start_pairing, upload_profile, wait_for_pairing, watch_pairing,
+    MintedEnrolmentCode, Organization, Pairing, PairingEnd, ProfileSummary, Pushed,
+    choose_organization, delete_profile, fetch_data_recipient, fetch_privacy_notice, fetch_profile,
+    list_contests, list_organizations, list_profiles, list_sticks, mint_enrolment_code,
+    new_profile_id, pick_organization, push_registry, push_registry_signed_in, record_config_hash,
+    record_stick_write, retire_stick_credential, sign_out, sign_settings, start_pairing,
+    upload_profile, wait_for_pairing, watch_pairing,
 };
 pub use hub_docs::{
     LibraryDoc, StickDocs, contest_doc_url, contest_picks, download_library_doc, list_library,

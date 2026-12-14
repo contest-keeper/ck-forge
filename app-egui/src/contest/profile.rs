@@ -49,6 +49,7 @@ pub struct Screen {
     local_key: Option<(u64, Option<PathBuf>, bool)>,
     /// The account the Hub's list was asked for.
     listed_for: Option<String>,
+    listed_org: Option<String>,
     /// Confirmation state before replacing unsaved edits or deleting a saved profile.
     pending_discard: Option<PendingDiscard>,
     confirm_delete: Option<DeleteTarget>,
@@ -269,8 +270,10 @@ impl Screen {
                 &mut profile.settings.privacy_notice,
             );
         }
-        if self.listed_for != state.hub_email && !self.hub.busy() {
+        let org = state.hub_org.as_ref().map(|(slug, _)| slug.clone());
+        if (self.listed_for != state.hub_email || self.listed_org != org) && !self.hub.busy() {
             self.listed_for.clone_from(&state.hub_email);
+            self.listed_org = org;
             self.hub_profiles = None;
             self.hub_contests = None;
             self.hub_privacy_notice = None;

@@ -25,6 +25,8 @@ pub struct Page {
     add: add_to_hub::Screen,
     /// The admin the old keys were listed for.
     email: Option<String>,
+    /// The organization (slug) they were listed for.
+    org: Option<String>,
 }
 
 impl Page {
@@ -67,8 +69,10 @@ impl Page {
             state.forget_image(&gone);
             self.write.base_replaced();
         }
-        if self.email != state.hub_email {
+        let org = state.hub_org.as_ref().map(|(slug, _)| slug.clone());
+        if self.email != state.hub_email || self.org != org {
             self.email.clone_from(&state.hub_email);
+            self.org = org;
             // A contest chosen from one account's Hub is not another account's.
             state.pick = crate::state::WritePick::default();
             self.sticks.forget();

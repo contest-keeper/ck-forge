@@ -21,7 +21,10 @@ use crate::widgets::{self, Btn};
 const SIDEBAR_MODERN: f32 = 210.0;
 
 /// The height of the open account menu: two rows, the gaps and the line under them.
-const MENU_HEIGHT: f32 = 28.0 * 2.0 + 2.0 * 2.0 + 1.0;
+/// The open account menu: `rows` rows of 28, the gaps between them and the line above the card.
+fn menu_height(rows: u8) -> f32 {
+    f32::from(rows) * 30.0 + 1.0
+}
 
 /// What a sidebar row shows at its left.
 enum Lead {
@@ -268,7 +271,10 @@ impl Forge {
             if slide > 0.0 {
                 let room = ui
                     .allocate_exact_size(
-                        vec2(ui.available_width(), MENU_HEIGHT * slide),
+                        vec2(
+                            ui.available_width(),
+                            menu_height(2 + u8::from(account.can_switch)) * slide,
+                        ),
                         Sense::hover(),
                     )
                     .0;
@@ -291,6 +297,19 @@ impl Forge {
                 .clicked()
                 {
                     self.go(SETTINGS, ui.ctx());
+                }
+                if account.can_switch
+                    && nav_row(
+                        ui,
+                        t,
+                        &Lead::Icon(Icon::Gear),
+                        "Switch organization",
+                        None,
+                        false,
+                    )
+                    .clicked()
+                {
+                    self.hub.switch_organization();
                 }
                 if account.signed_in {
                     if nav_row(ui, t, &Lead::Icon(Icon::SignOut), "Sign out", None, false).clicked()
@@ -341,7 +360,10 @@ impl Forge {
                 galley,
                 t.c.text,
             );
-            response.clone().on_hover_text(&account.subtitle);
+            response.clone().on_hover_text(match &account.organization {
+                Some(organization) => format!("{}\n{organization}", account.subtitle),
+                None => account.subtitle.clone(),
+            });
             let dot = if account.signed_in {
                 t.c.ok
             } else {
@@ -349,15 +371,30 @@ impl Forge {
             };
             ui.painter()
                 .circle_filled(pos2(rect.left() + 42.0, rect.center().y + 9.0), 3.0, dot);
-            ui.painter().text(
-                pos2(rect.left() + 50.0, rect.center().y + 9.0),
-                Align2::LEFT_CENTER,
-                if account.signed_in {
-                    "Keeper Hub"
-                } else {
-                    "Not signed in"
-                },
+            // The organization the admin works in; "Keeper Hub" until the Hub has said.
+            let line = if account.signed_in {
+                (account.organization.clone()).unwrap_or_else(|| "Keeper Hub".to_owned())
+            } else {
+                "Not signed in".to_owned()
+            };
+            let mut job = egui::text::LayoutJob::simple_singleline(
+                line,
                 font(Weight::Regular, t.s.hint),
+                t.c.muted,
+            );
+            job.wrap = egui::text::TextWrapping {
+                max_width: rect.width() - 50.0 - 26.0,
+                max_rows: 1,
+                break_anywhere: true,
+                overflow_character: Some('\u{2026}'),
+            };
+            let galley = ui.painter().layout_job(job);
+            ui.painter().galley(
+                pos2(
+                    rect.left() + 50.0,
+                    rect.center().y + 9.0 - galley.size().y / 2.0,
+                ),
+                galley,
                 t.c.muted,
             );
             kit::paint_icon(
@@ -627,6 +664,16 @@ impl Forge {
                     });
                 },
             );
+            if let (true, Some((_, name))) = (account.signed_in, self.state.hub_org.clone()) {
+                kit::separator(ui);
+                kit::form_row(ui, &name, "Organization", |ui, _| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if account.can_switch && Btn::new("Switch").small().show(ui).clicked() {
+                            self.hub.switch_organization();
+                        }
+                    });
+                });
+            }
         });
         kit::section_label(ui, "Appearance");
         let look = self.state.look();

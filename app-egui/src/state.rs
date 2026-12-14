@@ -54,6 +54,9 @@ pub struct AppState {
     pub written: bool,
     /// The admin signed in to the Hub: sticks made now report to it.
     pub hub_email: Option<String>,
+    /// The organization (slug and name) the signed-in admin works in. Pages that hold one
+    /// organization's lists drop them when it changes, as they do for another account.
+    pub hub_org: Option<(String, String)>,
     /// The contest, team and site chosen on the page "Sticks to write".
     pub pick: WritePick,
     /// Something long is running (an import, a download or a write), so other buttons wait.
@@ -128,6 +131,7 @@ impl AppState {
             images: remembered.images,
             written: false,
             hub_email: None,
+            hub_org: None,
             pick: WritePick::default(),
             busy: false,
             wallpaper_revision: 0,
