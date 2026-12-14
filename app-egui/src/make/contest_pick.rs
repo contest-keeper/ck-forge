@@ -1,6 +1,4 @@
-//! The contest of a write, chosen in the first step, and its team and site, chosen on the page
-//! "Sticks to write". They are not part of a profile: a stick gets them from here, the rest from
-//! the profile.
+//! The contest of a write, chosen in the first step. It is not part of a profile.
 
 use ck_admin_core::{ContestChoice, HubContest};
 use ck_protocol::Platform;
@@ -40,37 +38,6 @@ pub fn contest(
         });
     });
     pick.contest != before
-}
-
-/// Team and site of the sticks about to be written.
-pub fn team_and_site(ui: &mut Ui, pick: &mut WritePick, idle: bool) {
-    kit::section_label(ui, "Team and site");
-    ui.add_enabled_ui(idle, |ui| {
-        kit::group(ui, |ui| {
-            for (label, hint, text) in [
-                (
-                    "Team",
-                    "{team} in the computer name. Empty: default team.",
-                    &mut pick.team,
-                ),
-                (
-                    "Site",
-                    "{site} in the computer name. Empty: default site.",
-                    &mut pick.site,
-                ),
-            ] {
-                kit::form_row(ui, label, hint, |ui, id| {
-                    Input::new(text)
-                        .width(ui.available_width().min(FIELD))
-                        .show(ui)
-                        .labelled_by(id)
-                });
-                if label == "Team" {
-                    kit::separator(ui);
-                }
-            }
-        });
-    });
 }
 
 fn from_hub(ui: &mut Ui, choice: &mut ContestChoice, list: &[HubContest]) {
