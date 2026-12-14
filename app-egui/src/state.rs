@@ -280,7 +280,6 @@ impl AppState {
     /// is saved to the same file. A new one goes into the Forge folder, in a folder of its own,
     /// and keeps that place from then on. The error says why a profile was not saved.
     pub fn save_profile(&mut self) -> Result<PathBuf, String> {
-        self.keep_recordings();
         if let Some(path) = self.profile_path.clone() {
             self.save_profile_to(path.clone())?;
             return Ok(path);
@@ -299,19 +298,11 @@ impl AppState {
 
     /// Saves the profile to `path` and edits that file from then on.
     pub fn save_profile_to(&mut self, path: PathBuf) -> Result<(), String> {
-        self.keep_recordings();
         let profile = self.saveable()?;
         profile.save(&path).map_err(|e| e.message())?;
         self.saved = text_of(profile);
         self.profile_path = Some(path);
         Ok(())
-    }
-
-    /// Recordings always stay on the stick: an older profile's retention must not be saved.
-    fn keep_recordings(&mut self) {
-        if let Some(profile) = &mut self.profile {
-            profile.settings.recording.retention_days = None;
-        }
     }
 
     /// The profile, when nothing stops it from being saved.
@@ -502,5 +493,37 @@ mod tests {
             assert_eq!(state.dev_tools(), preview_build());
         }
         assert_eq!(state.profile.as_ref().expect("profile").name, "Keep me");
+    }
+
+    #[test]
+    fn recording_retention_survives_save_and_save_to() {
+        let data = tempfile::tempdir().expect("folder");
+        let mut state = AppState::load(Some(data.path().to_owned()));
+        state
+            .profile
+            .as_mut()
+            .expect("profile")
+            .settings
+            .recording
+            .retention_days = Some(1);
+        let path = state.save_profile().expect("saved");
+        assert_eq!(
+            Profile::load(&path)
+                .expect("load")
+                .settings
+                .recording
+                .retention_days,
+            Some(1)
+        );
+        let copy = data.path().join("copy.json");
+        state.save_profile_to(copy.clone()).expect("save_to");
+        assert_eq!(
+            Profile::load(&copy)
+                .expect("load copy")
+                .settings
+                .recording
+                .retention_days,
+            Some(1)
+        );
     }
 }

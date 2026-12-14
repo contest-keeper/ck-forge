@@ -4,6 +4,7 @@ mod files;
 mod forms;
 pub mod hub_profiles;
 mod library;
+mod lists;
 mod preview;
 pub mod profile;
 
@@ -15,15 +16,17 @@ pub use profile::Screen as Page;
 pub enum Tab {
     General,
     Network,
+    Bookmarks,
     Recording,
     Devices,
     Advanced,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 5] = [
+    pub const ALL: [Tab; 6] = [
         Tab::General,
         Tab::Network,
+        Tab::Bookmarks,
         Tab::Recording,
         Tab::Devices,
         Tab::Advanced,
@@ -65,6 +68,9 @@ mod tests {
         }
         assert!(walked == Tab::ALL);
         assert!(Tab::General.prev().is_none() && Tab::Advanced.next().is_none());
-        assert!(Tab::Network.prev() == Some(Tab::General));
+        assert!(
+            Tab::Network.prev() == Some(Tab::General)
+                && Tab::Bookmarks.prev() == Some(Tab::Network)
+        );
     }
 }

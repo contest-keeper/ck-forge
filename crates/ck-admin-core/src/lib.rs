@@ -65,8 +65,8 @@ pub use image::{
 };
 pub use language::{LANGUAGES, Language, bookmark_tag, language_name, set_language};
 pub use profile::{
-    ContestBookmark, ContestChoice, Profile, StickKeyWindow, added_sites, contest_url,
-    follow_contest, site_of,
+    ALWAYS_ALLOWED_DOMAINS, ContestBookmark, ContestChoice, Profile, StickKeyWindow, added_sites,
+    contest_url, follow_contest, site_of,
 };
 pub use registry::{CredentialScope, Registry, RegistryEntry};
 pub use stick::local_now;
