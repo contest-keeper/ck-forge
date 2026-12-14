@@ -67,6 +67,8 @@ pub struct Banner {
     /// The dialog was on screen in the last frame.
     shown: bool,
     next_check: Option<Instant>,
+    /// The Check for updates button was pressed and the feed has not answered yet.
+    checking: bool,
     /// The version that was put off, and when it may be offered again.
     put_off: Option<(String, Instant)>,
     events: Receiver<Event>,
@@ -84,6 +86,7 @@ impl Default for Banner {
             unsaved: false,
             shown: false,
             next_check: Some(Instant::now()),
+            checking: false,
             put_off: None,
             events,
             sender,
@@ -137,7 +140,13 @@ impl Banner {
     /// The Check for updates button: asks the feed now. A build that was put off is offered again.
     pub fn check_now(&mut self, ctx: &Context) {
         self.put_off = None;
+        self.checking = update::enabled();
         self.check(ctx.clone());
+    }
+
+    /// Whether the Check for updates button is waiting for the feed.
+    pub fn checking(&self) -> bool {
+        self.checking
     }
 
     /// Whether a mandatory update is about to be on screen for the first time.
@@ -167,10 +176,12 @@ impl Banner {
     }
 
     fn receive(&mut self, ctx: &Context, data: Option<&Path>, event: Event) {
+        // A press of the button is answered by the next answer; it also offers a skipped version again.
+        let manual = matches!(event, Event::Found(_)) && std::mem::take(&mut self.checking);
         match event {
             // A later check never disturbs an install that is under way.
             Event::Found(Ok(Some(update))) if matches!(self.state, State::Quiet | State::Offer) => {
-                let skipped = data.and_then(update::skipped_version);
+                let skipped = data.filter(|_| !manual).and_then(update::skipped_version);
                 let waiting = !update.mandatory
                     && self.put_off.as_ref().is_some_and(|(version, until)| {
                         *version == update.version && Instant::now() < *until

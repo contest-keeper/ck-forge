@@ -30,9 +30,10 @@ pub fn capture_then(name: &str, setup: impl Fn(&mut Forge), act: impl Fn(&mut Ha
     for (theme, theme_name) in [(Theme::Modern, "modern")] {
         for (mode, mode_name) in [(Mode::Light, "light"), (Mode::Dark, "dark")] {
             let mut forge = Forge::sample();
+            setup(&mut forge);
+            // After the setup, which may load a whole new state that would drop the look.
             forge.state.set_theme(theme);
             forge.state.set_mode(mode);
-            setup(&mut forge);
             let mut harness = Harness::builder()
                 .with_size([1100.0, 756.0])
                 .with_pixels_per_point(1.0)

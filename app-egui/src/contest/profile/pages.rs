@@ -3,7 +3,7 @@
 
 use eframe::egui::{self, Align, Layout, Sense, Stroke, Ui, vec2};
 
-use super::{Entry, PendingDiscard, RowAction, Screen, checked, is_open, merged, summary};
+use super::{Click, Entry, PendingDiscard, RowAction, Screen, checked, is_open, merged, summary};
 use crate::contest::{Ask, Library, Tab, forms};
 use crate::kit::{self, Icon, ListRow, Pick};
 use crate::state::AppState;
@@ -94,16 +94,47 @@ impl Screen {
                 },
             );
         });
-        if let Some((at, action)) = picked
+        if let Some((at, click)) = picked
             && let Some(entry) = entries.into_iter().nth(at)
         {
             let here = is_open(state, &entry);
-            self.apply(ui.ctx(), state, entry, here, action);
+            match click {
+                Click::Row(action) => self.apply(ui.ctx(), state, entry, here, action),
+                Click::Delete => self.confirm_delete = Some((entry.file, entry.hub_id)),
+                Click::Edit => ask = self.edit_entry(ui.ctx(), state, entry, here),
+            }
         }
+        self.delete_question(ui.ctx(), state);
         if let Some(Ask::Edit) = self.discard_question(ui.ctx(), state) {
             ask = Some(Ask::Edit);
         }
         ask
+    }
+
+    /// A row's Edit: the editor for that profile, opened as the summary's Edit does, after the
+    /// admin agrees to drop edits that were not saved. A profile only on the Hub is downloaded first.
+    fn edit_entry(
+        &mut self,
+        ctx: &egui::Context,
+        state: &mut AppState,
+        entry: Entry,
+        here: bool,
+    ) -> Option<Ask> {
+        match (here, entry.file.clone()) {
+            (true, _) => Some(Ask::Edit),
+            (false, Some(path)) if state.has_edits() || self.typed.has_wifi_password() => {
+                self.pending_discard = Some(PendingDiscard::Edit(path));
+                None
+            }
+            (false, Some(path)) => {
+                self.open(state, path.clone());
+                (state.profile_path.as_ref() == Some(&path)).then_some(Ask::Edit)
+            }
+            (false, None) => {
+                self.apply(ctx, state, entry, false, RowAction::Open);
+                None
+            }
+        }
     }
 
     fn list(
@@ -112,7 +143,7 @@ impl Screen {
         state: &AppState,
         entries: &[Entry],
         library: bool,
-    ) -> Option<(usize, RowAction)> {
+    ) -> Option<(usize, Click)> {
         let mut picked = None;
         if entries.is_empty() {
             let text = if state.hub_email.is_some() {
@@ -150,6 +181,15 @@ impl Screen {
                     row = row.pick(Pick::Radio);
                 }
                 let (response, ()) = row.show(ui, |ui| {
+                    // The library page's actions, from the right edge in.
+                    if library {
+                        if kit::icon_button(ui, Icon::Trash, "Delete profile").clicked() {
+                            picked = Some((at, Click::Delete));
+                        }
+                        if Btn::new("Edit").small().show(ui).clicked() {
+                            picked = Some((at, Click::Edit));
+                        }
+                    }
                     // The profile the contest chosen for the next write starts from.
                     if entry.hub_id.is_some()
                         && entry.hub_id == state.pick.contest.default_profile_id
@@ -161,7 +201,7 @@ impl Screen {
                     }
                 });
                 if response.clicked() && !here {
-                    picked = Some((at, RowAction::Open));
+                    picked = Some((at, Click::Row(RowAction::Open)));
                 }
             }
             if entries.len() > limit {
@@ -266,29 +306,14 @@ impl Screen {
     /// "Unsaved changes will be lost": asked before another profile replaces the one being edited.
     fn discard_question(&mut self, ctx: &egui::Context, state: &mut AppState) -> Option<Ask> {
         let pending = self.pending_discard.clone()?;
-        let ((), answer, closed) = widgets::question(
+        let choice = widgets::confirm(
             ctx,
             "discard",
             420.0,
             "Unsaved changes will be lost",
-            |ui| {
-                widgets::hint(
-                    ui,
-                    "The profile you are editing has changes that were not saved.",
-                );
-            },
-            |ui| {
-                let mut choice = None;
-                if Btn::new("Discard changes").danger().show(ui).clicked() {
-                    choice = Some(true);
-                }
-                if Btn::new("Cancel").show(ui).clicked() {
-                    choice = Some(false);
-                }
-                choice
-            },
+            "The profile you are editing has changes that were not saved.",
+            "Discard changes",
         );
-        let choice = answer.or(closed.then_some(false));
         match choice {
             Some(true) => {
                 self.pending_discard = None;
@@ -298,6 +323,10 @@ impl Screen {
                         return Some(Ask::Edit);
                     }
                     PendingDiscard::Open(path) => self.open(state, path),
+                    PendingDiscard::Edit(path) => {
+                        self.open(state, path.clone());
+                        return (state.profile_path.as_ref() == Some(&path)).then_some(Ask::Edit);
+                    }
                 }
             }
             Some(false) => self.pending_discard = None,
@@ -457,36 +486,37 @@ impl Screen {
         if self.confirm_delete.is_none() {
             return false;
         }
-        let ((), answer, closed) = widgets::question(
+        let choice = widgets::confirm(
             ctx,
             "delete-profile",
             420.0,
             "Delete this profile?",
-            |ui| {
-                widgets::hint(ui, "It is removed from this computer and from the Hub.");
-            },
-            |ui| {
-                let mut choice = None;
-                if Btn::new("Delete profile").danger().show(ui).clicked() {
-                    choice = Some(true);
-                }
-                if Btn::new("Cancel").show(ui).clicked() {
-                    choice = Some(false);
-                }
-                choice
-            },
+            "It is removed from this computer and from the Hub.",
+            "Delete profile",
         );
-        let choice = answer.or(closed.then_some(false));
         match choice {
             Some(true) => {
-                self.confirm_delete = None;
+                let Some((file, id)) = self.confirm_delete.take() else {
+                    return false;
+                };
                 let entries = merged(&self.local, self.hub_profiles.as_deref());
-                match entries.into_iter().find(|entry| is_open(state, entry)) {
-                    Some(entry) => self.apply(ctx, state, entry, true, RowAction::ConfirmDelete),
+                let found = entries.into_iter().find(|entry| match &file {
+                    Some(file) => entry.file.as_ref() == Some(file),
+                    None => id.is_some() && entry.hub_id == id,
+                });
+                match found {
+                    Some(entry) => {
+                        let here = is_open(state, &entry);
+                        self.apply(ctx, state, entry, here, RowAction::ConfirmDelete);
+                        here
+                    }
                     // Never saved: there is nothing to delete but the edits.
-                    None => self.create(state),
+                    None if file.is_none() && id.is_none() => {
+                        self.create(state);
+                        true
+                    }
+                    None => false,
                 }
-                true
             }
             Some(false) => {
                 self.confirm_delete = None;
