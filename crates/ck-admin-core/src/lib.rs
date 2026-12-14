@@ -45,8 +45,8 @@ pub use hub::{
     upload_profile, wait_for_pairing, watch_pairing,
 };
 pub use hub_docs::{
-    LibraryDoc, StickDocs, contest_doc_url, contest_picks, download_library_doc, list_library,
-    save_contest_picks,
+    LibraryDoc, MAX_UPLOAD_BYTES, StickDocs, contest_doc_url, contest_picks, download_library_doc,
+    list_library, save_contest_picks, upload_library_doc,
 };
 pub use hub_images::{
     HubImage, HubImageDownload, HubImageStep, download_hub_image, list_hub_images,
@@ -65,8 +65,8 @@ pub use image::{
 };
 pub use language::{LANGUAGES, Language, bookmark_tag, language_name, set_language};
 pub use profile::{
-    ContestBookmark, ContestChoice, Profile, StickKeyWindow, added_sites, contest_url,
-    follow_contest, site_of,
+    ALWAYS_ALLOWED_DOMAINS, ContestBookmark, ContestChoice, Profile, StickKeyWindow, added_sites,
+    contest_url, follow_contest, site_of,
 };
 pub use registry::{CredentialScope, Registry, RegistryEntry};
 pub use stick::local_now;

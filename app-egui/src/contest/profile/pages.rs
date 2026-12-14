@@ -9,7 +9,6 @@ use crate::kit::{self, Icon, ListRow, Pick};
 use crate::state::AppState;
 use crate::theme::{Weight, font, tokens};
 use crate::widgets::{self, Btn, Tone};
-use ck_admin_core::HUB_URL;
 
 /// Rows of the list shown before "+n more".
 const SHOWN: usize = 4;
@@ -17,9 +16,10 @@ const SHOWN: usize = 4;
 const SUMMARY: usize = 5;
 const SUMMARY_WIDTH: f32 = 250.0;
 
-const TABS: [(Tab, &str, Icon); 5] = [
+const TABS: [(Tab, &str, Icon); 6] = [
     (Tab::General, "General", Icon::Document),
     (Tab::Network, "Network", Icon::External),
+    (Tab::Bookmarks, "Bookmarks", Icon::Document),
     (Tab::Recording, "Screen recording", Icon::Disc),
     (Tab::Devices, "Devices", Icon::Usb),
     (Tab::Advanced, "Advanced", Icon::Gear),
@@ -396,7 +396,12 @@ impl Screen {
             }
             Tab::Network => {
                 if let Some(profile) = &mut state.profile {
-                    forms::connectivity(ui, &mut profile.settings, &mut self.typed);
+                    forms::network(ui, &mut profile.settings, &mut self.typed);
+                }
+            }
+            Tab::Bookmarks => {
+                if let Some(profile) = &mut state.profile {
+                    forms::bookmarks_page(ui, &mut profile.settings, &mut self.typed);
                 }
             }
             Tab::Recording => {
@@ -413,23 +418,9 @@ impl Screen {
                 if let Some(profile) = &mut state.profile {
                     forms::stick_identity(ui, &mut profile.settings);
                 }
-                self.files.show(ui, state);
-                library.picker(ui, state, &ui.ctx().clone());
-                if let Some(profile) = &state.profile {
-                    let settings = profile.settings.clone();
-                    forms::more(ui, &settings, HUB_URL, |ui| self.other_places(ui, state));
-                }
-                if Btn::new("Delete profile\u{2026}")
-                    .danger()
-                    .small()
-                    .show(ui)
-                    .clicked()
-                {
-                    self.confirm_delete = Some((
-                        state.profile_path.clone(),
-                        state.profile.as_ref().and_then(|p| p.hub_id.clone()),
-                    ));
-                }
+                self.files.show(ui, state, library);
+                forms::team_and_site(ui, &mut state.pick);
+                self.profile_actions(ui, state);
             }
         }
     }
@@ -611,7 +602,10 @@ fn step_chip(ui: &mut Ui, number: usize, label: &str, on: bool) -> egui::Respons
 
 #[cfg(test)]
 mod tests {
-    use egui_kittest::{Harness, kittest::Queryable};
+    use egui_kittest::{
+        Harness,
+        kittest::{NodeT, Queryable},
+    };
 
     use super::*;
 
@@ -619,7 +613,7 @@ mod tests {
     /// else. The Wi-Fi password row only shows once a network is named.
     #[test]
     fn every_profile_field_is_on_the_tab_it_was_moved_to() {
-        let tabs: [(Tab, &[&str]); 5] = [
+        let tabs: [(Tab, &[&str]); 6] = [
             (
                 Tab::General,
                 &[
@@ -632,19 +626,23 @@ mod tests {
             (
                 Tab::Network,
                 &[
-                    "Network name (SSID)",
+                    "Network name",
                     "Password",
-                    "Let contestants add other Wi-Fi networks",
-                    "Allowed sites, one per line",
+                    "Let contestants add other networks",
+                    "Site to add",
                     "Wait before opening (seconds)",
                 ],
             ),
+            (Tab::Bookmarks, &["Bookmark to add"]),
             (Tab::Recording, &["Screenshots"]),
             (
                 Tab::Devices,
                 &["Block Bluetooth", "Block contestant USB storage"],
             ),
-            (Tab::Advanced, &["Display name", "USB label"]),
+            (
+                Tab::Advanced,
+                &["Display name", "USB label", "Team and site"],
+            ),
         ];
         let data = tempfile::tempdir().expect("folder");
         for (tab, _) in &tabs {
@@ -683,6 +681,93 @@ mod tests {
                     let found = harness.query_all_by_label(label).count() > 0;
                     assert_eq!(found, *other == tab, "{label} on {}", tab_name(tab));
                 }
+            }
+        }
+    }
+
+    /// A thousand bookmarks, a full list of sites and a hundred files: the pages and the windows with
+    /// every row stay quick, and the add buttons wait at the caps.
+    #[test]
+    fn huge_lists_stay_fast_and_the_caps_hold() {
+        use eframe::egui::accesskit::Role;
+        let data = tempfile::tempdir().expect("folder");
+        for tab in [Tab::Bookmarks, Tab::Network, Tab::Advanced] {
+            let mut state = AppState::load(Some(data.path().to_owned()));
+            let profile = state.profile.as_mut().expect("profile");
+            profile.settings.branding.bookmarks = (0..1000)
+                .map(|n| ck_protocol::Bookmark {
+                    title: format!("Mark {n}"),
+                    url: format!("https://example{n}.org"),
+                })
+                .collect();
+            profile.settings.network.allowed_domains = (0..ck_protocol::MAX_ALLOWED_SITES)
+                .map(|n| format!(".site{n}.org"))
+                .collect();
+            profile.files = (0..100)
+                .map(|n| ck_admin_core::ProfileFile {
+                    name: format!("file{n}.pdf"),
+                    target: ck_protocol::FileTarget::Desktop,
+                })
+                .collect();
+            let mut screen = Screen {
+                typed: forms::Typed::read(state.profile.as_ref().expect("profile")),
+                ..Screen::default()
+            };
+            screen.typed.marks.add = "Rules https://example.org/rules".to_owned();
+            screen.typed.sites.add = "example.org".to_owned();
+            let mut harness = Harness::builder()
+                .with_size([900.0, 3000.0])
+                .with_accessibility_check(false)
+                .build_ui_state(
+                    |ui, (screen, state, library): &mut (Screen, AppState, Library)| {
+                        crate::theme::apply(ui.ctx(), crate::theme::Look::default());
+                        screen.tab_page(ui, state, tab, library);
+                    },
+                    (screen, state, Library::default()),
+                );
+            let started = std::time::Instant::now();
+            harness.run_steps(3);
+            harness.get_by_label("View all\u{2026}").click();
+            harness.run_steps(3);
+            assert!(started.elapsed().as_secs() < 20, "{}", tab_name(tab));
+            let add = match tab {
+                Tab::Bookmarks => "Add bookmark",
+                Tab::Network => "Add site",
+                _ => "Add file\u{2026}",
+            };
+            let buttons: Vec<_> = harness
+                .query_all_by_role_and_label(Role::Button, add)
+                .collect();
+            assert!(!buttons.is_empty());
+            for button in buttons {
+                assert!(button.accesskit_node().is_disabled(), "{add} at the cap");
+            }
+            {
+                let profile = harness.state_mut().1.profile.as_mut().expect("profile");
+                match tab {
+                    Tab::Bookmarks => profile
+                        .settings
+                        .branding
+                        .bookmarks
+                        .truncate(forms::MAX_BOOKMARKS - 1),
+                    Tab::Network => profile
+                        .settings
+                        .network
+                        .allowed_domains
+                        .truncate(ck_protocol::MAX_ALLOWED_SITES - 1),
+                    _ => profile.files.truncate(ck_protocol::MAX_STICK_FILES - 1),
+                }
+            }
+            harness.run_steps(3);
+            let buttons: Vec<_> = harness
+                .query_all_by_role_and_label(Role::Button, add)
+                .collect();
+            assert!(!buttons.is_empty());
+            for button in buttons {
+                assert!(
+                    !button.accesskit_node().is_disabled(),
+                    "{add} below the cap"
+                );
             }
         }
     }
