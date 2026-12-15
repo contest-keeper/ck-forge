@@ -253,7 +253,7 @@ impl Page {
             widgets::note(
                 ui,
                 Tone::Warn,
-                "Please save the profile first: open the Profile step, choose or edit a profile and select Save.",
+                "Please save the profile first: open the Contest and profile step, choose or edit a profile and select Save.",
             );
         }
     }
