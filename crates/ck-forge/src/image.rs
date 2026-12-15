@@ -76,7 +76,19 @@ pub(crate) fn image_configure(
     let wallpaper_bytes = wallpaper.as_ref().map_or(0, |w| w.bytes.len() as u64);
     // Without this the new settings would list no files and the stick would silently lose them.
     let files = StickFiles::prepare(profile_file, &mut profile, image, wallpaper_bytes)?;
-    let config = configure_image(image, &profile, wallpaper.as_ref(), registry, None)?;
+    let config = match configure_image(image, &profile, wallpaper.as_ref(), registry, None) {
+        Err(Error::SignedSettingsRequired) => {
+            if let Some(session) = ck_admin_core::vault::load() {
+                let signer = |bytes: &[u8]| {
+                    ck_admin_core::sign_settings(ck_admin_core::HUB_URL, &session, bytes)
+                };
+                configure_image(image, &profile, wallpaper.as_ref(), registry, Some(&signer))?
+            } else {
+                return Err(Error::SignedSettingsRequired);
+            }
+        }
+        other => other?,
+    };
     files.write_to(image)?;
     warn(&profile);
     Ok(format!(
