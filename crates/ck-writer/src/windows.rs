@@ -106,7 +106,15 @@ if ($disk.PartitionStyle -ne 'RAW' -and (!$removable -or $disk.NumberOfPartition
     Clear-Disk -InputObject $disk -RemoveData -RemoveOEM -Confirm:$false
     $disk = Read-SelectedDisk
 }
-if ($disk.NumberOfPartitions -ne 0) { throw 'the disk still has partitions' }
+$cleaned = @()
+if ($disk.NumberOfPartitions -ne 0) {
+    # A stick formatted with no partition table (a superfloppy) shows one partition at offset 0 that Clear-Disk
+    # cannot remove. diskpart's clean erases the start of the disk. Read-SelectedDisk just matched this number.
+    $cleaned = @(('select disk ' + $disk.Number), 'clean' | diskpart)
+    Update-HostStorageCache
+    $disk = Read-SelectedDisk
+}
+if ($disk.NumberOfPartitions -ne 0) { throw ('the disk still has partitions. diskpart: ' + ($cleaned -join ' ')) }
 if ($disk.IsOffline -or $disk.IsReadOnly) { throw 'the disk is not writable' }
 if (!$removable) {
     Set-Disk -InputObject $disk -IsOffline $true
@@ -196,6 +204,7 @@ mod tests {
             $disk | Add-Member NoteProperty IsOffline $false
             $capability = 7
             $remaining = 0
+            $diskpart_remaining = 0
             $script:missing = 0
             $deny_mutation = $false
             {setup}
@@ -223,6 +232,13 @@ mod tests {
                 $disk.NumberOfPartitions = $remaining
                 'cleared'
             }}
+            function diskpart {{
+                if ($deny_mutation) {{ throw 'unexpected mutation' }}
+                if ((@($input) -join '|') -ne ('select disk ' + $disk.Number + '|clean')) {{ throw 'wrong diskpart script' }}
+                $disk.NumberOfPartitions = $diskpart_remaining
+                'DiskPart succeeded in cleaning the disk.'
+            }}
+            function Update-HostStorageCache {{ }}
             {PREPARE}
             ",
             ),
@@ -236,10 +252,17 @@ mod tests {
         let result = prepare_mock("USB", "").expect("removable media can be prepared");
         assert_eq!(result.trim(), "cleared");
         assert!(
-            prepare_mock("USB", "$remaining = 1")
+            prepare_mock("USB", "$remaining = 1; $diskpart_remaining = 1")
                 .expect_err("USB with remaining partitions is refused")
                 .contains("still has partitions")
         );
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_superfloppy_that_clear_disk_leaves_is_cleaned_with_diskpart() {
+        let result = prepare_mock("USB", "$remaining = 1").expect("diskpart clean empties it");
+        assert_eq!(result.trim(), "cleared");
     }
 
     #[test]
