@@ -472,7 +472,7 @@ fn write_target(
     let write_error = |e| Error::io(format!("writing to {}", target.display()), e);
     let flush_error = |e| Error::io(format!("flushing {}", target.display()), e);
     let mut hash = Sha256::new();
-    let mut put = Put::new(compare);
+    let mut put = Put::new(compare, total.min(START));
     let mut start = Start::new(total);
     // The last byte is reported only after the final flush, so the end of the writing means flushed.
     let reported = |done: u64| done.min(total - 1);
@@ -637,11 +637,16 @@ fn check_target(
 /// tables that were just written ("The device is not ready"), so a failed read is tried again.
 fn read_start(target: &Path, len: u64) -> io::Result<Vec<u8>> {
     let len = usize::try_from(len).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+    // A raw device is read in whole sectors; the start was written padded to them.
+    let padded = len.next_multiple_of(SECTOR);
     let mut attempt = 1;
     loop {
         let read = File::open(target).and_then(|mut file| {
-            let mut bytes = vec![0_u8; len];
-            file.read_exact(&mut bytes).map(|()| bytes)
+            let mut bytes = vec![0_u8; padded];
+            file.read_exact(&mut bytes).map(|()| {
+                bytes.truncate(len);
+                bytes
+            })
         });
         match read {
             Ok(bytes) => return Ok(bytes),
@@ -700,15 +705,18 @@ fn holds_the_image(out: &mut File, tail: &Path, head_len: u64, total: u64) -> bo
 struct Put {
     /// A buffer to read what the target holds into, when blocks are compared.
     held: Option<Vec<u8>>,
-    /// Bytes that were already there.
+    /// Bytes that were already there, not counting the start, which is written again at the end.
     unchanged: u64,
+    /// How many bytes at the beginning of the target are the start.
+    start_len: u64,
 }
 
 impl Put {
-    fn new(compare: bool) -> Self {
+    fn new(compare: bool, start_len: u64) -> Self {
         Self {
             held: compare.then(Vec::new),
             unchanged: 0,
+            start_len,
         }
     }
 
@@ -723,7 +731,8 @@ impl Put {
         held.resize(data.len(), 0);
         out.seek(SeekFrom::Start(offset))?;
         if read_up_to(out, held)? == data.len() && held[..] == *data {
-            self.unchanged += data.len() as u64;
+            let inside = self.start_len.saturating_sub(offset).min(data.len() as u64);
+            self.unchanged += data.len() as u64 - inside;
             return Ok(());
         }
         out.seek(SeekFrom::Start(offset))?;
@@ -882,6 +891,30 @@ mod tests {
             left -= part as u64;
         }
         hex(&hash.finalize())
+    }
+
+    #[test]
+    fn the_start_is_not_counted_as_unchanged_and_is_read_in_whole_sectors() {
+        let dir = std::env::temp_dir().join(format!("ck-writer-start-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("zeros.img");
+        std::fs::write(&path, vec![0_u8; 2 * BLOCK]).unwrap();
+
+        let mut out = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        let mut put = Put::new(true, START);
+        put.block(&mut out, 0, &vec![0_u8; BLOCK]).unwrap();
+        put.block(&mut out, BLOCK as u64, &vec![0_u8; BLOCK])
+            .unwrap();
+        assert_eq!(put.unchanged, 2 * BLOCK as u64 - START);
+
+        // 700 bytes on a file of 1024: the read asks for the padded length, keeps 700.
+        std::fs::write(&path, vec![5_u8; SECTOR * 2]).unwrap();
+        assert_eq!(read_start(&path, 700).unwrap(), vec![5_u8; 700]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
