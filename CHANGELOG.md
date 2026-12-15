@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.10.1](https://github.com/contest-keeper/ck-forge/compare/v0.10.0...v0.10.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* improve disabled primary button contrast and align unsaved profile copy ([#288](https://github.com/contest-keeper/ck-forge/issues/288)) ([f29757e](https://github.com/contest-keeper/ck-forge/commit/f29757ead28ac84d91fe7f06386e3202cfd2c355))
+* sign settings via Hub session in ck-forge image configure ([#290](https://github.com/contest-keeper/ck-forge/issues/290)) ([d14913e](https://github.com/contest-keeper/ck-forge/commit/d14913e273acc0dfd0bc7e36ef57d227c98f3b5c))
+
 ## [0.10.0](https://github.com/contest-keeper/ck-forge/compare/v0.9.0...v0.10.0) (2026-12-14)
 
 
