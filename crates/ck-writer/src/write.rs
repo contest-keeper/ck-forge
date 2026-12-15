@@ -1,9 +1,11 @@
+use std::borrow::Cow;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
 use std::thread::{self, ScopedJoinHandle};
+use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
@@ -18,6 +20,12 @@ const SECTOR: usize = 512;
 const BLOCK: usize = 4 * 1024 * 1024;
 /// Blocks that may wait between the thread that reads and a thread that writes.
 const IN_FLIGHT: usize = 3;
+/// The first bytes of a stick hold its partition tables. Windows reads them as soon as they are on a
+/// stick it cannot take offline, and resets the stick while it does, which fails the write with "The
+/// device is not ready". So they are written as zeros at first and for real only at the very end.
+const START: u64 = 1024 * 1024;
+/// How often the start is read back while Windows resets the stick after it was written.
+const START_READS: u32 = 20;
 
 /// What came of writing one stick.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -227,11 +235,9 @@ fn write_targets(
         // A write that failed is the reason; the check then only ran out of data to read.
         results[index] = Some(match (written, read_back) {
             (Err(error), _) | (Ok(_), Err(error)) => Err(error),
-            (Ok(Written { sha256, unchanged }), Ok(read_back)) if read_back == sha256 => {
-                Ok(Written { sha256, unchanged })
-            }
-            (Ok(Written { sha256, .. }), Ok(read_back)) => Err(Error::Mismatch {
-                written: sha256,
+            (Ok((written, check)), Ok(read_back)) if read_back == check => Ok(written),
+            (Ok((_, check)), Ok(read_back)) => Err(Error::Mismatch {
+                written: check,
                 read_back,
             }),
         });
@@ -299,8 +305,13 @@ struct Shared<'a> {
     cancelled: Cancelled<'a>,
 }
 
-/// For each target, in order of the jobs: how its write went, and the SHA-256 of what was read back.
-type Outcomes = Vec<(usize, Result<Written, Error>, Result<String, Error>)>;
+/// For each target, in order of the jobs: how its write went with the digest the check must find,
+/// and the digest of what was read back.
+type Outcomes = Vec<(
+    usize,
+    Result<(Written, String), Error>,
+    Result<String, Error>,
+)>;
 
 /// After this many bytes a writer flushes, and tells its checker how far the target is flushed.
 const FLUSH_EVERY: u64 = if cfg!(test) {
@@ -377,6 +388,8 @@ fn write_all_targets(
             let (sender, receiver) = sync_channel::<Arc<Vec<u8>>>(IN_FLIGHT);
             senders.push(sender);
             let (marks_out, marks) = channel::<u64>();
+            let (rest_checked_out, rest_checked) = channel::<()>();
+            let (start_written_out, start_written) = channel::<()>();
             let writer_events = events.clone();
             let writer = scope.spawn(move || {
                 let writer = Writer {
@@ -387,25 +400,25 @@ fn write_all_targets(
                     image,
                     target,
                 };
-                write_target(writer, receiver, shared, &writer_events, &marks_out)
+                let signals = Signals {
+                    marks: marks_out,
+                    rest_checked,
+                    start_written: start_written_out,
+                };
+                write_target(writer, receiver, shared, &writer_events, &signals)
             });
 
             let checker_events = events.clone();
             let checker = scope.spawn(move || {
-                let events = checker_events;
-                let file = File::open(target)
-                    .map_err(|e| Error::io(format!("reopening {}", target.display()), e))?;
-                let source = Trailing {
-                    file,
-                    position: 0,
-                    flushed: 0,
+                let checking = Checking {
+                    index,
+                    target,
+                    total,
                     marks,
+                    rest_checked: rest_checked_out,
+                    start_written,
                 };
-                let context = format!("reading back {}", target.display());
-                stream(source, total, true, &context, |_, done| {
-                    let _ = events.send((index, Phase::Verifying, done));
-                    Ok(())
-                })
+                check_target(checking, &checker_events)
             });
             handles.push((index, writer, checker));
         }
@@ -426,15 +439,27 @@ fn write_all_targets(
     })
 }
 
+/// How a writer and the checker of its target keep in step.
+struct Signals {
+    /// How far the target is flushed; `u64::MAX` once all but the [`START`] is.
+    marks: Sender<u64>,
+    /// The checker has read back all but the start.
+    rest_checked: Receiver<()>,
+    /// The start is written and flushed.
+    start_written: Sender<()>,
+}
+
 /// Writes one target from the blocks of `blocks` after its own start, flushing now and then and
-/// telling the checker of the target how far it can read. Returns the SHA-256 of what it wrote.
+/// telling the checker of the target how far it can read. The [`START`] goes on last, once the
+/// checker has read back the rest. Returns what was written, with the image's SHA-256, and the
+/// digest the checker must find: of the bytes after the start, then the start.
 fn write_target(
     writer: Writer<'_>,
     blocks: Receiver<Arc<Vec<u8>>>,
     shared: &Shared<'_>,
     events: &Sender<(usize, Phase, u64)>,
-    marks: &Sender<u64>,
-) -> Result<Written, Error> {
+    signals: &Signals,
+) -> Result<(Written, String), Error> {
     let Writer {
         index,
         mut out,
@@ -447,7 +472,8 @@ fn write_target(
     let write_error = |e| Error::io(format!("writing to {}", target.display()), e);
     let flush_error = |e| Error::io(format!("flushing {}", target.display()), e);
     let mut hash = Sha256::new();
-    let mut put = Put::new(compare);
+    let mut put = Put::new(compare, total.min(START));
+    let mut start = Start::new(total);
     // The last byte is reported only after the final flush, so the end of the writing means flushed.
     let reported = |done: u64| done.min(total - 1);
     if let Some(mut head) = head {
@@ -461,8 +487,8 @@ fn write_target(
             head.read_exact(&mut buffer[..want])
                 .map_err(|e| Error::io(format!("reading {}", image.display()), e))?;
             hash.update(&buffer[..want]);
-            put.block(&mut out, done, &buffer[..want])
-                .map_err(write_error)?;
+            let data = start.hold(done, &buffer[..want], want);
+            put.block(&mut out, done, &data).map_err(write_error)?;
             done += want as u64;
             let _ = events.send((index, Phase::Writing, reported(done)));
         }
@@ -471,7 +497,9 @@ fn write_target(
     let mut before = 0_u64;
     let mut unflushed = 0_u64;
     let (done, hash) = consume_all(blocks, tail_len, hash, |block, done| {
-        put.block(&mut out, head_len + before, block)
+        let real = usize::try_from(done - before).unwrap_or(block.len());
+        let data = start.hold(head_len + before, block, real);
+        put.block(&mut out, head_len + before, &data)
             .map_err(write_error)?;
         unflushed += done - before;
         before = done;
@@ -479,7 +507,9 @@ fn write_target(
         if unflushed >= FLUSH_EVERY {
             flush(&out).map_err(flush_error)?;
             unflushed = 0;
-            let _ = marks.send((head_len + done).saturating_sub(CHECK_LAG));
+            let _ = signals
+                .marks
+                .send((head_len + done).saturating_sub(CHECK_LAG));
         }
         Ok(())
     })?;
@@ -487,12 +517,146 @@ fn write_target(
         return Err(write_error(io::ErrorKind::UnexpectedEof.into()));
     }
     flush(&out).map_err(flush_error)?;
+    let _ = signals.marks.send(u64::MAX);
+    // Windows resets the stick when the start goes on, which would fail a read-back still going on.
+    // A checker that failed says nothing; its error is the one told and the start is written anyway.
+    let _ = signals.rest_checked.recv();
+    out.seek(SeekFrom::Start(0)).map_err(write_error)?;
+    out.write_all(&start.bytes).map_err(write_error)?;
+    flush(&out).map_err(flush_error)?;
+    let _ = signals.start_written.send(());
     let _ = events.send((index, Phase::Writing, total));
-    let _ = marks.send(u64::MAX);
-    Ok(Written {
+    let written = Written {
         sha256: hex(&hash.finalize()),
         unchanged: put.unchanged,
-    })
+    };
+    Ok((written, start.check_digest()))
+}
+
+/// The [`START`] of an image while it is written: kept aside, and zeros on the target meanwhile.
+struct Start {
+    len: u64,
+    /// The start of the image, padded to whole sectors.
+    bytes: Vec<u8>,
+    /// The image bytes after the start, in order; the start is added at the end.
+    check: Sha256,
+}
+
+impl Start {
+    fn new(total: u64) -> Self {
+        let len = total.min(START);
+        let padded = usize::try_from(len).map_or(0, |len| len.next_multiple_of(SECTOR));
+        Self {
+            len,
+            bytes: vec![0; padded],
+            check: Sha256::new(),
+        }
+    }
+
+    /// What goes on the target at `offset` for `data`, whose first `real` bytes are the image and
+    /// the rest padding: the bytes inside the start are kept for later and written as zeros now.
+    fn hold<'a>(&mut self, offset: u64, data: &'a [u8], real: usize) -> Cow<'a, [u8]> {
+        let inside = usize::try_from(self.len.saturating_sub(offset))
+            .unwrap_or(usize::MAX)
+            .min(data.len());
+        if inside < real {
+            self.check.update(&data[inside..real]);
+        }
+        if inside == 0 {
+            return Cow::Borrowed(data);
+        }
+        // Below `self.len`, which is at most START.
+        let from = usize::try_from(offset).unwrap_or(0);
+        let kept = inside.min(real);
+        self.bytes[from..from + kept].copy_from_slice(&data[..kept]);
+        let mut zeroed = data.to_vec();
+        zeroed[..inside].fill(0);
+        Cow::Owned(zeroed)
+    }
+
+    /// The digest the checker must find: the bytes after the start, then the start.
+    fn check_digest(mut self) -> String {
+        let len = usize::try_from(self.len).unwrap_or(0);
+        self.check.update(&self.bytes[..len]);
+        hex(&self.check.finalize())
+    }
+}
+
+/// What the checker of one target reads, and how it keeps in step with the writer.
+struct Checking<'a> {
+    index: usize,
+    target: &'a Path,
+    total: u64,
+    marks: Receiver<u64>,
+    rest_checked: Sender<()>,
+    start_written: Receiver<()>,
+}
+
+/// Reads back all of a target but its [`START`] behind the writer, then the start once the writer
+/// has put it on. Returns the digest of those bytes in that order.
+fn check_target(
+    checking: Checking<'_>,
+    events: &Sender<(usize, Phase, u64)>,
+) -> Result<String, Error> {
+    let Checking {
+        index,
+        target,
+        total,
+        marks,
+        rest_checked,
+        start_written,
+    } = checking;
+    let context = format!("reading back {}", target.display());
+    let start_len = total.min(START);
+    let mut file =
+        File::open(target).map_err(|e| Error::io(format!("reopening {}", target.display()), e))?;
+    file.seek(SeekFrom::Start(start_len))
+        .map_err(|e| Error::io(&context, e))?;
+    let source = Trailing {
+        file,
+        position: start_len,
+        flushed: 0,
+        marks,
+    };
+    let mut hash = stream_hash(source, total - start_len, true, &context, |_, done| {
+        let _ = events.send((index, Phase::Verifying, (start_len + done).min(total - 1)));
+        Ok(())
+    })?;
+    let _ = rest_checked.send(());
+    // The writer ended without writing the start, so it failed; its error is the one told.
+    start_written
+        .recv()
+        .map_err(|_| Error::io(&context, io::ErrorKind::BrokenPipe.into()))?;
+    let start = read_start(target, start_len).map_err(|e| Error::io(&context, e))?;
+    hash.update(&start);
+    let _ = events.send((index, Phase::Verifying, total));
+    Ok(hex(&hash.finalize()))
+}
+
+/// Reads the first `len` bytes of `target`. Windows resets a stick while it reads the partition
+/// tables that were just written ("The device is not ready"), so a failed read is tried again.
+fn read_start(target: &Path, len: u64) -> io::Result<Vec<u8>> {
+    let len = usize::try_from(len).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+    // A raw device is read in whole sectors; the start was written padded to them.
+    let padded = len.next_multiple_of(SECTOR);
+    let mut attempt = 1;
+    loop {
+        let read = File::open(target).and_then(|mut file| {
+            let mut bytes = vec![0_u8; padded];
+            file.read_exact(&mut bytes).map(|()| {
+                bytes.truncate(len);
+                bytes
+            })
+        });
+        match read {
+            Ok(bytes) => return Ok(bytes),
+            Err(e) if attempt >= START_READS => return Err(e),
+            Err(_) => {
+                attempt += 1;
+                thread::sleep(Duration::from_millis(500));
+            }
+        }
+    }
 }
 
 /// Makes the system hand what was written to the target. A raw device on macOS (`/dev/rdiskN`)
@@ -541,15 +705,18 @@ fn holds_the_image(out: &mut File, tail: &Path, head_len: u64, total: u64) -> bo
 struct Put {
     /// A buffer to read what the target holds into, when blocks are compared.
     held: Option<Vec<u8>>,
-    /// Bytes that were already there.
+    /// Bytes that were already there, not counting the start, which is written again at the end.
     unchanged: u64,
+    /// How many bytes at the beginning of the target are the start.
+    start_len: u64,
 }
 
 impl Put {
-    fn new(compare: bool) -> Self {
+    fn new(compare: bool, start_len: u64) -> Self {
         Self {
             held: compare.then(Vec::new),
             unchanged: 0,
+            start_len,
         }
     }
 
@@ -564,7 +731,8 @@ impl Put {
         held.resize(data.len(), 0);
         out.seek(SeekFrom::Start(offset))?;
         if read_up_to(out, held)? == data.len() && held[..] == *data {
-            self.unchanged += data.len() as u64;
+            let inside = self.start_len.saturating_sub(offset).min(data.len() as u64);
+            self.unchanged += data.len() as u64 - inside;
             return Ok(());
         }
         out.seek(SeekFrom::Start(offset))?;
@@ -649,6 +817,7 @@ fn consume_all(
 /// on the calling thread. Returns the SHA-256 of the bytes as hex, and only when every byte went
 /// through: when `consume` fails its error is returned, and when the reading fails or stops short,
 /// that is.
+#[cfg(test)]
 fn stream<R: Read + Send>(
     source: R,
     total: u64,
@@ -656,6 +825,17 @@ fn stream<R: Read + Send>(
     read_context: &str,
     consume: impl FnMut(&[u8], u64) -> Result<(), Error>,
 ) -> Result<String, Error> {
+    stream_hash(source, total, read_padded, read_context, consume).map(|hash| hex(&hash.finalize()))
+}
+
+/// Like `stream`, and returns the hash itself so more bytes can be added to it.
+fn stream_hash<R: Read + Send>(
+    source: R,
+    total: u64,
+    read_padded: bool,
+    read_context: &str,
+    consume: impl FnMut(&[u8], u64) -> Result<(), Error>,
+) -> Result<Sha256, Error> {
     thread::scope(|scope| {
         let (sender, receiver) = sync_channel(IN_FLIGHT);
         let reader = scope.spawn(move || {
@@ -673,7 +853,7 @@ fn stream<R: Read + Send>(
         let (done, hash) = consumed?;
         read?;
         if done == total {
-            Ok(hex(&hash.finalize()))
+            Ok(hash)
         } else {
             Err(Error::io(read_context, io::ErrorKind::UnexpectedEof.into()))
         }
@@ -711,6 +891,30 @@ mod tests {
             left -= part as u64;
         }
         hex(&hash.finalize())
+    }
+
+    #[test]
+    fn the_start_is_not_counted_as_unchanged_and_is_read_in_whole_sectors() {
+        let dir = std::env::temp_dir().join(format!("ck-writer-start-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("zeros.img");
+        std::fs::write(&path, vec![0_u8; 2 * BLOCK]).unwrap();
+
+        let mut out = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        let mut put = Put::new(true, START);
+        put.block(&mut out, 0, &vec![0_u8; BLOCK]).unwrap();
+        put.block(&mut out, BLOCK as u64, &vec![0_u8; BLOCK])
+            .unwrap();
+        assert_eq!(put.unchanged, 2 * BLOCK as u64 - START);
+
+        // 700 bytes on a file of 1024: the read asks for the padded length, keeps 700.
+        std::fs::write(&path, vec![5_u8; SECTOR * 2]).unwrap();
+        assert_eq!(read_start(&path, 700).unwrap(), vec![5_u8; 700]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -929,6 +1133,37 @@ mod tests {
             )
             .unwrap_err();
             assert!(matches!(error, Error::Cancelled), "{error}");
+        }
+
+        #[test]
+        fn the_partition_tables_go_on_only_after_the_rest_of_the_image() {
+            // Windows resets a stick it cannot take offline as soon as a partition table is on it,
+            // which failed the write half way with "The device is not ready".
+            let dir = tempfile::tempdir().unwrap();
+            let backend = Fake::new(dir.path().join("raw"), vec![stick()]);
+            let image = dir.path().join("big.img");
+            std::fs::write(&image, vec![4_u8; 10 * BLOCK]).unwrap();
+            std::fs::write(backend.raw_path(5), b"").unwrap();
+
+            let asked = std::sync::atomic::AtomicUsize::new(0);
+            let error = write_disk_images_with(
+                &backend,
+                &[(image, backend.raw_path(5))],
+                &[stick()],
+                &|| asked.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= 3,
+                |_, _, _, _| {},
+            )
+            .unwrap_err();
+            assert!(matches!(error, Error::Cancelled), "{error}");
+            let written = std::fs::read(backend.raw_path(5)).unwrap();
+            let start = usize::try_from(START).unwrap();
+            assert!(
+                written.len() > start,
+                "only {} bytes written",
+                written.len()
+            );
+            assert!(written[..start].iter().all(|&byte| byte == 0));
+            assert!(written[start..].iter().all(|&byte| byte == 4));
         }
 
         #[test]
