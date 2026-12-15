@@ -219,7 +219,12 @@ fn host_wifi_ui(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
             Err(TryRecvError::Disconnected) => typed.host = None,
         }
     }
-    let button = Btn::new("Copy this computer's Wi-Fi").small();
+    let label = if cfg!(target_os = "macos") {
+        "Copy this Mac's Wi-Fi"
+    } else {
+        "Copy this PC's Wi-Fi"
+    };
+    let button = Btn::new(label).small();
     if button.enabled(typed.host.is_none()).show(ui).clicked() {
         // On the window's thread: macOS shows its Location question only from there.
         ck_admin_core::request_location_access();

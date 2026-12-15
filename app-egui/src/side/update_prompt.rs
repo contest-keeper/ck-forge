@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{
     Align, Button, Context, Id, Key, LayerId, Layout, Order, Response, RichText, Shape, Stroke,
-    StrokeKind, Ui, ViewportCommand,
+    StrokeKind, Ui, ViewportCommand, vec2,
 };
 
 use crate::state::AppState;
@@ -67,6 +67,8 @@ pub struct Banner {
     /// The dialog was on screen in the last frame.
     shown: bool,
     next_check: Option<Instant>,
+    /// The Check for updates button was pressed and the feed has not answered yet.
+    checking: bool,
     /// The version that was put off, and when it may be offered again.
     put_off: Option<(String, Instant)>,
     events: Receiver<Event>,
@@ -84,6 +86,7 @@ impl Default for Banner {
             unsaved: false,
             shown: false,
             next_check: Some(Instant::now()),
+            checking: false,
             put_off: None,
             events,
             sender,
@@ -137,7 +140,13 @@ impl Banner {
     /// The Check for updates button: asks the feed now. A build that was put off is offered again.
     pub fn check_now(&mut self, ctx: &Context) {
         self.put_off = None;
+        self.checking = update::enabled();
         self.check(ctx.clone());
+    }
+
+    /// Whether the Check for updates button is waiting for the feed.
+    pub fn checking(&self) -> bool {
+        self.checking
     }
 
     /// Whether a mandatory update is about to be on screen for the first time.
@@ -167,10 +176,12 @@ impl Banner {
     }
 
     fn receive(&mut self, ctx: &Context, data: Option<&Path>, event: Event) {
+        // A press of the button is answered by the next answer; it also offers a skipped version again.
+        let manual = matches!(event, Event::Found(_)) && std::mem::take(&mut self.checking);
         match event {
             // A later check never disturbs an install that is under way.
             Event::Found(Ok(Some(update))) if matches!(self.state, State::Quiet | State::Offer) => {
-                let skipped = data.and_then(update::skipped_version);
+                let skipped = data.filter(|_| !manual).and_then(update::skipped_version);
                 let waiting = !update.mandatory
                     && self.put_off.as_ref().is_some_and(|(version, until)| {
                         *version == update.version && Instant::now() < *until
@@ -209,7 +220,7 @@ impl Banner {
         let closable = !update.mandatory && !matches!(self.state, State::Downloading(..));
         let act = if t.classic() {
             widgets::dialog(ctx, "update", 460.0, |ui| {
-                let size = eframe::egui::vec2(ui.available_width(), widgets::CLOSE_X);
+                let size = vec2(ui.available_width(), widgets::CLOSE_X);
                 let closed = closable
                     && ui
                         .allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
@@ -232,7 +243,7 @@ impl Banner {
                 },
                 true,
                 |ui| self.body(ui, &update, app.busy, first),
-                |ui| self.footer(ui, &update, app.busy),
+                |ui| self.footer(ui, &update, app.busy, first),
                 closable,
             );
             // The X puts the update off, and a mandatory update has none.
@@ -302,7 +313,7 @@ impl Banner {
     fn contents(&self, ui: &mut Ui, update: &Available, busy: bool, first: bool) -> Option<Act> {
         let body = self.body(ui, update, busy, first);
         ui.add_space(6.0);
-        body.or(self.footer(ui, update, busy))
+        body.or(self.footer(ui, update, busy, first))
     }
 
     fn body(&self, ui: &mut Ui, update: &Available, busy: bool, first: bool) -> Option<Act> {
@@ -358,13 +369,14 @@ impl Banner {
                 "A new version is available. Would you like to relaunch with the updated version?",
             );
         }
-        let notes = link(ui, "What's new");
-        // The modern look starts without a ring on the link; Tab still reaches it.
-        if first && t.classic() {
-            notes.request_focus();
-        }
-        if notes.clicked() {
-            act = Some(Act::Notes);
+        if matches!(self.state, State::Opened) {
+            let notes = link(ui, "What's new");
+            if first && t.classic() {
+                notes.request_focus();
+            }
+            if notes.clicked() {
+                act = Some(Act::Notes);
+            }
         }
         widgets::note(ui, Tone::Error, &self.failure);
         if busy {
@@ -392,24 +404,39 @@ impl Banner {
         act
     }
 
-    /// The skip link at the left and the buttons at the right.
-    fn footer(&self, ui: &mut Ui, update: &Available, busy: bool) -> Option<Act> {
+    /// Secondary/link actions at the left and the primary action button(s) at the right.
+    fn footer(&self, ui: &mut Ui, update: &Available, busy: bool, first: bool) -> Option<Act> {
+        let t = tokens(ui.ctx());
         let mut act = None;
-        ui.horizontal(|ui| {
-            // The skip link sits at the left, the buttons of the earlier window at the right.
-            if matches!(self.state, State::Offer)
-                && !update.mandatory
-                && link(ui, "Skip this version").clicked()
-            {
-                act = Some(Act::Skip);
-            }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 10.0;
-                if let Some(clicked) = self.buttons(ui, update.mandatory, busy) {
-                    act = Some(clicked);
+        ui.allocate_ui_with_layout(
+            vec2(ui.available_width(), t.s.button),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 14.0;
+                if !matches!(self.state, State::Opened) {
+                    let notes = link(ui, "What's new");
+                    // The modern look starts without a ring on the link; Tab still reaches it.
+                    if first && t.classic() {
+                        notes.request_focus();
+                    }
+                    if notes.clicked() {
+                        act = Some(Act::Notes);
+                    }
                 }
-            });
-        });
+                if matches!(self.state, State::Offer)
+                    && !update.mandatory
+                    && link(ui, "Skip this version").clicked()
+                {
+                    act = Some(Act::Skip);
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    if let Some(clicked) = self.buttons(ui, update.mandatory, busy) {
+                        act = Some(clicked);
+                    }
+                });
+            },
+        );
         act
     }
 

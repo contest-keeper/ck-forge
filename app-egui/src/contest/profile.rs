@@ -25,6 +25,8 @@ const PICTURES: [&str; 5] = ["png", "jpg", "jpeg", "webp", "bmp"];
 pub(super) enum PendingDiscard {
     New,
     Open(PathBuf),
+    /// A row's Edit on a profile that is not open: opens it, then the editor.
+    Edit(PathBuf),
 }
 
 type DeleteTarget = (Option<PathBuf>, Option<String>);
@@ -217,6 +219,14 @@ pub(super) fn summary(profile: &Profile) -> Vec<(&'static str, String)> {
             ),
         ),
     ]
+}
+
+/// What a click on a row of the library list asked for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Click {
+    Row(RowAction),
+    Edit,
+    Delete,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

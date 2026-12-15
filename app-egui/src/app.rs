@@ -336,16 +336,18 @@ impl Forge {
                     .show_separator_line(false)
                     .frame(side_foot_frame(t))
                     .show(ui, |ui| self.side_foot(ui, t));
-                ui.spacing_mut().item_spacing.y = 22.0;
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 4.0;
-                    for (at, step) in STEPS.iter().enumerate().take(EDIT) {
-                        let done = self.step_done(at);
-                        if step_button(ui, at, step, at == self.step, done).clicked() {
-                            self.go(at, ui.ctx());
+                ScrollArea::vertical()
+                    .id_salt("side-nav-classic")
+                    .auto_shrink(false)
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 4.0;
+                        for (at, step) in STEPS.iter().enumerate().take(EDIT) {
+                            let done = self.step_done(at);
+                            if step_button(ui, at, step, at == self.step, done).clicked() {
+                                self.go(at, ui.ctx());
+                            }
                         }
-                    }
-                });
+                    });
                 foot.response.rect
             });
         widgets::bevel(ui, shown.inner, Bevel::Sunken);
@@ -373,6 +375,13 @@ impl Forge {
         self.settings.show(ui, &mut self.state);
     }
 
+    /// Whether the footer has a status or error line to show above the navigation buttons.
+    fn has_footer_message(&self, t: &Tokens) -> bool {
+        self.close_refused
+            || !self.leave_failure.is_empty()
+            || (self.step == PROFILE && t.classic())
+    }
+
     /// Why the window stayed on the profile, or else what the profile's file holds.
     fn footer_message(&self, ui: &mut Ui, t: &Tokens) {
         if self.close_refused {
@@ -382,14 +391,6 @@ impl Forge {
                 "An operation is still in progress. Please wait for it to finish, or cancel it, before closing.",
             );
         } else if !self.leave_failure.is_empty() {
-            // As wide as its text, as in the earlier window.
-            let galley = ui.painter().layout(
-                self.leave_failure.clone(),
-                font(Weight::Regular, t.s.rem),
-                t.c.danger_text,
-                ui.available_width() - 28.0,
-            );
-            ui.set_max_width(galley.size().x.ceil() + 28.0);
             ScrollArea::vertical()
                 .id_salt("leave")
                 .max_height(120.0)
@@ -398,9 +399,9 @@ impl Forge {
                 });
         } else if self.step == PROFILE && t.classic() {
             let text = match &self.state.profile_path {
-                None => "Not saved yet. Selecting Next will save it.".to_owned(),
+                None => "Not saved yet. Selecting Continue will save it.".to_owned(),
                 Some(_) if self.state.is_unsaved() => {
-                    "You have unsaved changes. Selecting Next will save them.".to_owned()
+                    "You have unsaved changes. Selecting Continue will save them.".to_owned()
                 }
                 Some(_) => "\u{2713}".to_owned(),
             };

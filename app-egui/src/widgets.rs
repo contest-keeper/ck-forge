@@ -60,17 +60,27 @@ pub fn hint(ui: &mut Ui, text: &str) -> Response {
     paragraph(ui, text, Weight::Regular, t.s.hint, t.c.muted, 1.35)
 }
 
-/// A small "(i)" that shows a long explanation on hover or keyboard focus, so the page stays short.
+/// A small circular info icon that shows a long explanation on hover or keyboard focus.
 pub fn info(ui: &mut Ui, text: &str) -> Response {
     let t = tokens(ui.ctx());
-    let label = egui::Label::new(
-        RichText::new("(i)")
-            .font(font(Weight::Bold, t.s.hint))
-            .color(t.c.muted),
-    )
-    .sense(Sense::focusable_noninteractive());
-    let response = ui.add(label);
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(16.0, 16.0), Sense::focusable_noninteractive());
     response.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("Information: {text}")));
+    let ink = if response.hovered() || response.has_focus() {
+        t.c.accent
+    } else {
+        t.c.muted
+    };
+    ui.painter()
+        .circle_stroke(rect.center(), 6.5, Stroke::new(1.0, ink));
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        "i",
+        font(Weight::Semibold, 9.5),
+        ink,
+    );
+    focus_ring(ui, &response, 8);
     // egui shows a tooltip on pointer hover only, so keyboard focus asks for it itself.
     if response.has_focus() {
         response.show_tooltip_text(text);
@@ -341,13 +351,6 @@ impl<'a> Btn<'a> {
             rect.center().x - galley.size().x / 2.0
         };
         let at = pos2(x, rect.center().y - galley.size().y / 2.0);
-        if t.classic() && !enabled {
-            ui.painter().galley_with_override_text_color(
-                at + vec2(1.0, 1.0),
-                galley.clone(),
-                t.c.edge_hi,
-            );
-        }
         ui.painter()
             .galley_with_override_text_color(at, galley, ink);
         focus_ring(ui, &response, radius);
@@ -385,7 +388,7 @@ fn paint_button(ui: &Ui, t: &Tokens, response: &Response, kind: Kind, enabled: b
         };
     }
     let hovered = enabled && response.hovered();
-    let (mut fill, mut ink, edge) = match kind {
+    let (mut fill, mut ink, mut edge) = match kind {
         Kind::Normal => (
             if hovered { c.soft } else { c.panel },
             c.text,
@@ -398,8 +401,14 @@ fn paint_button(ui: &Ui, t: &Tokens, response: &Response, kind: Kind, enabled: b
         fill = fill.lerp_to_gamma(Color32::WHITE, 0.08);
     }
     if !enabled {
-        fill = fill.gamma_multiply(0.5);
-        ink = ink.gamma_multiply(0.5);
+        if kind == Kind::Normal {
+            fill = fill.gamma_multiply(0.5);
+            ink = c.disabled;
+        } else {
+            fill = c.soft;
+            ink = c.disabled;
+            edge = c.line_strong;
+        }
     }
     let radius = t.s.radius;
     painter.rect(
@@ -1571,6 +1580,38 @@ pub fn question<A, B>(
         true,
     );
     (a, b, closed || dismissed)
+}
+
+/// A question with one hint line, a danger button named `action` and Cancel: Some(true) when the
+/// action was chosen, Some(false) for Cancel, the X or Escape, None while it is still open.
+pub fn confirm(
+    ctx: &egui::Context,
+    id: &str,
+    width: f32,
+    title: &str,
+    hint_text: &str,
+    action: &str,
+) -> Option<bool> {
+    let ((), answer, closed) = question(
+        ctx,
+        id,
+        width,
+        title,
+        |ui| {
+            hint(ui, hint_text);
+        },
+        |ui| {
+            let mut choice = None;
+            if Btn::new(action).danger().show(ui).clicked() {
+                choice = Some(true);
+            }
+            if Btn::new("Cancel").show(ui).clicked() {
+                choice = Some(false);
+            }
+            choice
+        },
+    );
+    answer.or(closed.then_some(false))
 }
 
 #[cfg(test)]

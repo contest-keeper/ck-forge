@@ -184,7 +184,6 @@ impl Forge {
                     .show_separator_line(false)
                     .frame(Frame::new().inner_margin(Margin::symmetric(0, 2)))
                     .show(ui, |ui| self.account_card(ui, t));
-                ui.spacing_mut().item_spacing.y = 1.0;
                 if chrome::controls() == chrome::Controls::Floating {
                     // Room for the traffic lights, which also move the window.
                     let (_, response) = ui.allocate_exact_size(
@@ -193,50 +192,64 @@ impl Forge {
                     );
                     chrome::drag_area(ui, &response);
                 }
-                group_label(ui, t, "Make a stick", true);
-                for (at, step) in STEPS.iter().enumerate().take(WRITE + 1) {
-                    let download = self.make.download_progress().filter(|_| at == MAKE);
-                    let lead = match download {
-                        Some(fraction) => Lead::Downloading(fraction),
-                        None => Lead::Number(at, self.step_done(at)),
-                    };
-                    // The profile editor is the first step's page.
-                    let on = self.step == at
-                        || (at == PROFILE && self.step == EDIT && self.edit_from == PROFILE);
-                    let mut row = nav_row(ui, t, &lead, step.title, None, on);
-                    if let Some(fraction) = download {
-                        row = row.on_hover_text(format!(
-                            "Downloading Keeper OS: {:.0}%",
-                            fraction * 100.0
-                        ));
-                    }
-                    if row.clicked() {
-                        self.go(at, ui.ctx());
-                    }
-                }
-                group_label(ui, t, "Library", false);
-                let counts = [self.contest.count(), None, self.files.count()];
-                let library = [
-                    (PROFILES, Icon::Document),
-                    (IMAGES, Icon::Disc),
-                    (FILES, Icon::Document),
-                ];
-                for ((at, icon), count) in library.into_iter().zip(counts) {
-                    let on = self.step == at
-                        || (at == PROFILES && self.step == EDIT && self.edit_from == PROFILES);
-                    if nav_row(ui, t, &Lead::Icon(icon), STEPS[at].title, count, on).clicked() {
-                        self.go(at, ui.ctx());
-                    }
-                }
-                group_label(ui, t, "Other", false);
-                for (at, icon, text) in [
-                    (ADD, Icon::Plus, "Add sticks to Hub\u{2026}"),
-                    (RETIRE, Icon::Trash, "Retire old sticks\u{2026}"),
-                ] {
-                    if nav_row(ui, t, &Lead::Icon(icon), text, None, self.step == at).clicked() {
-                        self.go(at, ui.ctx());
-                    }
-                }
+                egui::ScrollArea::vertical()
+                    .id_salt("side-nav")
+                    .auto_shrink(false)
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 1.0;
+                        group_label(ui, t, "Make a stick", true);
+                        for (at, step) in STEPS.iter().enumerate().take(WRITE + 1) {
+                            let download = self.make.download_progress().filter(|_| at == MAKE);
+                            let lead = match download {
+                                Some(fraction) => Lead::Downloading(fraction),
+                                None => Lead::Number(at, self.step_done(at)),
+                            };
+                            // The profile editor is the first step's page.
+                            let on = self.step == at
+                                || (at == PROFILE
+                                    && self.step == EDIT
+                                    && self.edit_from == PROFILE);
+                            let mut row = nav_row(ui, t, &lead, step.title, None, on);
+                            if let Some(fraction) = download {
+                                row = row.on_hover_text(format!(
+                                    "Downloading Keeper OS: {:.0}%",
+                                    fraction * 100.0
+                                ));
+                            }
+                            if row.clicked() {
+                                self.go(at, ui.ctx());
+                            }
+                        }
+                        group_label(ui, t, "Library", false);
+                        let counts = [self.contest.count(), None, self.files.count()];
+                        let library = [
+                            (PROFILES, Icon::Document),
+                            (IMAGES, Icon::Disc),
+                            (FILES, Icon::Document),
+                        ];
+                        for ((at, icon), count) in library.into_iter().zip(counts) {
+                            let on = self.step == at
+                                || (at == PROFILES
+                                    && self.step == EDIT
+                                    && self.edit_from == PROFILES);
+                            if nav_row(ui, t, &Lead::Icon(icon), STEPS[at].title, count, on)
+                                .clicked()
+                            {
+                                self.go(at, ui.ctx());
+                            }
+                        }
+                        group_label(ui, t, "Other", false);
+                        for (at, icon, text) in [
+                            (ADD, Icon::Plus, "Add sticks to Hub\u{2026}"),
+                            (RETIRE, Icon::Trash, "Retire old sticks\u{2026}"),
+                        ] {
+                            if nav_row(ui, t, &Lead::Icon(icon), text, None, self.step == at)
+                                .clicked()
+                            {
+                                self.go(at, ui.ctx());
+                            }
+                        }
+                    });
             });
         let rect = shown.response.rect;
         ui.painter().rect_filled(
@@ -451,26 +464,14 @@ impl Forge {
         if !ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false) {
             return;
         }
-        let ((), answer, closed) = widgets::question(
+        let choice = widgets::confirm(
             ctx,
             "sign-out",
             400.0,
             "Sign out of the Hub?",
-            |ui| {
-                widgets::hint(ui, "You can sign in again any time.");
-            },
-            |ui| {
-                let mut choice = None;
-                if Btn::new("Sign out").danger().show(ui).clicked() {
-                    choice = Some(true);
-                }
-                if Btn::new("Cancel").show(ui).clicked() {
-                    choice = Some(false);
-                }
-                choice
-            },
+            "You can sign in again any time.",
+            "Sign out",
         );
-        let choice = answer.or(closed.then_some(false));
         match choice {
             Some(true) => {
                 self.hub.end_session();
@@ -618,61 +619,64 @@ impl Forge {
                     .inner_margin(Margin::symmetric(16, 8)),
             )
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let editing = self.step == EDIT;
-                    if self.step > PROFILE && Btn::new("Back").show(ui).clicked() {
-                        // Editing steps through the sub-steps; the first one leaves the editor.
-                        if editing && let Some(prev) = self.tab.prev() {
-                            self.tab = prev;
-                        } else {
-                            let back = if editing {
-                                self.edit_from
-                            } else {
-                                self.step - 1
-                            };
-                            self.go(back, ui.ctx());
-                        }
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    if self.has_footer_message(t) {
+                        self.footer_message(ui, t);
                     }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        match self.step {
-                            STICKS => {
-                                let enabled = self.make.can_ask_erase(&self.state);
-                                if Btn::new("Erase and write\u{2026}")
-                                    .primary()
-                                    .enabled(enabled)
-                                    .show(ui)
-                                    .clicked()
-                                {
-                                    self.make.ask_erase();
-                                }
+                    ui.horizontal(|ui| {
+                        let editing = self.step == EDIT;
+                        if self.step > PROFILE && Btn::new("Back").show(ui).clicked() {
+                            // Editing steps through the sub-steps; the first one leaves the editor.
+                            if editing && let Some(prev) = self.tab.prev() {
+                                self.tab = prev;
+                            } else {
+                                let back = if editing {
+                                    self.edit_from
+                                } else {
+                                    self.step - 1
+                                };
+                                self.go(back, ui.ctx());
                             }
-                            WRITE => {}
-                            EDIT => {
-                                let ready = self.state.profile.is_some();
-                                let last = self.tab.next().is_none();
-                                let label = if last { "Save" } else { "Next" };
-                                if Btn::new(label).primary().enabled(ready).show(ui).clicked() {
-                                    if let Some(next) = self.tab.next() {
-                                        self.tab = next;
-                                    } else {
-                                        self.save_and_leave_editor(ui.ctx());
+                        }
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            match self.step {
+                                STICKS => {
+                                    let enabled = self.make.can_ask_erase(&self.state);
+                                    if Btn::new("Erase and write\u{2026}")
+                                        .primary()
+                                        .enabled(enabled)
+                                        .show(ui)
+                                        .clicked()
+                                    {
+                                        self.make.ask_erase();
+                                    }
+                                }
+                                WRITE => {}
+                                EDIT => {
+                                    let ready = self.state.profile.is_some();
+                                    let last = self.tab.next().is_none();
+                                    let label = if last { "Save" } else { "Next" };
+                                    if Btn::new(label).primary().enabled(ready).show(ui).clicked() {
+                                        if let Some(next) = self.tab.next() {
+                                            self.tab = next;
+                                        } else {
+                                            self.save_and_leave_editor(ui.ctx());
+                                        }
+                                    }
+                                }
+                                _ => {
+                                    let ready = self.state.profile.is_some();
+                                    if Btn::new("Continue")
+                                        .primary()
+                                        .enabled(ready)
+                                        .show(ui)
+                                        .clicked()
+                                    {
+                                        self.go(self.step + 1, ui.ctx());
                                     }
                                 }
                             }
-                            _ => {
-                                let ready = self.state.profile.is_some();
-                                if Btn::new("Continue")
-                                    .primary()
-                                    .enabled(ready)
-                                    .show(ui)
-                                    .clicked()
-                                {
-                                    self.go(self.step + 1, ui.ctx());
-                                }
-                            }
-                        }
-                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                            self.footer_message(ui, t);
                         });
                     });
                 });
@@ -763,15 +767,19 @@ impl Forge {
         kit::section_label(ui, "About");
         let waiting = self.update.waiting_version().is_some();
         kit::group(ui, |ui| {
-            let status = if waiting {
+            let status = if self.update.checking() {
+                "Checking\u{2026}"
+            } else if waiting {
                 "Update available"
             } else {
                 "Up to date"
             };
             let version = format!("Version {} \u{b7} {status}", crate::update::VERSION);
-            let icon = app_icon(ui.ctx());
-            settings_row_with(ui, t, icon.as_ref(), "Keeper Forge", &version, |ui| {
-                if Btn::new("Check for updates").small().show(ui).clicked() {
+            settings_row_with(ui, t, true, "Keeper Forge", &version, |ui| {
+                let button = Btn::new("Check for updates")
+                    .small()
+                    .enabled(!self.update.checking());
+                if button.show(ui).clicked() {
                     self.update.check_now(ui.ctx());
                 }
             });
@@ -809,13 +817,13 @@ impl Forge {
 
 /// A row of a settings group: the title with a muted line under it, the control at the right.
 fn settings_row(ui: &mut Ui, t: &Tokens, title: &str, sub: &str, control: impl FnOnce(&mut Ui)) {
-    settings_row_with(ui, t, None, title, sub, control);
+    settings_row_with(ui, t, false, title, sub, control);
 }
 
 fn settings_row_with(
     ui: &mut Ui,
     t: &Tokens,
-    icon: Option<&egui::TextureHandle>,
+    icon: bool,
     title: &str,
     sub: &str,
     control: impl FnOnce(&mut Ui),
@@ -823,10 +831,10 @@ fn settings_row_with(
     Frame::new()
         .inner_margin(Margin::symmetric(12, 8))
         .show(ui, |ui| {
-            ui.set_min_height(if icon.is_some() { 52.0 } else { 28.0 });
+            ui.set_min_height(if icon { 52.0 } else { 28.0 });
             ui.horizontal(|ui| {
-                if let Some(icon) = icon {
-                    ui.add(egui::Image::new((icon.id(), vec2(36.0, 36.0))));
+                if icon {
+                    widgets::forge_icon(ui, 36.0);
                 }
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
@@ -842,20 +850,6 @@ fn settings_row_with(
                 ui.with_layout(Layout::right_to_left(Align::Center), control);
             });
         });
-}
-
-/// The app icon as a texture, made once.
-fn app_icon(ctx: &egui::Context) -> Option<egui::TextureHandle> {
-    let id = egui::Id::unique("app-icon-texture");
-    if let Some(texture) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
-        return Some(texture);
-    }
-    let icon = crate::icon()?;
-    let size = [icon.width as usize, icon.height as usize];
-    let picture = egui::ColorImage::from_rgba_unmultiplied(size, &icon.rgba);
-    let texture = ctx.load_texture("app-icon", picture, egui::TextureOptions::LINEAR);
-    ctx.data_mut(|d| d.insert_temp(id, texture.clone()));
-    Some(texture)
 }
 
 impl Forge {
@@ -997,5 +991,19 @@ mod tests {
         harness.get_by_label(&version);
         harness.get_by_label("Check for updates");
         harness.get_by_label("Advanced");
+    }
+
+    #[test]
+    fn classic_footer_matches_continue_button_and_fits_minimum_window() {
+        let mut forge = Forge::sample();
+        forge.state.set_theme(Theme::Classic);
+        forge.hub = crate::side::hub_sign_in::Screen::pairing("ABCD-EFGH");
+        let mut harness = Harness::builder()
+            .with_size([760.0, 560.0])
+            .with_accessibility_check(false)
+            .build_ui(move |ui| forge.draw(ui));
+        harness.run_steps(4);
+        harness.get_by_label("Continue");
+        harness.get_by_label("Not saved yet. Selecting Continue will save it.");
     }
 }
