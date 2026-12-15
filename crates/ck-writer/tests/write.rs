@@ -329,9 +329,10 @@ fn a_stick_that_already_holds_the_image_is_not_written_again() {
     let hash = write_image(&second, &fresh_target, |_, _, _| {}).unwrap();
     assert_eq!(again.sha256, hash);
 
-    // The same image on the same target again: all of it was there.
+    // The same image on the same target again: all of it was there but the block holding the first
+    // MiB (here the start), which holds the partition tables and is always put on again, last.
     let same = write_images(&[(second.clone(), target.clone())], |_, _, _, _| {}).unwrap();
-    assert_eq!(same[0].as_ref().unwrap().unchanged, on_target);
+    assert_eq!(same[0].as_ref().unwrap().unchanged, on_target - head_len);
     assert_eq!(fs::read(&target).unwrap(), expected_stick(&second, &base));
 }
 
