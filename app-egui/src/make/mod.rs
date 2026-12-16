@@ -310,6 +310,11 @@ impl Page {
         let locked = self.locked();
         let profile = state.profile_path.as_deref();
         let email = state.hub_email.as_deref();
+    /// The profile was saved: the image is asked again whether it can read it.
+    pub fn profile_saved(&mut self, ctx: &Context) {
+        self.write.profile_saved(ctx);
+    }
+
         self.add.show(ui, state.data(), profile, email, locked);
     }
 

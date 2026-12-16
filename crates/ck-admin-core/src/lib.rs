@@ -60,8 +60,9 @@ pub use hub_profile::{
 pub use image::{Built, build_image, build_thin_image};
 pub use image::{
     EnrolmentBuild, ImageConfiguration, SignSettings, build_enrolment_image, check_one_stick,
-    configure_image, enrolment_config_sha256, image_configuration, requires_signed_settings,
-    show_image, stick_config_sha256, supports_enrolment,
+    configure_image, enrolment_config_sha256, image_configuration, image_refuses,
+    image_too_old_for, requires_signed_settings, show_image, stick_config_sha256,
+    supports_enrolment,
 };
 pub use language::{LANGUAGES, Language, bookmark_tag, language_name, set_language};
 pub use profile::{

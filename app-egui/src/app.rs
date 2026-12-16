@@ -160,7 +160,10 @@ impl Forge {
             || (self.step == EDIT && target != EDIT && self.state.has_edits());
         if saves {
             match self.state.save_profile() {
-                Ok(path) => self.contest.sync_hub(ctx, &mut self.state, path),
+                Ok(path) => {
+                    self.make.profile_saved(ctx);
+                    self.contest.sync_hub(ctx, &mut self.state, path);
+                }
                 Err(why) => {
                     self.leave_failure = why;
                     // Between the editing pages the move goes on, so the page that holds the

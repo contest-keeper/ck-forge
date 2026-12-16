@@ -111,6 +111,33 @@ pub fn supports_enrolment_schema(path: &Path, schema: u32) -> Result<bool, Error
     Ok(found.unwrap_or(false))
 }
 
+/// What the image says about its own version in `/etc/ck/image-version` (`keeper-os 0.6.0-debian`),
+/// without the `keeper-os` word. `None` for an image with no Linux system or no such file; Forge
+/// uses it to refuse settings the image is too old to read.
+pub fn image_version(path: &Path) -> Result<Option<String>, Error> {
+    let mut disk = File::open(path).map_err(|error| Error::io("opening the image", error))?;
+    let found = inspect_linux(&mut disk, |fs| {
+        if read_os_release(fs)?.is_none() {
+            return Ok(None);
+        }
+        let file = match fs.open("/etc/ck/image-version") {
+            Ok(file) => file,
+            Err(Ext4Error::NotFound) => return Ok(Some(None)),
+            Err(error) => return Err(Error::DetectionFilesystem(error)),
+        };
+        let mut bytes = Vec::new();
+        file.take(257)
+            .read_to_end(&mut bytes)
+            .map_err(|error| Error::io("reading the image version", error))?;
+        let text = std::str::from_utf8(&bytes).unwrap_or_default().trim();
+        let version = text.strip_prefix("keeper-os").unwrap_or(text).trim();
+        Ok(Some(
+            (!version.is_empty() && bytes.len() <= 256).then(|| version.to_owned()),
+        ))
+    })?;
+    Ok(found.flatten())
+}
+
 /// Where an image lists the public keys that may sign stick settings (`CONFIG_PUBLIC_KEYS_PATH` in
 /// ck-protocol). An image that has the file refuses settings the Hub did not sign.
 const SETTINGS_KEYS_PATH: &str = "/etc/ck/config-public-keys";
