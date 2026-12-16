@@ -681,3 +681,38 @@ fn a_new_profile_starts_with_the_default_allowed_sites() {
         [".cppreference.com"]
     );
 }
+
+#[test]
+fn the_chosen_contest_replaces_an_older_contest_page_of_the_same_judge() {
+    let mut profile = Profile::template();
+    let old = "https://vjudge.net/contest/873396".to_owned();
+    profile
+        .settings
+        .branding
+        .bookmarks
+        .push(ck_protocol::Bookmark {
+            title: "VJudge".to_owned(),
+            url: old.clone(),
+        });
+    profile.settings.branding.home_page = Some(old);
+    let choice = ck_admin_core::ContestChoice {
+        name: "Round".to_owned(),
+        platform: Some(Platform::Vjudge),
+        contest_id: "875680".to_owned(),
+        ..Default::default()
+    };
+    let built = profile.for_contest(&choice, "", "").stick_settings();
+    let pages: Vec<_> = built
+        .branding
+        .bookmarks
+        .iter()
+        .filter(|b| b.url.starts_with("https://vjudge.net/contest/"))
+        .collect();
+    assert_eq!(pages.len(), 1);
+    assert_eq!(pages[0].url, "https://vjudge.net/contest/875680");
+    assert_eq!(
+        built.branding.home_page.as_deref(),
+        Some("https://vjudge.net/contest/875680")
+    );
+}
+
