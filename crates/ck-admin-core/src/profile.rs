@@ -108,6 +108,15 @@ pub fn contest_url(platform: Platform, id: &str) -> Option<String> {
     }
 }
 
+/// Whether `link` is the page of some contest of `platform`, whatever its number.
+fn is_page_of_other_contest(platform: Platform, link: &str) -> bool {
+    let Some(example) = contest_url(platform, "1") else {
+        return false;
+    };
+    let prefix = example.trim_end_matches('1');
+    link.strip_prefix(prefix).is_some_and(is_contest_id)
+}
+
 /// The site contestants must reach to open a contest of the platform.
 fn platform_domain(platform: Platform) -> Option<&'static str> {
     match platform {
@@ -165,17 +174,25 @@ pub fn follow_contest(profile: &mut Profile, was_platform: Platform, was_id: &st
             branding.home_page.clone_from(&now);
         }
     } else if let Some(url) = &now {
+        let platform = settings.contest.platform;
+        // The chosen contest wins over a contest page of the same judge that the profile holds
+        // from an older contest: it is replaced, so a stick never lists two contests of one judge.
+        let older = |link: &str| link != url && is_page_of_other_contest(platform, link);
         if !state.admin_owned && !branding.bookmarks.iter().any(|b| &b.url == url) {
-            branding.bookmarks.insert(
-                0,
-                Bookmark {
-                    title: platform_name(settings.contest.platform).to_owned(),
-                    url: url.clone(),
-                },
-            );
+            if let Some(old) = branding.bookmarks.iter_mut().find(|b| older(&b.url)) {
+                old.url.clone_from(url);
+            } else {
+                branding.bookmarks.insert(
+                    0,
+                    Bookmark {
+                        title: platform_name(platform).to_owned(),
+                        url: url.clone(),
+                    },
+                );
+            }
             state.managed = Some(url.clone());
         }
-        if branding.home_page.is_none() {
+        if branding.home_page.as_deref().is_none_or(older) {
             branding.home_page = Some(url.clone());
         }
     }
