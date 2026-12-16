@@ -274,6 +274,16 @@ impl ContestChoice {
         })
     }
 
+    /// A warning when the contest is over already: the stick would show "Contest over". A date
+    /// entered in the wrong time zone gives this too. A contest that is running now is fine.
+    #[must_use]
+    pub fn window_warning(&self, now: OffsetDateTime) -> Option<String> {
+        let end = self.window?.end;
+        (end.as_offset_date_time() <= now).then(|| {
+            format!("This contest ended at {end} (UTC), so sticks would show \"Contest over\". Please check its dates on the Hub.")
+        })
+    }
+
     /// A contest typed by hand, without the Hub.
     #[must_use]
     pub fn typed(name: &str, platform: Platform, contest_id: &str) -> Self {
