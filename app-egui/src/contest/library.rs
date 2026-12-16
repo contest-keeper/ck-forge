@@ -484,6 +484,16 @@ impl Library {
         self.current_picks().len()
     }
 
+    /// The size of the Hub files picked for the stick, counted like the files from this computer.
+    pub fn picked_bytes(&self) -> u64 {
+        let picks = self.current_picks();
+        let docs = self.docs.as_deref().unwrap_or_default();
+        docs.iter()
+            .filter(|doc| picks.contains(&doc.id))
+            .map(|doc| doc.size)
+            .sum()
+    }
+
     /// Whether a save of the contest's picks is in flight.
     pub fn is_saving(&self) -> bool {
         self.saving

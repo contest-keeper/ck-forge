@@ -160,7 +160,10 @@ impl Forge {
             || (self.step == EDIT && target != EDIT && self.state.has_edits());
         if saves {
             match self.state.save_profile() {
-                Ok(path) => self.contest.sync_hub(ctx, &mut self.state, path),
+                Ok(path) => {
+                    self.make.profile_saved(ctx);
+                    self.contest.sync_hub(ctx, &mut self.state, path);
+                }
                 Err(why) => {
                     self.leave_failure = why;
                     // Between the editing pages the move goes on, so the page that holds the
@@ -173,6 +176,10 @@ impl Forge {
         }
         if self.step == RETIRE && target != RETIRE {
             self.make.leave_retire();
+        }
+        // Back at the first step from outside the editor: the next stick's setup begins.
+        if target == PROFILE && self.step != PROFILE && self.step != EDIT {
+            self.make.new_setup(&mut self.state);
         }
         if target == ADD && self.step != ADD {
             self.make.enter_add();
@@ -205,7 +212,7 @@ impl Forge {
                         .as_ref()
                         .is_some_and(|profile| profile.problems().is_empty())
             }
-            MAKE => self.make.image_ready(&self.state),
+            MAKE => self.make.image_ready(),
             STICKS => self.make.chosen_sticks() > 0,
             WRITE => self.state.written,
             _ => false,
@@ -743,9 +750,13 @@ mod tests {
         // The checks do not depend on the page that is open.
         forge.step = PROFILES;
         assert_eq!(done(&forge), [true, false, false, false]);
-        forge
-            .state
-            .set_base_path(Some(data.path().join("keeper.img")));
+        let image = data.path().join("keeper.img");
+        forge.state.set_base_path(Some(image.clone()));
+        // The file is not there: the step is not done, whatever the page shows.
+        forge.make.poll(&egui::Context::default(), &mut forge.state);
+        assert!(!forge.step_done(MAKE));
+        std::fs::write(&image, b"image").expect("image");
+        forge.make.poll(&egui::Context::default(), &mut forge.state);
         assert!(forge.step_done(MAKE));
         forge.state.written = true;
         assert!(forge.step_done(WRITE));

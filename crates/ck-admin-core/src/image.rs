@@ -51,6 +51,44 @@ pub fn requires_signed_settings(image: &Path) -> Result<bool, Error> {
     Ok(ck_base_image::requires_signed_settings(image)?)
 }
 
+/// The first Keeper OS release (major, minor) that reads bookmarks to its offline documents
+/// (ck-protocol #115, in ck-os 0.6.0). Older images refuse the whole settings file over one.
+const OFFLINE_DOCS_FROM: (u64, u64) = (0, 6);
+
+/// Why an image of `version` (what `/etc/ck/image-version` says, e.g. `0.5.0-dev.1-debian`) cannot
+/// read `settings`, or `None`. Guards against a stick that silently ignores its whole profile: an
+/// image too old for offline-document bookmarks rejects the settings file as invalid. A version
+/// that cannot be read is no reason to refuse.
+#[must_use]
+pub fn image_too_old_for(version: Option<&str>, settings: &Settings) -> Option<String> {
+    let version = version?;
+    let mut parts = version.split(['.', '-']).map(str::parse::<u64>);
+    let (Some(Ok(major)), Some(Ok(minor))) = (parts.next(), parts.next()) else {
+        return None;
+    };
+    if (major, minor) >= OFFLINE_DOCS_FROM {
+        return None;
+    }
+    let bookmark = settings
+        .branding
+        .bookmarks
+        .iter()
+        .find(|b| b.url.starts_with(ck_protocol::api::OFFLINE_DOCS_PREFIX))?;
+    Some(format!(
+        "This image (Keeper OS {version}) is too old for the bookmark \"{}\", which opens a document on the stick: \
+         the stick would ignore the whole profile. Choose a Keeper OS image from 0.6.0 on, or remove \
+         the offline bookmarks (for example the language's \"offline\" one).",
+        bookmark.title
+    ))
+}
+
+/// [`image_too_old_for`] for the image file itself. An image that cannot be read gives no answer.
+#[must_use]
+pub fn image_refuses(image: &Path, settings: &Settings) -> Option<String> {
+    let version = ck_base_image::image_version(image).ok().flatten();
+    image_too_old_for(version.as_deref(), settings)
+}
+
 /// Whether the settings written for a stick of `image` need a signature: when the image carries the
 /// key list, or when a stick image that holds only the start of a base (a thin image) already has
 /// one. Stops early, before anything is made or a code is minted, when a signature is needed and no
@@ -285,8 +323,19 @@ pub fn build_enrolment_image(
     let end = settings_end(options.base)?;
     let id = StickId::parse(&Uuid::new_v4().to_string()).expect("a UUID is a valid stick id");
     // The number belongs to the code, so keep the reservation if minting or writing fails.
-    let machine_number =
-        Registry::reserve_enrolment(options.registry, &id, &settings.contest.name)?;
+    let machine_number = Registry::reserve_enrolment(
+        options.registry,
+        &id,
+        &settings.contest.name,
+        (
+            settings.team.trim(),
+            settings.site.trim(),
+            &options
+                .out
+                .file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
+        ),
+    )?;
     let code = mint(&id, &settings, machine_number, scope.as_ref())?;
     let config = EnrolmentConfig::new(id, options.now, Some(machine_number), code, settings);
     let bytes = enrolment_json(&config);

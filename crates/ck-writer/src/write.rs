@@ -210,6 +210,7 @@ fn write_targets(
                         compare,
                         image,
                         target,
+                        disk_len: disks.map(|(_, disks)| disks[index].size),
                     }),
                     Err(e) => {
                         let context = format!("opening {} for writing", target.display());
@@ -292,6 +293,8 @@ struct Writer<'a> {
     compare: bool,
     image: &'a Path,
     target: &'a Path,
+    /// The size of the disk, for a target that is one: its backup partition table goes at its end.
+    disk_len: Option<u64>,
 }
 
 /// What every target is written from.
@@ -383,6 +386,7 @@ fn write_all_targets(
             compare,
             image,
             target,
+            disk_len,
         } in writers
         {
             let (sender, receiver) = sync_channel::<Arc<Vec<u8>>>(IN_FLIGHT);
@@ -399,6 +403,7 @@ fn write_all_targets(
                     compare,
                     image,
                     target,
+                    disk_len,
                 };
                 let signals = Signals {
                     marks: marks_out,
@@ -467,6 +472,7 @@ fn write_target(
         compare,
         image,
         target,
+        disk_len,
     } = writer;
     let (head_len, total) = (shared.head_len, shared.total);
     let write_error = |e| Error::io(format!("writing to {}", target.display()), e);
@@ -521,6 +527,13 @@ fn write_target(
     // Windows resets the stick when the start goes on, which would fail a read-back still going on.
     // A checker that failed says nothing; its error is the one told and the start is written anyway.
     let _ = signals.rest_checked.recv();
+    // An image on a bigger disk gets its backup table at the end, before the primary goes on.
+    if let Some(backup) = disk_len.and_then(|len| start.relocate_backup(total, len)) {
+        out.seek(SeekFrom::Start(backup.offset))
+            .map_err(write_error)?;
+        out.write_all(&backup.bytes).map_err(write_error)?;
+        flush(&out).map_err(flush_error)?;
+    }
     out.seek(SeekFrom::Start(0)).map_err(write_error)?;
     out.write_all(&start.bytes).map_err(write_error)?;
     flush(&out).map_err(flush_error)?;
@@ -572,6 +585,12 @@ impl Start {
         let mut zeroed = data.to_vec();
         zeroed[..inside].fill(0);
         Cow::Owned(zeroed)
+    }
+
+    /// Moves the backup partition table of the image to the end of a disk of `disk_len` bytes. The
+    /// start kept here changes with it, so the checker finds the primary header as written.
+    fn relocate_backup(&mut self, image_len: u64, disk_len: u64) -> Option<crate::gpt::Backup> {
+        crate::gpt::relocate_backup(&mut self.bytes, image_len, disk_len)
     }
 
     /// The digest the checker must find: the bytes after the start, then the start.
@@ -1091,6 +1110,38 @@ mod tests {
             assert_eq!(
                 &written[..3 * 1024 * 1024 + 700],
                 &std::fs::read(&image).unwrap()[..]
+            );
+        }
+
+        #[test]
+        fn the_backup_partition_table_goes_to_the_end_of_a_bigger_disk() {
+            let dir = tempfile::tempdir().unwrap();
+            let backend = Fake::new(dir.path().join("raw"), vec![stick()]);
+            let sectors = 12_288_u64;
+            let mut bytes = vec![0_u8; usize::try_from(sectors * 512).unwrap()];
+            let start = crate::gpt::tests::image_start(sectors);
+            bytes[..start.len()].copy_from_slice(&start);
+            let image = dir.path().join("gpt.img");
+            std::fs::write(&image, &bytes).unwrap();
+            std::fs::write(backend.raw_path(5), b"").unwrap();
+            let results = write_disk_images_with(
+                &backend,
+                &[(image, backend.raw_path(5))],
+                &[stick()],
+                NEVER,
+                |_, _, _, _| {},
+            )
+            .unwrap();
+            assert!(results[0].is_ok(), "{:?}", results[0]);
+            let disk = std::fs::read(backend.raw_path(5)).unwrap();
+            assert_eq!(disk.len(), 64 * 1024 * 1024);
+            let header = &disk[disk.len() - 512..];
+            assert_eq!(&header[..8], b"EFI PART");
+            let last = (disk.len() / 512 - 1) as u64;
+            assert_eq!(u64::from_le_bytes(header[24..32].try_into().unwrap()), last);
+            assert_eq!(
+                u64::from_le_bytes(disk[512 + 32..512 + 40].try_into().unwrap()),
+                last
             );
         }
 

@@ -13,7 +13,7 @@ use ck_admin_core::{
     download_hub_image, find_catalog_entry, import_image_cancellable, list_hub_images,
     prepare_hub_image_download, vault,
 };
-use eframe::egui::{Align, Context, Layout, Ui};
+use eframe::egui::{Align, Context, Id, Layout, Ui};
 
 use crate::kit;
 use crate::make::apps_picker::Picker;
@@ -49,6 +49,11 @@ pub struct Screen {
     account: u64,
     /// A download or an import is running.
     importing: bool,
+    /// The Hub image whose save-as dialog opens next frame, and whether a frame showed that yet.
+    /// The dialog blocks the window, so the row says "Choose where to save it" first.
+    asking: Option<(String, bool)>,
+    /// The Hub images downloaded since this window started.
+    downloaded: Vec<String>,
     /// The Hub image that is being downloaded, which shows its progress in its own row.
     downloading: Option<String>,
     /// Set to stop what is running; none while it cannot be stopped.
@@ -78,6 +83,8 @@ impl Default for Screen {
             loading: false,
             account: 0,
             importing: false,
+            asking: None,
+            downloaded: Vec::new(),
             downloading: None,
             cancel: None,
             target: PathBuf::new(),
@@ -121,18 +128,18 @@ fn is_sha256(text: &str) -> bool {
 
 /// Whether the chosen image is still there, looked at once a second: a file on a hung mount must not
 /// stall every frame.
-fn base_exists(ui: &Ui, base: &Path) -> bool {
-    let id = ui.scope_id().with(("base-exists", base));
-    let now = ui.input(|input| input.time);
-    if let Some((at, found)) = ui.data(|data| data.get_temp::<(f64, bool)>(id))
+pub(super) fn base_exists(ctx: &Context, base: &Path) -> bool {
+    let id = Id::unique(("base-exists", base));
+    let now = ctx.input(|input| input.time);
+    if let Some((at, found)) = ctx.data(|data| data.get_temp::<(f64, bool)>(id))
         && now - at < 1.0
     {
-        ui.ctx().request_repaint_after(Duration::from_secs(1));
+        ctx.request_repaint_after(Duration::from_secs(1));
         return found;
     }
     let found = base.is_file();
-    ui.data_mut(|data| data.insert_temp(id, (now, found)));
-    ui.ctx().request_repaint_after(Duration::from_secs(1));
+    ctx.data_mut(|data| data.insert_temp(id, (now, found)));
+    ctx.request_repaint_after(Duration::from_secs(1));
     found
 }
 
@@ -214,7 +221,7 @@ impl Screen {
                 Event::Progress(progress) => self.bar.update(progress, Instant::now()),
                 Event::Finished(result) => {
                     self.importing = false;
-                    self.downloading = None;
+                    let finished = self.downloading.take();
                     self.bar.clear();
                     let cancelled = self
                         .cancel
@@ -224,6 +231,7 @@ impl Screen {
                         Ok(out) => {
                             // An earlier failed try (a wrong hash) is over once one succeeds.
                             self.failure.clear();
+                            self.downloaded.extend(finished);
                             self.adopt(out);
                         }
                         // The admin asked for this end, so it is no failure. An image that was
@@ -296,7 +304,7 @@ impl Screen {
                 }
                 first = false;
                 let here = base == Some(*path);
-                let exists = base_exists(ui, path);
+                let exists = base_exists(ui.ctx(), path);
                 let name = format::file_name(path);
                 let sub = format!(
                     "On this computer \u{b7} {}",
@@ -343,9 +351,12 @@ impl Screen {
                 first = false;
                 let name = format!("{} {}", image.name, image.version);
                 let running = downloading.as_deref() == Some(image.id.as_str());
+                let choosing = self.asking.as_ref().is_some_and(|(id, _)| *id == image.id);
+                let have = self.downloaded.contains(&image.id);
                 let progress = summary.filter(|_| running);
                 let sub = match progress {
                     Some((step, _)) => step.to_owned(),
+                    None if choosing => "Choose where to save it\u{2026}".to_owned(),
                     None => format!(
                         "{} \u{b7} {} \u{b7} on the Hub",
                         image.profile,
@@ -363,8 +374,10 @@ impl Screen {
                                 widgets::progress_bar(ui, fraction);
                             });
                         }
+                    } else if have {
+                        widgets::pill(ui, Tone::Ok, "Downloaded");
                     } else {
-                        ui.add_enabled_ui(!locked, |ui| {
+                        ui.add_enabled_ui(!locked && !choosing, |ui| {
                             if kit::icon_button(ui, kit::Icon::Download, "Download and check")
                                 .clicked()
                             {
@@ -376,7 +389,7 @@ impl Screen {
                         widgets::pill(ui, Tone::Info, "Recommended");
                     }
                 });
-                if response.clicked() && !locked && !running {
+                if response.clicked() && !locked && !running && !choosing && !have {
                     download = Some(image.id.clone());
                 }
             }
@@ -395,10 +408,17 @@ impl Screen {
         if let Some(path) = chosen {
             self.adopt(path);
         }
-        if let Some(id) = download
-            && let Some(out) = choose_base_to_save()
-        {
-            self.download(id, out, ui.ctx().clone());
+        if let Some(id) = download {
+            self.asking = Some((id, false));
+        }
+        // The first frame shows the row as waiting; the next one opens the blocking dialog.
+        if let Some((id, shown)) = self.asking.take() {
+            if !shown {
+                self.asking = Some((id, true));
+                ui.ctx().request_repaint();
+            } else if let Some(out) = choose_base_to_save() {
+                self.download(id, out, ui.ctx().clone());
+            }
         }
         self.delete_question(ui.ctx(), delete);
         self.running_ui(ui);

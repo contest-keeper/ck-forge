@@ -258,7 +258,7 @@ fn a_new_profile_prefills_nothing_and_a_stick_always_allows_the_anti_bot_check()
             .allowed_domains
             .contains(&"challenges.cloudflare.com".to_owned())
     );
-    assert_eq!(built.branding.bookmarks.len(), 2, "the language's two");
+    assert_eq!(built.branding.bookmarks.len(), 1, "the language's one");
 
     choose(&mut profile, Platform::Codeforces, "2042");
     let bookmarks = profile.stick_settings().branding.bookmarks;
@@ -303,7 +303,7 @@ fn choosing_a_platform_and_contest_adds_its_page_as_the_first_bookmark_and_the_h
         branding.bookmarks[0].url,
         "https://vjudge.net/contest/871412"
     );
-    assert_eq!(branding.bookmarks.len(), 3, "moved, not added");
+    assert_eq!(branding.bookmarks.len(), 2, "moved, not added");
     assert_eq!(
         branding.home_page.as_deref(),
         Some("https://vjudge.net/contest/871412")
@@ -322,7 +322,7 @@ fn choosing_a_platform_and_contest_adds_its_page_as_the_first_bookmark_and_the_h
         "https://vjudge.net/contest/8714123"
     );
     choose(&mut profile, Platform::Vjudge, "");
-    assert_eq!(profile.settings.branding.bookmarks.len(), 2);
+    assert_eq!(profile.settings.branding.bookmarks.len(), 1);
     assert_eq!(profile.settings.branding.home_page, None);
 }
 
@@ -353,7 +353,7 @@ fn what_the_admin_changed_is_not_touched_again() {
     choose(&mut other, Platform::Codeforces, "1");
     other.settings.branding.bookmarks.remove(0);
     choose(&mut other, Platform::Codeforces, "12");
-    assert_eq!(other.settings.branding.bookmarks.len(), 2);
+    assert_eq!(other.settings.branding.bookmarks.len(), 1);
 }
 
 #[test]
@@ -367,7 +367,7 @@ fn a_removed_or_changed_bookmark_stays_theirs_across_an_empty_id_a_new_one_and_a
     choose(&mut removed, Platform::Vjudge, "999");
     assert_eq!(
         removed.settings.branding.bookmarks.len(),
-        2,
+        1,
         "not brought back"
     );
     assert!(
@@ -406,7 +406,7 @@ fn a_removed_or_changed_bookmark_stays_theirs_across_an_empty_id_a_new_one_and_a
     let mut loaded = Profile::load(&path).expect("load");
     choose(&mut loaded, Platform::Vjudge, "");
     choose(&mut loaded, Platform::Vjudge, "42");
-    assert_eq!(loaded.settings.branding.bookmarks.len(), 2);
+    assert_eq!(loaded.settings.branding.bookmarks.len(), 1);
 }
 
 #[test]
@@ -668,7 +668,7 @@ fn a_contest_typed_while_signed_out_is_trimmed_and_needs_no_hub_values() {
     assert_eq!(built.admin_password_hash, None);
     assert_eq!(
         built.branding.bookmarks.len(),
-        2,
+        1,
         "no judge page without a round"
     );
 }
@@ -679,5 +679,83 @@ fn a_new_profile_starts_with_the_default_allowed_sites() {
     assert_eq!(
         Profile::template().settings.network.allowed_domains,
         [".cppreference.com"]
+    );
+}
+
+#[test]
+fn the_chosen_contest_replaces_an_older_contest_page_of_the_same_judge() {
+    let mut profile = Profile::template();
+    let old = "https://vjudge.net/contest/873396".to_owned();
+    profile
+        .settings
+        .branding
+        .bookmarks
+        .push(ck_protocol::Bookmark {
+            title: "VJudge".to_owned(),
+            url: old.clone(),
+        });
+    profile.settings.branding.home_page = Some(old);
+    let choice = ck_admin_core::ContestChoice {
+        name: "Round".to_owned(),
+        platform: Some(Platform::Vjudge),
+        contest_id: "875680".to_owned(),
+        ..Default::default()
+    };
+    let built = profile.for_contest(&choice, "", "").stick_settings();
+    let pages: Vec<_> = built
+        .branding
+        .bookmarks
+        .iter()
+        .filter(|b| b.url.starts_with("https://vjudge.net/contest/"))
+        .collect();
+    assert_eq!(pages.len(), 1);
+    assert_eq!(pages[0].url, "https://vjudge.net/contest/875680");
+    assert_eq!(
+        built.branding.home_page.as_deref(),
+        Some("https://vjudge.net/contest/875680")
+    );
+}
+
+#[test]
+fn an_image_before_0_6_refuses_an_offline_docs_bookmark_and_a_newer_one_does_not() {
+    let mut profile = Profile::template();
+    let settings = &mut profile.settings;
+    settings.branding.bookmarks.clear();
+    assert!(ck_admin_core::image_too_old_for(Some("0.5.0-dev.1-debian"), settings).is_none());
+    settings.branding.bookmarks.push(ck_protocol::Bookmark {
+        title: "C++ reference (offline)".to_owned(),
+        url: "file:///opt/ck-docs/cppreference/index.html".to_owned(),
+    });
+    let refusal =
+        ck_admin_core::image_too_old_for(Some("0.5.0-dev.49166551612.1-debian"), settings);
+    assert!(refusal.is_some_and(|why| why.contains("C++ reference (offline)")));
+    for fine in [
+        Some("0.6.0-debian"),
+        Some("1.0.0"),
+        Some("unreadable"),
+        None,
+    ] {
+        assert!(ck_admin_core::image_too_old_for(fine, settings).is_none());
+    }
+}
+
+#[test]
+fn a_contest_that_is_over_gets_a_warning() {
+    let at = |t: &str| t.parse::<ck_protocol::Timestamp>().expect("time");
+    let now = at("2026-12-16T09:00:00Z").as_offset_date_time();
+    let choice = |start, end| ck_admin_core::ContestChoice {
+        window: Some(ck_protocol::ContestWindow {
+            start: at(start),
+            end: at(end),
+        }),
+        ..Default::default()
+    };
+    let over = choice("2026-12-15T12:00:00Z", "2026-12-15T22:00:00Z");
+    assert!(over.window_warning(now).expect("warning").contains("ended"));
+    let running = choice("2026-12-15T12:00:00Z", "2026-12-16T22:00:00Z");
+    assert_eq!(running.window_warning(now), None);
+    assert_eq!(
+        ck_admin_core::ContestChoice::default().window_warning(now),
+        None
     );
 }

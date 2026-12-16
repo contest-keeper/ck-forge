@@ -11,7 +11,9 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::Instant;
 
-use ck_admin_core::{HUB_URL, HardwareId, HubStick, list_sticks, supports_enrolment, vault};
+use ck_admin_core::{
+    HUB_URL, HardwareId, HubStick, Profile, image_refuses, list_sticks, supports_enrolment, vault,
+};
 use ck_writer::{Disk, list_disks};
 use eframe::egui::{self, Align, Context, Ui};
 
@@ -34,11 +36,13 @@ enum Event {
 }
 
 /// What the base image asks of a write.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 pub(super) struct Support {
     /// Whether it can make each stick's key at first boot; unknown until it was asked, which is
     /// only done while signed in.
     pub(super) enrolment: Option<bool>,
+    /// Why the image cannot read the saved profile (it is too old for a bookmark in it), if so.
+    pub(super) refusal: Option<String>,
 }
 
 /// Whether it is known which sticks the listed disks held before.
@@ -251,9 +255,9 @@ impl Screen {
         pick: &crate::state::WritePick,
         ctx: &Context,
     ) {
+        let mut ask = self.profile.as_deref() != profile && self.base.is_some();
         self.profile = profile.map(Path::to_owned);
         self.pick.clone_from(pick);
-        let mut ask = false;
         if self.base.as_deref() != base {
             // The disks were checked against the size of the old image.
             self.forget_disks();
@@ -273,6 +277,11 @@ impl Screen {
         }
     }
 
+    /// The profile was saved: what the image makes of it has to be asked again.
+    pub fn profile_saved(&mut self, ctx: &Context) {
+        self.ask_support(ctx.clone());
+    }
+
     /// Asks the base image what it supports; reading it can take a while.
     fn ask_support(&mut self, ctx: Context) {
         self.support = Support::default();
@@ -280,12 +289,16 @@ impl Screen {
             return;
         };
         let signed_in = self.email.is_some();
+        let profile = self.profile.clone();
         let sender = self.sender.clone();
         thread::spawn(move || {
             // An image that cannot be asked about enrolment counts as one that cannot enrol: nothing is
             // written to a stick with it.
             let support = Support {
                 enrolment: signed_in.then(|| supports_enrolment(&base).unwrap_or(false)),
+                refusal: profile
+                    .and_then(|path| Profile::load(&path).ok())
+                    .and_then(|profile| image_refuses(&base, &profile.settings)),
             };
             // The window may be gone by now; then nobody needs the answer.
             let _ = sender.send(Event::Support(base, signed_in, support));
@@ -453,6 +466,7 @@ impl Screen {
             && !self.pick.contest.name.trim().is_empty()
             && !self.must_sign_in()
             && !self.enrolment_missing()
+            && self.support.refusal.is_none()
             && self.job.is_none()
             && !locked
     }
@@ -648,6 +662,8 @@ impl Screen {
                 Tone::Error,
                 "Please sign in to the Hub (bottom left). Sticks are enrolled with the Hub when they first start.",
             );
+        } else if let Some(why) = &self.support.refusal {
+            widgets::note(ui, Tone::Error, why);
         } else if self.enrolment_missing() && self.base.is_some() {
             widgets::note(
                 ui,
@@ -1075,6 +1091,7 @@ pub(super) mod tests {
             email: Some("admin@example.org".to_owned()),
             support: Support {
                 enrolment: Some(true),
+                refusal: None,
             },
             chosen: BTreeSet::from([1, 2]),
             earlier,
