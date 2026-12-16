@@ -723,11 +723,16 @@ mod tests {
                         .branding
                         .bookmarks
                         .truncate(forms::MAX_BOOKMARKS - 1),
-                    Tab::Network => profile
-                        .settings
-                        .network
-                        .allowed_domains
-                        .truncate(ck_protocol::MAX_ALLOWED_SITES - 1),
+                    // The sites the stick gets on top of the typed ones count against the cap too.
+                    Tab::Network => {
+                        profile.settings.branding.bookmarks.truncate(3);
+                        let added = ck_admin_core::added_sites(&profile.settings).len();
+                        profile
+                            .settings
+                            .network
+                            .allowed_domains
+                            .truncate(ck_protocol::MAX_ALLOWED_SITES - 1 - added);
+                    }
                     _ => profile.files.truncate(ck_protocol::MAX_STICK_FILES - 1),
                 }
             }

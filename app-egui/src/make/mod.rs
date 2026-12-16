@@ -279,6 +279,13 @@ impl Page {
 
     /// Makes the page "Add sticks to Hub" read the files and ask the Hub again.
     pub fn enter_add(&mut self) {
+    /// A new setup starts: the last write's banner and its "done" mark no longer describe it.
+    pub fn new_setup(&mut self, state: &mut AppState) {
+        self.write.success.clear();
+        self.write.written = false;
+        state.written = false;
+    }
+
         self.add.forget();
     }
 
@@ -330,6 +337,21 @@ mod tests {
         state.forget_image(std::path::Path::new("new.img"));
         assert!(state.base_path().is_none() && state.known_images().is_empty());
     }
+
+    #[test]
+    fn a_new_setup_drops_the_banner_of_the_last_write() {
+        let mut page = Page::default();
+        let mut state = AppState::load(None);
+        page.write.success = "Written and read back on the stick in 5:14.".to_owned();
+        page.write.written = true;
+        page.poll(&Context::default(), &mut state);
+        assert!(state.written);
+        page.new_setup(&mut state);
+        page.poll(&Context::default(), &mut state);
+        assert!(!state.written);
+        assert!(page.notices(false).iter().all(|(_, text)| text.is_empty()));
+    }
+
 
     #[test]
     #[ignore = "writes pictures; needs CK_SHOTS_DIR and a graphics adapter"]
