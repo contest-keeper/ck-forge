@@ -681,3 +681,26 @@ fn a_new_profile_starts_with_the_default_allowed_sites() {
         [".cppreference.com"]
     );
 }
+
+#[test]
+fn an_image_before_0_6_refuses_an_offline_docs_bookmark_and_a_newer_one_does_not() {
+    let mut profile = Profile::template();
+    let settings = &mut profile.settings;
+    settings.branding.bookmarks.clear();
+    assert!(ck_admin_core::image_too_old_for(Some("0.5.0-dev.1-debian"), settings).is_none());
+    settings.branding.bookmarks.push(ck_protocol::Bookmark {
+        title: "C++ reference (offline)".to_owned(),
+        url: "file:///opt/ck-docs/cppreference/index.html".to_owned(),
+    });
+    let refusal =
+        ck_admin_core::image_too_old_for(Some("0.5.0-dev.49166551612.1-debian"), settings);
+    assert!(refusal.is_some_and(|why| why.contains("C++ reference (offline)")));
+    for fine in [
+        Some("0.6.0-debian"),
+        Some("1.0.0"),
+        Some("unreadable"),
+        None,
+    ] {
+        assert!(ck_admin_core::image_too_old_for(fine, settings).is_none());
+    }
+}
