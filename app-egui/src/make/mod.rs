@@ -279,6 +279,13 @@ impl Page {
         ]
     }
 
+    /// A new setup starts: the last write's banner and its "done" mark no longer describe it.
+    pub fn new_setup(&mut self, state: &mut AppState) {
+        self.write.success.clear();
+        self.write.written = false;
+        state.written = false;
+    }
+
     /// Clears transient state when leaving the Retire sticks page.
     pub fn leave_retire(&mut self) {
         self.sticks.leave();
@@ -294,6 +301,11 @@ impl Page {
     }
 
         self.add.forget();
+    }
+
+    /// The profile was saved: the image is asked again whether it can read it.
+    pub fn profile_saved(&mut self, ctx: &Context) {
+        self.write.profile_saved(ctx);
     }
 
     /// The page that adds written sticks to the Hub.
@@ -337,6 +349,21 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+
+    #[test]
+    fn a_new_setup_drops_the_banner_of_the_last_write() {
+        let mut page = Page::default();
+        let mut state = AppState::load(None);
+        page.write.success = "Written and read back on the stick in 5:14.".to_owned();
+        page.write.written = true;
+        page.poll(&Context::default(), &mut state);
+        assert!(state.written);
+        page.new_setup(&mut state);
+        page.poll(&Context::default(), &mut state);
+        assert!(!state.written);
+        assert!(page.notices(false).iter().all(|(_, text)| text.is_empty()));
+    }
+
     #[test]
     fn a_chosen_image_becomes_the_base_of_the_window_and_of_the_next_write() {
         let mut page = Page::default();
