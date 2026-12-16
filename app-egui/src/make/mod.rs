@@ -27,6 +27,8 @@ pub struct Page {
     pub(crate) email: Option<String>,
     /// The organization (slug) they were listed for.
     org: Option<String>,
+    /// Whether the chosen base image file is still there.
+    base_found: bool,
 }
 
 impl Page {
@@ -46,6 +48,10 @@ impl Page {
             self.sticks
                 .after_write(previous, retire, account.as_deref(), ctx);
         }
+        // The sidebar asks every frame; the file is looked at once a second.
+        self.base_found = state
+            .base_path()
+            .is_some_and(|base| images::base_exists(ctx, base));
         state.written |= self.write.written;
         state.busy = self.locked() || self.sticks.busy();
     }
@@ -130,8 +136,9 @@ impl Page {
     }
 
     /// Whether the base image is there and no download or import still changes it.
-    pub fn image_ready(&self, state: &AppState) -> bool {
-        state.base_path().is_some() && !self.images.busy()
+    pub fn image_ready(&self) -> bool {
+        // A deleted file is no base image, though the page still shows it as "File not found".
+        self.base_found && !self.images.busy()
     }
 
     /// Whether sticks are being written, which nothing of the steps may change.
