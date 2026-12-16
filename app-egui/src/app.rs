@@ -177,6 +177,10 @@ impl Forge {
         if target == ADD && self.step != ADD {
             self.make.enter_add();
         }
+        // Back at the first step from outside the editor: the next stick's setup begins.
+        if target == PROFILE && self.step != PROFILE && self.step != EDIT {
+            self.make.new_setup(&mut self.state);
+        }
         if target >= PROFILES {
             if self.step < PROFILES {
                 self.before_retire = Some(self.step);

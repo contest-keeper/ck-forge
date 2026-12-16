@@ -999,7 +999,7 @@ fn allowed_sites(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
             ui,
             &mut typed.sites,
             &spec,
-            own,
+            total,
             rows.len(),
             &visible,
             |ui, at| {
