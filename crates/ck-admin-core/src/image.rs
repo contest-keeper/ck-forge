@@ -323,8 +323,19 @@ pub fn build_enrolment_image(
     let end = settings_end(options.base)?;
     let id = StickId::parse(&Uuid::new_v4().to_string()).expect("a UUID is a valid stick id");
     // The number belongs to the code, so keep the reservation if minting or writing fails.
-    let machine_number =
-        Registry::reserve_enrolment(options.registry, &id, &settings.contest.name)?;
+    let machine_number = Registry::reserve_enrolment(
+        options.registry,
+        &id,
+        &settings.contest.name,
+        (
+            settings.team.trim(),
+            settings.site.trim(),
+            &options
+                .out
+                .file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
+        ),
+    )?;
     let code = mint(&id, &settings, machine_number, scope.as_ref())?;
     let config = EnrolmentConfig::new(id, options.now, Some(machine_number), code, settings);
     let bytes = enrolment_json(&config);
