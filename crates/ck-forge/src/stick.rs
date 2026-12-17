@@ -5,9 +5,11 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use ck_admin_core::{Error, check_one_stick};
+use ck_admin_core::{CheckProgress, EfiCheck, Error, PartitionCheck, StickCheck, check_one_stick};
 use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
 use serde_json::json;
+
+use crate::hub::plain;
 
 pub(crate) fn stick_list() -> Result<String, Error> {
     let mut text = String::new();
@@ -574,6 +576,193 @@ mod confirmed_tests {
             format_write_failures(&failures, 2, "Wrote a.img to disk 2\n"),
             "1 of 2 sticks failed (disk 1: removed). The others are written and checked: Wrote a.img to disk 2"
         );
+    }
+}
+
+/// Checks a stick against `image` (strictly read-only) and, when `progress_file` is given, writes
+/// JSON progress and the final report there for the admin window.
+pub(crate) fn stick_check_reported(
+    image: &Path,
+    disk: Option<u32>,
+    file: Option<PathBuf>,
+    progress_file: Option<&Path>,
+) -> Result<String, Error> {
+    let target = match (disk, file) {
+        // Never call `prepare_disk`: checking is strictly read-only and must not unmount or alter the stick.
+        (Some(number), None) => ck_writer::disk_path(number),
+        (None, Some(path)) => path,
+        _ => {
+            return Err(Error::io(
+                "checking the stick",
+                io::Error::new(io::ErrorKind::InvalidInput, "give either --disk or --file"),
+            ));
+        }
+    };
+    let bar = ProgressBar::hidden();
+    let style = ProgressStyle::with_template("{msg} {bar:28} {bytes}/{total_bytes} ({eta})")
+        .unwrap_or_else(|_| ProgressStyle::default_bar());
+    bar.set_style(style);
+    if progress_file.is_none() {
+        bar.set_draw_target(indicatif::ProgressDrawTarget::stderr());
+    }
+    let mut last_report = Instant::now();
+    let mut last_stage = None;
+    let on_progress = |progress: CheckProgress| {
+        bar.set_length(progress.total);
+        bar.set_position(progress.done);
+        bar.set_message(format!("checking {}", progress.stage.label()));
+        let stage_changed = last_stage != Some(progress.stage);
+        if stage_changed
+            || progress.done == progress.total
+            || last_report.elapsed() >= Duration::from_millis(500)
+        {
+            last_stage = Some(progress.stage);
+            last_report = Instant::now();
+            report_progress(
+                progress_file,
+                &json!({
+                    "state": "checking",
+                    "stage": progress.stage,
+                    "done": progress.done,
+                    "total": progress.total,
+                }),
+            );
+        }
+    };
+    let result = ck_admin_core::check_stick(image, &target, on_progress).map_err(admin_hint_io);
+    bar.finish_and_clear();
+    let report = match result {
+        Ok(report) => report,
+        Err(error) => {
+            report_progress(
+                progress_file,
+                &json!({ "state": "error", "message": error.message() }),
+            );
+            return Err(error);
+        }
+    };
+    report_progress(progress_file, &json!({ "state": "done", "report": report }));
+    let text = format_stick_check(&report);
+    if report.is_ok() {
+        Ok(text)
+    } else {
+        io::stdout()
+            .write_all(text.as_bytes())
+            .map_err(|e| Error::io("writing the output", e))?;
+        Err(Error::Files(
+            "The stick does not match the reference image.".to_owned(),
+        ))
+    }
+}
+
+fn admin_hint_io(error: Error) -> Error {
+    if let Error::Io { source, .. } = &error
+        && source.kind() == io::ErrorKind::PermissionDenied
+        && source.raw_os_error() != Some(EPERM)
+    {
+        return Error::io(ADMIN_HINT, io::Error::from(io::ErrorKind::PermissionDenied));
+    }
+    error
+}
+
+fn format_stick_check(report: &StickCheck) -> String {
+    let mut text = String::new();
+    match &report.efi {
+        EfiCheck::Ok { files, ignored } => {
+            let _ = writeln!(text, "EFI: ok ({files} file(s))");
+            write_ignored(&mut text, ignored);
+        }
+        EfiCheck::Mismatch {
+            added,
+            missing,
+            modified,
+            ignored,
+        } => {
+            let _ = writeln!(text, "EFI: MISMATCH");
+            for path in added {
+                let _ = writeln!(text, "  added:    {}", plain(path));
+            }
+            for path in missing {
+                let _ = writeln!(text, "  missing:  {}", plain(path));
+            }
+            for path in modified {
+                let _ = writeln!(text, "  modified: {}", plain(path));
+            }
+            write_ignored(&mut text, ignored);
+        }
+        EfiCheck::Missing => {
+            let _ = writeln!(text, "EFI: MISSING");
+        }
+        EfiCheck::Duplicate { count } => {
+            let _ = writeln!(
+                text,
+                "EFI: MISMATCH ({count} EFI partitions found; expected 1)"
+            );
+        }
+        EfiCheck::Unreadable { reason } => {
+            let _ = writeln!(text, "EFI: UNREADABLE ({})", plain(reason));
+        }
+    }
+    format_partition(&mut text, "CKROOT", &report.root);
+    if let Some(verity) = &report.verity {
+        format_partition(&mut text, "CKVERITY", verity);
+    } else {
+        let _ = writeln!(text, "CKVERITY: not present in reference image (skipped)");
+    }
+    if report.is_ok() {
+        let _ = writeln!(text, "Result: OK (stick matches the reference image)");
+    }
+    text
+}
+
+fn write_ignored(text: &mut String, ignored: &[String]) {
+    for path in ignored {
+        let _ = writeln!(text, "  ignored Windows metadata: {}", plain(path));
+    }
+}
+
+fn format_partition(text: &mut String, name: &str, check: &PartitionCheck) {
+    match check {
+        PartitionCheck::Ok { bytes, sha256 } => {
+            let _ = writeln!(text, "{name}: ok ({bytes} bytes, sha256 {sha256})");
+        }
+        PartitionCheck::Mismatch {
+            bytes,
+            first_diff,
+            expected_sha256,
+            actual_sha256,
+        } => {
+            let _ = writeln!(
+                text,
+                "{name}: MISMATCH ({bytes} bytes, first difference at byte {first_diff})"
+            );
+            let _ = writeln!(text, "  expected sha256: {expected_sha256}");
+            let _ = writeln!(text, "  actual sha256:   {actual_sha256}");
+        }
+        PartitionCheck::SizeMismatch { expected, actual } => {
+            let _ = writeln!(
+                text,
+                "{name}: MISMATCH (expected {expected} bytes, found {actual} bytes)"
+            );
+        }
+        PartitionCheck::Missing => {
+            let _ = writeln!(text, "{name}: MISSING");
+        }
+        PartitionCheck::Duplicate { count } => {
+            let _ = writeln!(
+                text,
+                "{name}: MISMATCH ({count} partitions named {name}; expected 1)"
+            );
+        }
+        PartitionCheck::Unexpected => {
+            let _ = writeln!(
+                text,
+                "{name}: UNEXPECTED (present on stick, absent from reference image)"
+            );
+        }
+        PartitionCheck::Unreadable { reason } => {
+            let _ = writeln!(text, "{name}: UNREADABLE ({})", plain(reason));
+        }
     }
 }
 

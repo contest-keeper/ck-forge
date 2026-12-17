@@ -832,7 +832,7 @@ fn progress_of(state: &HelperState) -> Option<Progress> {
 /// What the helper said, and on macOS what to do when the system refused it. The administrator
 /// password does not give access to a disk there: the program that asked also needs the permission
 /// "Full Disk Access", so the helper stops with "Operation not permitted" (os error 1).
-fn explain(why: String, macos: bool) -> String {
+pub(super) fn explain(why: String, macos: bool) -> String {
     if macos && (why.contains("Operation not permitted") || why.contains("(os error 1)")) {
         return format!(
             "{why}\n\nmacOS blocked the write to the stick, although the password was accepted. \
@@ -869,7 +869,7 @@ fn outcome(finished: Option<HelperState>, permission_given: bool) -> Result<Stri
 
 /// Puts a path in quotes for the argument string of `Start-Process`. The helper runs with
 /// administrator rights, so a path that could break out of its quotes is refused.
-fn quote(path: &Path) -> Result<String, String> {
+pub(super) fn quote(path: &Path) -> Result<String, String> {
     let text = path.display().to_string();
     if text.contains('"') || text.ends_with('\\') {
         return Err(format!("{text} cannot be used as a file name here."));
@@ -957,7 +957,7 @@ const HELPER: &str = if cfg!(windows) {
     "ck-forge"
 };
 
-fn forge_exe() -> Result<PathBuf, String> {
+pub(super) fn forge_exe() -> Result<PathBuf, String> {
     let here = std::env::current_exe().map_err(|e| e.to_string())?;
     helper_places(&here, cfg!(debug_assertions))
         .into_iter()
@@ -992,7 +992,7 @@ fn requirement(team: &str) -> Option<String> {
 /// A development build is unsigned and skips this. A program that cannot tell its own team (ad hoc
 /// signature) cannot compare, and the signature check alone remains.
 #[cfg(target_os = "macos")]
-fn check_helper(exe: &Path) -> Result<(), String> {
+pub(super) fn check_helper(exe: &Path) -> Result<(), String> {
     if cfg!(debug_assertions) {
         return Ok(());
     }
@@ -1033,7 +1033,7 @@ fn check_helper(exe: &Path) -> Result<(), String> {
 
 #[cfg(not(target_os = "macos"))]
 #[allow(clippy::unnecessary_wraps)]
-fn check_helper(_exe: &Path) -> Result<(), String> {
+pub(super) fn check_helper(_exe: &Path) -> Result<(), String> {
     Ok(())
 }
 
@@ -1056,7 +1056,10 @@ fn shell_line(exe: &Path, arguments: &[String]) -> String {
 /// system. The program and its arguments are never part of a script text that could be changed by
 /// a file name: they travel in environment variables or as separate arguments.
 #[cfg(windows)]
-fn start_elevated(exe: &Path, arguments: &[String]) -> Result<std::process::Child, String> {
+pub(super) fn start_elevated(
+    exe: &Path,
+    arguments: &[String],
+) -> Result<std::process::Child, String> {
     let mut powershell = ck_writer::powershell_command();
     powershell
         .args([
@@ -1077,7 +1080,10 @@ fn start_elevated(exe: &Path, arguments: &[String]) -> Result<std::process::Chil
 /// On macOS: the system's own password dialog, through `/usr/bin/osascript`. The command line is
 /// the script's argument, not part of the script, and every word of it is quoted for the shell.
 #[cfg(target_os = "macos")]
-fn start_elevated(exe: &Path, arguments: &[String]) -> Result<std::process::Child, String> {
+pub(super) fn start_elevated(
+    exe: &Path,
+    arguments: &[String],
+) -> Result<std::process::Child, String> {
     // Full path so a trojan `osascript` earlier on PATH cannot capture the admin prompt.
     Command::new("/usr/bin/osascript")
         .args([
@@ -1094,7 +1100,10 @@ fn start_elevated(exe: &Path, arguments: &[String]) -> Result<std::process::Chil
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn start_elevated(_exe: &Path, _arguments: &[String]) -> Result<std::process::Child, String> {
+pub(super) fn start_elevated(
+    _exe: &Path,
+    _arguments: &[String],
+) -> Result<std::process::Child, String> {
     Err("Writing sticks directly is not supported on this system.".to_owned())
 }
 

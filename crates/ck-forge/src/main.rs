@@ -22,7 +22,7 @@ use image::{
 };
 use profile::{profile_check, profile_new, profile_wallpaper};
 use registry::{registry_list, registry_push};
-use stick::{Control, stick_list, stick_write_reported};
+use stick::{Control, stick_check_reported, stick_list, stick_write_reported};
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
@@ -70,6 +70,12 @@ fn run_stick(command: StickCommand) -> Result<String, Error> {
                 confirmed: &confirmed,
             },
         ),
+        StickCommand::Check {
+            image,
+            disk,
+            file,
+            progress_file,
+        } => stick_check_reported(&image, disk, file, progress_file.as_deref()),
     }
 }
 

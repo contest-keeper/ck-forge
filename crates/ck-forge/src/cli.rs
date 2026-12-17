@@ -30,7 +30,7 @@ pub(crate) enum Command {
     /// See the sticks that were made
     #[command(subcommand)]
     Registry(RegistryCommand),
-    /// List USB disks and write an image to a stick
+    /// List, check and write USB disks
     #[command(subcommand)]
     Stick(StickCommand),
     /// Sign in to Keeper Hub and use the profiles, sticks and images of the organization
@@ -125,6 +125,23 @@ pub(crate) enum StickCommand {
         /// gave it. The disk with that number must still have that token, or nothing is erased
         #[arg(long, value_name = "NUMBER=TOKEN", conflicts_with = "to")]
         confirmed: Vec<String>,
+    },
+    /// Compare a stick's system partitions (EFI, CKROOT, CKVERITY) against the original OS image.
+    /// Strictly read-only: the stick is never written or mounted. A raw disk needs an administrator
+    /// terminal (`sudo` on macOS)
+    Check {
+        /// The original OS image to compare against
+        #[arg(long)]
+        image: PathBuf,
+        /// The number of a disk to check (see `stick list`)
+        #[arg(long, conflicts_with = "file", required_unless_present = "file")]
+        disk: Option<u32>,
+        /// A disk device path (`\\.\PhysicalDrive2`, `/dev/rdisk4`) or stick image file to check
+        #[arg(long)]
+        file: Option<PathBuf>,
+        /// Keep a small JSON file up to date with progress and the final result, for the admin window
+        #[arg(long)]
+        progress_file: Option<PathBuf>,
     },
 }
 

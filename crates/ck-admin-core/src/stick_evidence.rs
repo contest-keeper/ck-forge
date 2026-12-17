@@ -359,12 +359,11 @@ pub fn read_stick_id<R: Read + Seek>(disk: &mut AlignedDisk<R>) -> Result<String
     let partitions = read_partitions(disk)
         .map_err(|e| problem(format!("The stick's layout cannot be read: {e}")))?;
     let config = find_config(&partitions).ok_or(Error::ImageNotConfigured)?;
-    let slice = Slice {
+    let slice = Slice::new(
         disk,
-        start: config.start_byte(),
-        len: config.end_byte() - config.start_byte(),
-        position: 0,
-    };
+        config.start_byte(),
+        config.end_byte() - config.start_byte(),
+    );
     let fat = fatfs::FileSystem::new(slice, fatfs::FsOptions::new())
         .map_err(|e| problem(format!("The stick's settings cannot be read: {e}")))?;
     let mut bytes = Vec::new();
@@ -384,11 +383,22 @@ pub fn read_stick_id<R: Read + Seek>(disk: &mut AlignedDisk<R>) -> Result<String
 const MAX_SETTINGS_BYTES: u64 = 1024 * 1024;
 
 /// One partition of the disk, read only, knowing its own end.
-struct Slice<'a, R> {
+pub(crate) struct Slice<'a, R> {
     disk: &'a mut AlignedDisk<R>,
     start: u64,
     len: u64,
     position: u64,
+}
+
+impl<'a, R> Slice<'a, R> {
+    pub(crate) fn new(disk: &'a mut AlignedDisk<R>, start: u64, len: u64) -> Self {
+        Self {
+            disk,
+            start,
+            len,
+            position: 0,
+        }
+    }
 }
 
 impl<R: Read + Seek> Read for Slice<'_, R> {
