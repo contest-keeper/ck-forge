@@ -34,6 +34,8 @@ const MAX_EFI_DEPTH: usize = 32;
 /// Maximum number of files walked on the EFI partition.
 /// Guards against unbounded memory use on a crafted FAT filesystem with millions of entries.
 const MAX_EFI_FILES: usize = 10_000;
+/// Extra bytes allowed beyond twice the EFI partition while walking it (FAT table and directory re-reads).
+const EFI_READ_SLACK: u64 = 1024 * 1024;
 /// Top-level folder Windows creates when it touches a FAT volume.
 const WINDOWS_METADATA_PREFIX: &str = "system volume information/";
 
@@ -273,7 +275,15 @@ pub fn check_stick_readers<I: Read + Seek, S: Read + Seek>(
             part,
             stick,
             &stick_parts,
-            root_len,
+            // Only a root that was really read counts as checked; a skipped one must not inflate the bar.
+            if matches!(
+                root,
+                PartitionCheck::Ok { .. } | PartitionCheck::Mismatch { .. }
+            ) {
+                root_len
+            } else {
+                0
+            },
             total,
             &mut progress,
         )?),
@@ -359,7 +369,9 @@ fn read_efi_files<R: Read + Seek>(
     let Some(len) = part.end_byte().checked_sub(part.start_byte()) else {
         return Err("invalid partition bounds".to_owned());
     };
-    let slice = Slice::new(disk, part.start_byte(), len);
+    // A sound walk reads each cluster about once; twice the partition plus slack ends a looping chain.
+    let slice = Slice::new(disk, part.start_byte(), len)
+        .with_read_budget(len.saturating_mul(2).saturating_add(EFI_READ_SLACK));
     // `FsOptions::new()` does not update access dates; do not call `unmount()` so no flush write
     // is ever attempted. `Slice::write` also fails closed with PermissionDenied.
     let fs = fatfs::FileSystem::new(slice, fatfs::FsOptions::new())
@@ -420,6 +432,9 @@ fn walk_dir<IO: fatfs::ReadWriteSeek>(
         if size != entry.len() {
             return Err(format!("{path} ends before its declared size"));
         }
+        // FAT compares names case-insensitively through a Unicode table we do not have, so only ASCII is
+        // folded; a name that differs from the reference in non-ASCII case reads as added plus missing,
+        // which fails closed. EFI paths are ASCII.
         let key = path.to_ascii_lowercase();
         let record = EfiFile {
             display: path,
@@ -452,7 +467,7 @@ fn check_partition<I: Read + Seek, S: Read + Seek>(
         Ok(None) => {
             progress(CheckProgress {
                 stage,
-                done: base_done.saturating_add(expected),
+                done: base_done,
                 total,
             });
             return Ok(PartitionCheck::Missing);
@@ -460,7 +475,7 @@ fn check_partition<I: Read + Seek, S: Read + Seek>(
         Err(count) => {
             progress(CheckProgress {
                 stage,
-                done: base_done.saturating_add(expected),
+                done: base_done,
                 total,
             });
             return Ok(PartitionCheck::Duplicate { count });
@@ -470,7 +485,7 @@ fn check_partition<I: Read + Seek, S: Read + Seek>(
     if actual != expected {
         progress(CheckProgress {
             stage,
-            done: base_done.saturating_add(expected),
+            done: base_done,
             total,
         });
         return Ok(PartitionCheck::SizeMismatch { expected, actual });

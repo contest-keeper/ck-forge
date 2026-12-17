@@ -141,10 +141,13 @@ impl Screen {
         self.result_image = Some(image.clone());
         let tx = self.channel();
         let ctx = ctx.clone();
+        let token = self.disk_token.clone();
         thread::spawn(move || {
             let outcome = match target {
                 Target::File(path) => run_file(&image, &path, &tx, &ctx),
-                Target::Disk(number) => run_disk_elevated(&image, number, &tx, &ctx),
+                Target::Disk(number) => {
+                    run_disk_elevated(&image, number, token.as_deref(), &tx, &ctx)
+                }
             };
             let _ = tx.send(Event::Done(outcome));
             ctx.request_repaint();
@@ -485,6 +488,7 @@ fn run_file(
 fn run_disk_elevated(
     image: &Path,
     disk: u32,
+    token: Option<&str>,
     tx: &Sender<Event>,
     ctx: &Context,
 ) -> Result<StickCheck, String> {
@@ -499,7 +503,7 @@ fn run_disk_elevated(
             Ok(path.display().to_string())
         }
     };
-    let arguments = vec![
+    let mut arguments = vec![
         "stick".to_owned(),
         "check".to_owned(),
         "--image".to_owned(),
@@ -509,6 +513,10 @@ fn run_disk_elevated(
         "--progress-file".to_owned(),
         quote_path(&progress_file)?,
     ];
+    // The helper refuses a disk that is not the one picked in the list (same number, other stick).
+    if let Some(token) = token {
+        arguments.extend(["--confirmed".to_owned(), token.to_owned()]);
+    }
     let mut child = stick_job::start_elevated(&exe, &arguments)?;
     let status = loop {
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {

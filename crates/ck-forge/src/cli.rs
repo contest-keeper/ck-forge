@@ -139,6 +139,10 @@ pub(crate) enum StickCommand {
         /// A disk device path (`\\.\PhysicalDrive2`, `/dev/rdisk4`) or stick image file to check
         #[arg(long)]
         file: Option<PathBuf>,
+        /// The `Disk::identity_token` of the disk the admin picked in the window. The disk with the
+        /// `--disk` number must still have it, or nothing is read
+        #[arg(long, requires = "disk")]
+        confirmed: Option<String>,
         /// Keep a small JSON file up to date with progress and the final result, for the admin window
         #[arg(long)]
         progress_file: Option<PathBuf>,

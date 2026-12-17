@@ -1025,3 +1025,46 @@ fn stick_check_passes_on_matching_image_and_fails_on_tampered_root() {
     assert!(out.contains("first difference at byte 17"), "{out}");
     assert!(text(&bad.stderr).contains("does not match"));
 }
+
+#[test]
+fn a_stick_check_names_the_disk_the_admin_picked_and_reads_nothing_else() {
+    let dir = TempDir::new().expect("dir");
+    let image = dir.path().join("os.img");
+    std::fs::write(&image, b"x").expect("image");
+    let image = image.to_str().expect("utf-8 path");
+    // A token without a disk number is refused by the parser.
+    let no_disk = forge(
+        &[
+            "stick",
+            "check",
+            "--image",
+            image,
+            "--file",
+            "s.img",
+            "--confirmed",
+            "ab12",
+        ],
+        dir.path(),
+    );
+    assert!(!no_disk.status.success());
+    // No disk has this number, so it is not the one that was picked: refused before any read.
+    let other = forge(
+        &[
+            "stick",
+            "check",
+            "--image",
+            image,
+            "--disk",
+            "4000000",
+            "--confirmed",
+            "ab12",
+        ],
+        dir.path(),
+    );
+    assert!(!other.status.success());
+    assert!(
+        text(&other.stderr).contains("not the disk that was picked"),
+        "{}",
+        text(&other.stderr)
+    );
+}

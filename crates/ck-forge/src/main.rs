@@ -74,8 +74,15 @@ fn run_stick(command: StickCommand) -> Result<String, Error> {
             image,
             disk,
             file,
+            confirmed,
             progress_file,
-        } => stick_check_reported(&image, disk, file, progress_file.as_deref()),
+        } => stick_check_reported(
+            &image,
+            disk,
+            file,
+            confirmed.as_deref(),
+            progress_file.as_deref(),
+        ),
     }
 }
 

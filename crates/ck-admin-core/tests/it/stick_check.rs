@@ -577,3 +577,89 @@ fn reference_image_without_ckroot_is_rejected() {
     let err = check_stick(&base, &stick, |_| {}).expect_err("should reject");
     assert!(err.to_string().contains("CKROOT"), "{err}");
 }
+
+#[test]
+fn a_skipped_partition_does_not_count_as_checked_bytes() {
+    let dir = TempDir::new().expect("dir");
+    let base = make_image(&dir, "base.img");
+    let stick = dir.path().join("stick.img");
+    fs::copy(&base, &stick).expect("copy");
+    let mut f = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&stick)
+        .expect("open");
+    write_gpt(&mut f, &default_parts()[..2]);
+    drop(f);
+
+    let mut last = 0;
+    check_stick(&base, &stick, |p| last = p.done).expect("check");
+    assert_eq!(last, 0, "nothing was compared");
+}
+
+#[test]
+fn a_looping_directory_of_deleted_entries_is_reported_unreadable() {
+    let dir = TempDir::new().expect("dir");
+    let base = make_image(&dir, "base.img");
+    let stick = dir.path().join("stick.img");
+    fs::copy(&base, &stick).expect("copy");
+
+    // Point the FAT32 root directory's only cluster at itself and fill it with deleted entries,
+    // so the walk never meets a live entry or an end marker.
+    let mut f = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&stick)
+        .expect("open");
+    let efi = EFI_FIRST * SECTOR_SIZE;
+    let mut bpb = [0_u8; 64];
+    f.seek(SeekFrom::Start(efi)).expect("seek");
+    std::io::Read::read_exact(&mut f, &mut bpb).expect("bpb");
+    let sector = u64::from(u16::from_le_bytes([bpb[11], bpb[12]]));
+    let per_cluster = u64::from(bpb[13]);
+    let reserved = u64::from(u16::from_le_bytes([bpb[14], bpb[15]]));
+    let fats = u64::from(bpb[16]);
+    let fat_size = u64::from(u32::from_le_bytes([bpb[36], bpb[37], bpb[38], bpb[39]]));
+    let root = u64::from(u32::from_le_bytes([bpb[44], bpb[45], bpb[46], bpb[47]]));
+    for n in 0..fats {
+        f.seek(SeekFrom::Start(
+            efi + (reserved + n * fat_size) * sector + root * 4,
+        ))
+        .expect("seek");
+        f.write_all(&u32::try_from(root).expect("cluster").to_le_bytes())
+            .expect("fat");
+    }
+    let cluster = efi + (reserved + fats * fat_size + (root - 2) * per_cluster) * sector;
+    let mut deleted = vec![0_u8; usize::try_from(per_cluster * sector).expect("size")];
+    for entry in deleted.chunks_mut(32) {
+        entry[0] = 0xE5;
+    }
+    f.seek(SeekFrom::Start(cluster)).expect("seek");
+    f.write_all(&deleted).expect("dir");
+    drop(f);
+
+    let report = check_stick(&base, &stick, |_| {}).expect("check");
+    assert!(
+        matches!(report.efi, EfiCheck::Unreadable { .. }),
+        "{:?}",
+        report.efi
+    );
+}
+
+#[test]
+fn efi_names_differing_only_in_non_ascii_case_do_not_match() {
+    let dir = TempDir::new().expect("dir");
+    let base = make_image(&dir, "base.img");
+    write_efi_file(&base, "EFI/\u{c9}.txt", b"a");
+    let stick = dir.path().join("stick.img");
+    fs::copy(&base, &stick).expect("copy");
+    remove_efi_file(&stick, "EFI/\u{c9}.txt");
+    write_efi_file(&stick, "EFI/\u{e9}.txt", b"a");
+
+    let report = check_stick(&base, &stick, |_| {}).expect("check");
+    assert!(
+        matches!(report.efi, EfiCheck::Mismatch { .. }),
+        "{:?}",
+        report.efi
+    );
+}

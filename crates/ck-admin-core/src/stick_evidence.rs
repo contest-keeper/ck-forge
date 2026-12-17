@@ -388,6 +388,8 @@ pub(crate) struct Slice<'a, R> {
     start: u64,
     len: u64,
     position: u64,
+    /// Bytes that may still be read; `u64::MAX` for no limit.
+    budget: u64,
 }
 
 impl<'a, R> Slice<'a, R> {
@@ -397,18 +399,30 @@ impl<'a, R> Slice<'a, R> {
             start,
             len,
             position: 0,
+            budget: u64::MAX,
         }
+    }
+
+    /// Fails reads once `bytes` have been read in total. A crafted FAT whose directory chain loops
+    /// would otherwise be read forever.
+    pub(crate) fn with_read_budget(mut self, bytes: u64) -> Self {
+        self.budget = bytes;
+        self
     }
 }
 
 impl<R: Read + Seek> Read for Slice<'_, R> {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        if self.budget == 0 {
+            return Err(io::Error::other("read more than the partition can hold"));
+        }
         let room = usize::try_from(self.len.saturating_sub(self.position)).unwrap_or(usize::MAX);
         let want = out.len().min(room);
         self.disk
             .seek(SeekFrom::Start(self.start + self.position))?;
         let n = self.disk.read(&mut out[..want])?;
         self.position += n as u64;
+        self.budget = self.budget.saturating_sub(n as u64);
         Ok(n)
     }
 }

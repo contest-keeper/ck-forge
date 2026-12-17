@@ -591,11 +591,17 @@ pub(crate) fn stick_check_reported(
     image: &Path,
     disk: Option<u32>,
     file: Option<PathBuf>,
+    confirmed: Option<&str>,
     progress_file: Option<&Path>,
 ) -> Result<String, Error> {
     let target = match (disk, file) {
         // Never call `prepare_disk`: checking is strictly read-only and must not unmount or alter the stick.
-        (Some(number), None) => ck_writer::disk_path(number),
+        (Some(number), None) => {
+            if let Some(token) = confirmed {
+                ensure_confirmed(number, token)?;
+            }
+            ck_writer::disk_path(number)
+        }
         (None, Some(path)) => path,
         _ => {
             return Err(Error::io(
@@ -676,6 +682,22 @@ pub(crate) fn stick_check_reported(
             "The stick does not match the reference image.".to_owned(),
         ))
     }
+}
+
+/// Refuses to read a disk that is not the one the admin picked: another stick may have taken
+/// the number since the window listed the disks.
+fn ensure_confirmed(number: u32, token: &str) -> Result<(), Error> {
+    let same = ck_writer::list_disks()?
+        .iter()
+        .any(|d| d.number == number && d.identity_token() == token.to_ascii_lowercase());
+    if same {
+        return Ok(());
+    }
+    Err(ck_writer::Error::Prepare {
+        number,
+        detail: "This is not the disk that was picked. Please list the disks again.".to_owned(),
+    }
+    .into())
 }
 
 fn admin_hint_io(error: Error) -> Error {
