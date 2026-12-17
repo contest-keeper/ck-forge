@@ -221,7 +221,13 @@ impl Page {
             .settings
             .wifi
             .as_ref()
-            .map_or_else(|| "None (wired)".to_owned(), |wifi| wifi.ssid.clone());
+            .map_or_else(
+                || "None (wired)".to_owned(),
+                |wifi| match wifi.security {
+                    Some(ck_protocol::WifiSecurity::Open) => format!("{} (open, no password)", wifi.ssid),
+                    _ => wifi.ssid.clone(),
+                },
+            );
         let sticks = self.write.chosen.len();
         let items = [
             ("Profile", profile.name.clone()),

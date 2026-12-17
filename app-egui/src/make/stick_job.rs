@@ -378,6 +378,20 @@ fn take_hub_password(
     }
 }
 
+/// A secured network without a password would be written as an open one, which never connects, and
+/// nobody would be told. The admin enters the password on the Network tab, or marks the network open.
+fn check_wifi_password(profile: &Profile) -> Result<(), String> {
+    match &profile.settings.wifi {
+        Some(wifi) if wifi.password.is_none() && wifi.security != Some(ck_protocol::WifiSecurity::Open) => {
+            Err(format!(
+                "The Wi-Fi network \u{201c}{}\u{201d} has no password, so the sticks could not join it. Please enter the password on the Network tab and save the profile, or remove it there if the network is open.",
+                wifi.ssid
+            ))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// What every stick of one write gets from the saved profile.
 struct Snapshot {
     profile: Profile,
@@ -475,6 +489,7 @@ fn each_image(
                 StickDocs::default()
             };
             keep_wifi_password_in_hub(session, &mut profile);
+            check_wifi_password(&profile)?;
             snapshot = Some(Snapshot {
                 profile,
                 wallpaper,
@@ -1400,6 +1415,22 @@ mod tests {
                 .as_ref()
                 .is_some_and(|w| w.password.is_some())
         );
+    }
+
+    #[test]
+    fn a_secured_wifi_network_without_a_password_stops_the_write() {
+        let mut profile = Profile::template();
+        let mut wifi = ck_protocol::Wifi {
+            ssid: "venue".to_owned(),
+            password: None,
+            security: None,
+            hidden: false,
+        };
+        profile.settings.wifi = Some(wifi.clone());
+        assert!(check_wifi_password(&profile).unwrap_err().contains("venue"));
+        wifi.security = Some(ck_protocol::WifiSecurity::Open);
+        profile.settings.wifi = Some(wifi);
+        assert!(check_wifi_password(&profile).is_ok());
     }
 
     #[test]

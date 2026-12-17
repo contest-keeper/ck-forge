@@ -187,6 +187,23 @@ fn the_registry_is_private_to_its_owner() {
 }
 
 #[test]
+fn an_open_wifi_network_is_a_warning() {
+    let mut profile = Profile::template();
+    "https://hub.example".clone_into(&mut profile.settings.api.url);
+    let mut wifi = ck_protocol::Wifi {
+        ssid: "venue".to_owned(),
+        password: None,
+        security: None,
+        hidden: false,
+    };
+    profile.settings.wifi = Some(wifi.clone());
+    assert_eq!(profile.warnings(), Vec::<String>::new());
+    wifi.security = Some(ck_protocol::WifiSecurity::Open);
+    profile.settings.wifi = Some(wifi);
+    assert!(profile.warnings()[0].contains("venue"));
+}
+
+#[test]
 fn an_empty_server_address_is_a_warning_not_an_error() {
     let mut profile = Profile::template();
     assert_eq!(profile.problems(), Vec::new());
