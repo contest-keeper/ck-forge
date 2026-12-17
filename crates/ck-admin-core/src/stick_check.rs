@@ -415,6 +415,11 @@ fn walk_dir<IO: fatfs::ReadWriteSeek>(
                 Err(e) => return Err(format!("reading {path}: {e}")),
             }
         }
+        // Guards against a FAT cluster chain that ends before the size the entry declares: fatfs reads
+        // such a file as shorter without an error, so it could match a reference file cut the same way.
+        if size != entry.len() {
+            return Err(format!("{path} ends before its declared size"));
+        }
         let key = path.to_ascii_lowercase();
         let record = EfiFile {
             display: path,

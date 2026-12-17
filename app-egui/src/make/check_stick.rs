@@ -46,6 +46,10 @@ pub struct Screen {
     /// Override reference image; falls back to the window's currently selected base image.
     image_override: Option<PathBuf>,
     target: Option<Target>,
+    /// Identity of the selected disk when it was listed, so a stick that takes its number later is not mistaken for it.
+    disk_token: Option<String>,
+    /// The reference image the current `result` was computed against.
+    result_image: Option<PathBuf>,
     disks: Vec<Disk>,
     disks_loaded: bool,
     disks_error: Option<String>,
@@ -75,6 +79,16 @@ impl Screen {
         while let Ok(event) = rx.try_recv() {
             match event {
                 Event::Disks(Ok(disks)) => {
+                    if let Some(Target::Disk(number)) = &self.target {
+                        let same = disks
+                            .iter()
+                            .find(|d| d.number == *number)
+                            .is_some_and(|d| Some(d.identity_token()) == self.disk_token);
+                        if !same && !self.running {
+                            self.target = None;
+                            self.result = None;
+                        }
+                    }
                     self.disks = disks;
                     self.disks_loaded = true;
                     self.disks_error = None;
@@ -124,6 +138,7 @@ impl Screen {
             total: 0,
         });
         self.result = None;
+        self.result_image = Some(image.clone());
         let tx = self.channel();
         let ctx = ctx.clone();
         thread::spawn(move || {
@@ -239,9 +254,17 @@ impl Screen {
         if let Some(progress) = self.progress {
             show_progress(ui, progress);
         }
-        if let Some(outcome) = &self.result {
+        if let Some(outcome) = self.result_for(default_base) {
             show_result(ui, outcome);
         }
+    }
+
+    /// A result belongs to the image it was checked against, not to whatever is chosen now.
+    fn result_for(&self, default_base: Option<&Path>) -> Option<&Result<StickCheck, String>> {
+        let shown = self.image_override.as_deref().or(default_base);
+        self.result
+            .as_ref()
+            .filter(|_| self.result_image.as_deref() == shown)
     }
 
     fn show_disk_list(&mut self, ui: &mut Ui, locked: bool) {
@@ -279,6 +302,7 @@ impl Screen {
                             .clicked()
                         {
                             self.target = Some(Target::Disk(disk.number));
+                            self.disk_token = Some(disk.identity_token());
                             self.result = None;
                         }
                     });

@@ -533,8 +533,12 @@ pub(crate) fn report_slowest(file: Option<&Path>, state: &[(u64, u64)], total: u
 // person's own programs cannot change, which the window cannot make without elevation; upgrade
 // when the helper gets its own root-owned folder for progress files.
 pub(crate) fn report_progress(file: Option<&Path>, state: &serde_json::Value) {
+    let _ = publish_progress(file, state);
+}
+
+fn publish_progress(file: Option<&Path>, state: &serde_json::Value) -> io::Result<()> {
     let Some(path) = file else {
-        return;
+        return Ok(());
     };
     // Named for this process, so it is never a file that belongs to anyone else.
     let mut temporary = path.as_os_str().to_owned();
@@ -544,10 +548,12 @@ pub(crate) fn report_progress(file: Option<&Path>, state: &serde_json::Value) {
         .write(true)
         .create_new(true)
         .open(&temporary)
-        .and_then(|mut out| Write::write_all(&mut out, state.to_string().as_bytes()));
-    if written.is_err() || std::fs::rename(&temporary, path).is_err() {
+        .and_then(|mut out| Write::write_all(&mut out, state.to_string().as_bytes()))
+        .and_then(|()| std::fs::rename(&temporary, path));
+    if written.is_err() {
         let _ = std::fs::remove_file(&temporary);
     }
+    written
 }
 
 #[cfg(test)]
@@ -598,6 +604,22 @@ pub(crate) fn stick_check_reported(
             ));
         }
     };
+    // Guards against a progress path that names an input: renaming the JSON onto it would replace the image.
+    if let Some(progress) = progress_file {
+        for input in [image, target.as_path()] {
+            if std::fs::canonicalize(progress).ok() == std::fs::canonicalize(input).ok()
+                && progress.exists()
+            {
+                return Err(Error::io(
+                    "checking the stick",
+                    io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "the progress file must not be the image or the stick",
+                    ),
+                ));
+            }
+        }
+    }
     let bar = ProgressBar::hidden();
     let style = ProgressStyle::with_template("{msg} {bar:28} {bytes}/{total_bytes} ({eta})")
         .unwrap_or_else(|_| ProgressStyle::default_bar());
@@ -641,7 +663,8 @@ pub(crate) fn stick_check_reported(
             return Err(error);
         }
     };
-    report_progress(progress_file, &json!({ "state": "done", "report": report }));
+    publish_progress(progress_file, &json!({ "state": "done", "report": report }))
+        .map_err(|e| Error::io("writing the check report", e))?;
     let text = format_stick_check(&report);
     if report.is_ok() {
         Ok(text)
