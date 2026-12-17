@@ -21,6 +21,8 @@ const FIELD: f32 = f32::INFINITY;
 
 /// Text as it was typed, which is not always what the profile holds.
 #[derive(Default)]
+// Independent flags of the form, not states of one thing.
+#[allow(clippy::struct_excessive_bools)]
 pub struct Typed {
     /// What is typed beside the allowed sites and the bookmarks.
     pub(super) sites: ListInput,
