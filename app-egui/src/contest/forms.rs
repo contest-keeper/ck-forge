@@ -34,6 +34,8 @@ pub struct Typed {
     password_saved: bool,
     /// A saved password was there when the profile came in: "Change" can be taken back.
     was_saved: bool,
+    /// The network has a password that this computer did not give out, so an empty field does not mean open.
+    password_missing: bool,
     show_password: bool,
     /// The answer about this PC's Wi-Fi, while it is awaited.
     host: Option<Receiver<Result<HostWifi, String>>>,
@@ -69,8 +71,14 @@ impl Typed {
         self.host.is_some()
     }
 
+    /// Whether the network needs a password that nobody has typed yet. Save waits for it: the stick could never join.
+    pub fn needs_wifi_password(&self) -> bool {
+        self.password_missing && !self.password_saved && self.wifi_password.is_empty()
+    }
+
     /// The saved password is for another network, or gone.
     fn forget_saved(&mut self) {
+        self.password_missing = false;
         self.password_saved = false;
         self.was_saved = false;
     }
@@ -92,6 +100,7 @@ impl Typed {
             wifi_password: String::new(),
             password_saved: has_saved_password(settings),
             was_saved: has_saved_password(settings),
+            password_missing: false,
             show_password: false,
             host: None,
             host_note: String::new(),
@@ -167,6 +176,7 @@ fn take_host_wifi(settings: &mut Settings, typed: &mut Typed, found: Result<Host
                 typed.forget_saved();
             }
             typed.ssid.clone_from(&wifi.ssid);
+            typed.password_missing = wifi.password.is_err();
             let password = match wifi.password {
                 Ok(Some(password)) => {
                     password.expose().clone_into(&mut typed.wifi_password);
@@ -281,6 +291,7 @@ fn sync_wifi_security(settings: &mut Settings, typed: &Typed) {
     };
     match (typed.password_saved, typed.wifi_password.is_empty()) {
         (true, _) => {}
+        (false, true) if typed.password_missing => wifi.security = None,
         (false, true) => wifi.security = Some(ck_protocol::WifiSecurity::Open),
         (false, false) => {
             if wifi.security == Some(ck_protocol::WifiSecurity::Open) {
@@ -320,7 +331,11 @@ fn wifi_password_ui(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
             });
         });
     } else {
-        let hint = "Leave empty if the network has no password";
+        let hint = if typed.needs_wifi_password() {
+            "This network has a password. Please enter it before you save"
+        } else {
+            "Leave empty if the network has no password"
+        };
         kit::form_row(ui, "Password", hint, |ui, id| {
             ui.add_enabled_ui(!waiting, |ui| {
                 ui.horizontal(|ui| {
@@ -373,6 +388,7 @@ fn apply_choice(settings: &mut Settings, typed: &mut Typed, network: &ck_macos_w
         typed.forget_saved();
     }
     typed.ssid.clone_from(&network.ssid);
+    typed.password_missing = network.security == ck_macos_wifi::Security::Personal;
     settings.wifi = Some(wifi_from_choice(network));
     // A pending "current network" answer would replace the chosen network when it arrives.
     typed.host = None;
@@ -1571,7 +1587,22 @@ mod tests {
             !typed.has_wifi_password(),
             "A's password must not be sent for B"
         );
-        assert_eq!(settings.wifi.expect("taken").ssid, "B");
+        assert_eq!(settings.wifi.as_ref().expect("taken").ssid, "B");
+
+        // The password exists but was refused: the network must not become an open one, and Save waits.
+        sync_wifi_security(&mut settings, &typed);
+        assert_eq!(settings.wifi.as_ref().expect("taken").security, None);
+        assert!(typed.needs_wifi_password());
+        typed.wifi_password = "typed by hand".to_owned();
+        assert!(!typed.needs_wifi_password());
+
+        take_host_wifi(&mut settings, &mut typed, found("C", Ok(None)));
+        sync_wifi_security(&mut settings, &typed);
+        assert!(!typed.needs_wifi_password(), "C is really open");
+        assert_eq!(
+            settings.wifi.expect("taken").security,
+            Some(ck_protocol::WifiSecurity::Open)
+        );
     }
 
     #[test]

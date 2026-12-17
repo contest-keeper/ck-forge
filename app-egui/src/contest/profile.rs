@@ -570,6 +570,11 @@ impl Screen {
     /// Saves the file, and when signed in the Hub's copy too, so the two never differ.
     pub fn save(&mut self, ctx: &egui::Context, state: &mut AppState) {
         self.clear_messages();
+        if self.typed.needs_wifi_password() {
+            "This Wi-Fi network has a password, but this computer did not give it to Forge. Please enter it on the Network tab, then save again."
+                .clone_into(&mut self.failure);
+            return;
+        }
         match state.save_profile() {
             Ok(path) => {
                 self.status = format!("Saved {}", path.display());
