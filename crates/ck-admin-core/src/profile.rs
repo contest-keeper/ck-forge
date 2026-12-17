@@ -2,6 +2,7 @@ use std::path::Path;
 
 use ck_protocol::{
     Bookmark, Contest, FallbackPolicy, Platform, RecordingMode, Settings, UploadMode, WifiPassword,
+    WifiSecurity,
 };
 use serde::{Deserialize, Serialize};
 use time::format_description::well_known::Rfc3339;
@@ -494,6 +495,19 @@ impl Profile {
                 "No server address (api.url) is set, so sticks created from this profile cannot report to a Hub."
                     .to_owned(),
             );
+        }
+        // An open network is what an empty password field means, also when the password could not be
+        // read from this PC: the stick then never joins a network that does have one.
+        if let Some(wifi) = self
+            .settings
+            .wifi
+            .as_ref()
+            .filter(|wifi| wifi.security == Some(WifiSecurity::Open) && !wifi.ssid.is_empty())
+        {
+            warnings.push(format!(
+                "The Wi-Fi network \u{201c}{}\u{201d} is set as open, with no password. If it has one, enter it on the Network tab: a stick cannot join a network with a password without it.",
+                wifi.ssid
+            ));
         }
         if self.settings.recording.upload == UploadMode::AfterContest
             && self.settings.contest.end.is_none()
