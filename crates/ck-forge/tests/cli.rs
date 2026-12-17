@@ -1062,9 +1062,10 @@ fn a_stick_check_names_the_disk_the_admin_picked_and_reads_nothing_else() {
         dir.path(),
     );
     assert!(!other.status.success());
+    // Where disks cannot be listed at all, the check is refused for that reason instead.
+    let why = text(&other.stderr);
     assert!(
-        text(&other.stderr).contains("not the disk that was picked"),
-        "{}",
-        text(&other.stderr)
+        why.contains("not the disk that was picked") || why.contains("could not be listed"),
+        "{why}"
     );
 }
