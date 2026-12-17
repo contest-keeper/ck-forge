@@ -382,7 +382,10 @@ fn take_hub_password(
 /// nobody would be told. The admin enters the password on the Network tab, or marks the network open.
 fn check_wifi_password(profile: &Profile) -> Result<(), String> {
     match &profile.settings.wifi {
-        Some(wifi) if wifi.password.is_none() && wifi.security != Some(ck_protocol::WifiSecurity::Open) => {
+        Some(wifi)
+            if wifi.password.is_none()
+                && wifi.security != Some(ck_protocol::WifiSecurity::Open) =>
+        {
             Err(format!(
                 "The Wi-Fi network \u{201c}{}\u{201d} has no password, so the sticks could not join it. Please enter the password on the Network tab and save the profile, or remove it there if the network is open.",
                 wifi.ssid

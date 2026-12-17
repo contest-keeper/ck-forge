@@ -217,17 +217,15 @@ impl Page {
         let base = state
             .base_path()
             .map_or_else(|| "None chosen".to_owned(), format::file_name);
-        let wifi = profile
-            .settings
-            .wifi
-            .as_ref()
-            .map_or_else(
-                || "None (wired)".to_owned(),
-                |wifi| match wifi.security {
-                    Some(ck_protocol::WifiSecurity::Open) => format!("{} (open, no password)", wifi.ssid),
-                    _ => wifi.ssid.clone(),
-                },
-            );
+        let wifi = profile.settings.wifi.as_ref().map_or_else(
+            || "None (wired)".to_owned(),
+            |wifi| match wifi.security {
+                Some(ck_protocol::WifiSecurity::Open) => {
+                    format!("{} (open, no password)", wifi.ssid)
+                }
+                _ => wifi.ssid.clone(),
+            },
+        );
         let sticks = self.write.chosen.len();
         let items = [
             ("Profile", profile.name.clone()),
