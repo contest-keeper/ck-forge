@@ -336,7 +336,7 @@ fn efi_added_missing_and_modified_files_fail() {
     let stick = dir.path().join("stick.img");
     fs::copy(&base, &stick).expect("copy");
 
-    write_efi_file(&stick, "boot/grub/grub.cfg", b"set ck_roothash=abd123\n");
+    write_efi_file(&stick, "boot/grub/grub.cfg", b"set ck_roothash=fed123\n");
     write_efi_file(&stick, "EFI/BOOT/extra.efi", b"payload");
     remove_efi_file(&stick, "EFI/BOOT/BOOTX64.EFI");
 
