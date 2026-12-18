@@ -347,8 +347,11 @@ fn build_images(
 }
 
 /// Takes the Wi-Fi password the Network tab saved in the Hub for this profile, so the admin types it
-/// once. The Hub being unreachable means the stick gets no password.
-fn keep_wifi_password_in_hub(session: Option<&HubSession>, profile: &mut Profile) {
+/// once. A Hub that cannot be asked stops the write.
+fn keep_wifi_password_in_hub(
+    session: Option<&HubSession>,
+    profile: &mut Profile,
+) -> Result<(), String> {
     let found = match (
         session,
         profile.hub_id.as_deref(),
@@ -362,18 +365,22 @@ fn keep_wifi_password_in_hub(session: Option<&HubSession>, profile: &mut Profile
         }
         _ => Ok(None),
     };
-    take_hub_password(profile, found);
+    take_hub_password(profile, found)
 }
 
 /// Puts the Hub's answer in the profile snapshot the sticks are made from.
 fn take_hub_password(
     profile: &mut Profile,
     found: Result<Option<WifiPassword>, impl std::fmt::Display>,
-) {
+) -> Result<(), String> {
     match found {
-        Ok(password) => profile.set_wifi_password(password),
-        Err(e) => step(&format!(
-            "image: Wi-Fi password not synced with the Hub: {e}"
+        Ok(password) => {
+            profile.set_wifi_password(password);
+            Ok(())
+        }
+        // Writing on would make sticks for an open network that never connects.
+        Err(e) => Err(format!(
+            "The Wi-Fi password could not be read from the Hub: {e}"
         )),
     }
 }
@@ -387,7 +394,7 @@ fn check_wifi_password(profile: &Profile) -> Result<(), String> {
                 && wifi.security != Some(ck_protocol::WifiSecurity::Open) =>
         {
             Err(format!(
-                "The Wi-Fi network \u{201c}{}\u{201d} has no password here, so the sticks could not join it. Please sign in to the Hub, enter the password on the Network tab and save the profile. If the network is open, please select Remove next to the password there.",
+                "No Wi-Fi password is saved for \u{201c}{}\u{201d}. Sign in to the Hub, then on the Network tab select Change, enter the password and save the profile.",
                 wifi.ssid
             ))
         }
@@ -491,7 +498,7 @@ fn each_image(
                 }
                 StickDocs::default()
             };
-            keep_wifi_password_in_hub(session, &mut profile);
+            keep_wifi_password_in_hub(session, &mut profile)?;
             check_wifi_password(&profile)?;
             snapshot = Some(Snapshot {
                 profile,
@@ -1412,20 +1419,18 @@ mod tests {
         take_hub_password(
             &mut profile,
             Ok::<_, String>(Some(WifiPassword::new(&saved))),
-        );
+        )
+        .expect("taken");
         let wifi = profile.settings.wifi.as_ref().expect("wifi");
         assert_eq!(
             wifi.password.as_ref().map(WifiPassword::expose),
             Some(saved.as_str())
         );
-        // The Hub not answering leaves what the snapshot has.
-        take_hub_password(&mut profile, Err("down"));
+        // The Hub not answering stops the write instead of making sticks for an open network.
         assert!(
-            profile
-                .settings
-                .wifi
-                .as_ref()
-                .is_some_and(|w| w.password.is_some())
+            take_hub_password(&mut profile, Err("down"))
+                .unwrap_err()
+                .contains("down")
         );
     }
 
