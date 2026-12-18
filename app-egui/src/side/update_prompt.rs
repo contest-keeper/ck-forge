@@ -409,7 +409,7 @@ impl Banner {
         let t = tokens(ui.ctx());
         let mut act = None;
         ui.allocate_ui_with_layout(
-            vec2(ui.available_width(), t.s.button),
+            vec2(ui.available_width(), t.s.control),
             Layout::left_to_right(Align::Center),
             |ui| {
                 ui.spacing_mut().item_spacing.x = 14.0;

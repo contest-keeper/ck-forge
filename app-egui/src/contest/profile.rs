@@ -56,6 +56,9 @@ pub struct Screen {
     pending_discard: Option<PendingDiscard>,
     confirm_delete: Option<DeleteTarget>,
     deleting_active: bool,
+    /// A delete the Hub refused because contests use the profile: asked again, then forced.
+    confirm_force: Option<(DeleteTarget, Vec<String>)>,
+    delete_sent: Option<DeleteTarget>,
     /// What the last action did, and why one failed.
     status: String,
     failure: String,
@@ -350,6 +353,10 @@ impl Screen {
                     self.hub.list(ctx);
                 }
             }
+            Outcome::InUse(contests) => {
+                self.confirm_force = self.delete_sent.take().map(|t| (t, contests));
+                self.deleting_active = false;
+            }
             Outcome::Failed(why) => {
                 self.deleting_active = false;
                 self.failure = why;
@@ -411,8 +418,14 @@ impl Screen {
                 self.clear_messages();
                 if let (Some(id), true) = (entry.hub_id, state.hub_email.is_some()) {
                     self.deleting_active = here;
-                    self.hub
-                        .delete(ctx, id, entry.file, state.data().map(Path::to_path_buf));
+                    self.delete_sent = Some((entry.file.clone(), Some(id.clone())));
+                    self.hub.delete(
+                        ctx,
+                        id,
+                        entry.file,
+                        state.data().map(Path::to_path_buf),
+                        false,
+                    );
                 } else if let Some(path) = entry.file {
                     match crate::folder::delete_local(state.data(), &path) {
                         Ok(()) => {

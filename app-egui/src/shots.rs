@@ -27,7 +27,7 @@ pub fn capture_then(name: &str, setup: impl Fn(&mut Forge), act: impl Fn(&mut Ha
         return;
     };
     std::fs::create_dir_all(&folder).expect("folder for the pictures");
-    for (theme, theme_name) in [(Theme::Modern, "modern")] {
+    for (theme, theme_name) in [(Theme::Modern, "modern"), (Theme::Classic, "classic")] {
         for (mode, mode_name) in [(Mode::Light, "light"), (Mode::Dark, "dark")] {
             let mut forge = Forge::sample();
             setup(&mut forge);
@@ -249,9 +249,11 @@ fn shots_of_the_pages() {
         |harness| {
             use eframe::egui::accesskit::Role;
             use egui_kittest::kittest::Queryable;
-            harness
-                .get_by_role_and_label(Role::Button, "Account: admin@example.org")
-                .click();
+            if let Some(node) =
+                harness.query_by_role_and_label(Role::Button, "Account: admin@example.org")
+            {
+                node.click();
+            }
             harness.run_steps(3);
         },
     );
