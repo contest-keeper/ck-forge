@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use crate::error::Error;
 use crate::file::{folder_of, read_json};
 use crate::hub::{
-    HubProfile, HubSession, check_profile_id, fetch_profile, new_profile_id, request_profile,
-    upload_profile,
+    HubProfile, HubSession, check_profile_id, fetch_profile, fetch_wifi_password, new_profile_id,
+    request_profile, upload_profile,
 };
 use crate::profile::{ContestBookmark, Profile};
 use crate::wallpaper::Wallpaper;
@@ -177,6 +177,7 @@ pub fn sync_wifi_password(
             }
             Ok(Some(typed.clone()))
         }
-        None => Ok(wifi.password.clone()),
+        // The profile read never carries the password; only its own admin route does.
+        None => fetch_wifi_password(hub, session, id),
     }
 }
