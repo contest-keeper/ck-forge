@@ -544,12 +544,15 @@ fn publish_progress(file: Option<&Path>, state: &serde_json::Value) -> io::Resul
     let mut temporary = path.as_os_str().to_owned();
     temporary.push(format!(".{}.new", std::process::id()));
     let temporary = PathBuf::from(temporary);
-    let written = std::fs::OpenOptions::new()
+    // Created first: if it already exists it belongs to someone else and must not be removed below.
+    let mut out = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
-        .open(&temporary)
-        .and_then(|mut out| Write::write_all(&mut out, state.to_string().as_bytes()))
-        .and_then(|()| std::fs::rename(&temporary, path));
+        .open(&temporary)?;
+    let written = Write::write_all(&mut out, state.to_string().as_bytes()).and_then(|()| {
+        drop(out); // Windows cannot rename an open file.
+        std::fs::rename(&temporary, path)
+    });
     if written.is_err() {
         let _ = std::fs::remove_file(&temporary);
     }
@@ -860,5 +863,17 @@ mod progress_tests {
             std::fs::read_to_string(&path).expect("progress"),
             r#"{"state":"done"}"#
         );
+    }
+
+    #[test]
+    fn an_existing_file_with_the_temporary_name_is_not_removed() {
+        let folder = tempfile::tempdir().expect("folder");
+        let path = folder.path().join("progress.json");
+        let input = folder
+            .path()
+            .join(format!("progress.json.{}.new", std::process::id()));
+        std::fs::write(&input, "keep me").expect("input");
+        report_progress(Some(&path), &json!({ "state": "writing" }));
+        assert_eq!(std::fs::read_to_string(&input).expect("input"), "keep me");
     }
 }
