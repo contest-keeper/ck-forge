@@ -29,6 +29,7 @@ pub(super) enum PendingDiscard {
     Edit(PathBuf),
 }
 
+type Scope = (Option<String>, Option<String>);
 type DeleteTarget = (Option<PathBuf>, Option<String>);
 
 #[derive(Default)]
@@ -56,6 +57,12 @@ pub struct Screen {
     pending_discard: Option<PendingDiscard>,
     confirm_delete: Option<DeleteTarget>,
     deleting_active: bool,
+    /// A delete the Hub refused because contests use the profile: asked again, then forced.
+    confirm_force: Option<(DeleteTarget, Vec<String>)>,
+    delete_sent: Option<DeleteTarget>,
+    /// The account and organisation a delete was started in: an answer or a confirmation from
+    /// another one must not reach the Hub again.
+    delete_scope: Option<Scope>,
     /// What the last action did, and why one failed.
     status: String,
     failure: String,
@@ -264,6 +271,13 @@ fn apply_notice(
     }
 }
 
+fn scope_of(state: &AppState) -> Scope {
+    (
+        state.hub_email.clone(),
+        state.hub_org.as_ref().map(|(slug, _)| slug.clone()),
+    )
+}
+
 impl Screen {
     /// Called every frame, whatever page is shown: takes what the Hub answered, follows the shared
     /// state and says whether the profile may be saved now.
@@ -281,6 +295,10 @@ impl Screen {
             );
         }
         let org = state.hub_org.as_ref().map(|(slug, _)| slug.clone());
+        if self.listed_for != state.hub_email || self.listed_org != org {
+            self.confirm_delete = None;
+            self.confirm_force = None;
+        }
         if (self.listed_for != state.hub_email || self.listed_org != org) && !self.hub.busy() {
             self.listed_for.clone_from(&state.hub_email);
             self.listed_org = org;
@@ -350,6 +368,15 @@ impl Screen {
                     self.hub.list(ctx);
                 }
             }
+            Outcome::InUse(contests) => {
+                let same = self.delete_scope.as_ref() == Some(&scope_of(state));
+                self.confirm_force = self
+                    .delete_sent
+                    .take()
+                    .filter(|_| same)
+                    .map(|t| (t, contests));
+                self.deleting_active = false;
+            }
             Outcome::Failed(why) => {
                 self.deleting_active = false;
                 self.failure = why;
@@ -411,8 +438,15 @@ impl Screen {
                 self.clear_messages();
                 if let (Some(id), true) = (entry.hub_id, state.hub_email.is_some()) {
                     self.deleting_active = here;
-                    self.hub
-                        .delete(ctx, id, entry.file, state.data().map(Path::to_path_buf));
+                    self.delete_sent = Some((entry.file.clone(), Some(id.clone())));
+                    self.delete_scope = Some(scope_of(state));
+                    self.hub.delete(
+                        ctx,
+                        id,
+                        entry.file,
+                        state.data().map(Path::to_path_buf),
+                        false,
+                    );
                 } else if let Some(path) = entry.file {
                     match crate::folder::delete_local(state.data(), &path) {
                         Ok(()) => {
@@ -791,6 +825,28 @@ mod tests {
         screen.poll(&ctx, &mut state);
         assert_eq!(screen.local.len(), 1);
         assert_eq!(screen.local[0].name, "Beta");
+    }
+
+    #[test]
+    fn a_delete_answer_from_another_organisation_asks_nothing() {
+        let (_data, mut state, mut screen) = sample();
+        let ctx = egui::Context::default();
+        let target = (None, Some("p1".to_owned()));
+        state.hub_org = Some(("a".to_owned(), "A".to_owned()));
+        screen.delete_sent = Some(target.clone());
+        screen.delete_scope = Some(scope_of(&state));
+        state.hub_org = Some(("b".to_owned(), "B".to_owned()));
+        screen.take(&ctx, Outcome::InUse(vec!["c".to_owned()]), &mut state);
+        assert!(screen.confirm_force.is_none());
+        // Same organisation: the question is asked.
+        screen.delete_sent = Some(target);
+        screen.delete_scope = Some(scope_of(&state));
+        screen.take(&ctx, Outcome::InUse(vec!["c".to_owned()]), &mut state);
+        assert!(screen.confirm_force.is_some());
+        // Switching organisation drops the open question.
+        state.hub_org = Some(("a".to_owned(), "A".to_owned()));
+        screen.poll(&ctx, &mut state);
+        assert!(screen.confirm_force.is_none());
     }
 
     #[test]

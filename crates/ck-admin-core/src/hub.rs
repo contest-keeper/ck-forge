@@ -1217,12 +1217,14 @@ pub fn upload_profile(
     check_profile_status(&mut answer)
 }
 
-/// Removes the profile `id` from the Hub.
-pub fn delete_profile(hub: &str, session: &HubSession, id: &str) -> Result<(), Error> {
+/// Removes the profile `id` from the Hub. While contests start from it the Hub answers 409
+/// (`Error::ProfileInUse`) and keeps it, unless `force`, which also clears it from those contests.
+pub fn delete_profile(hub: &str, session: &HubSession, id: &str, force: bool) -> Result<(), Error> {
     check_profile_id(id)?;
     let base = checked_base(hub)?;
+    let query = if force { "?force=true" } else { "" };
     let mut answer = agent()
-        .delete(session.org_url(base, &format!("/profiles/{id}"))?)
+        .delete(session.org_url(base, &format!("/profiles/{id}{query}"))?)
         .header(AUTHORIZATION, session.authorization()?)
         .call()
         .map_err(|e| unreachable_hub(base, &e))?;
@@ -1267,7 +1269,21 @@ fn check_profile_status(answer: &mut ureq::http::Response<ureq::Body>) -> Result
         }
         403 => "This account is not an administrator.".to_owned(),
         404 => "The Hub has no such profile.".to_owned(),
+        405 => "This Hub is too old to delete profiles; nothing was deleted.".to_owned(),
         400 | 413 => format!("The Hub refused the profile: {text}"),
+        409 => {
+            let contests = serde_json::from_str::<serde_json::Value>(&text)
+                .ok()
+                .and_then(|v| {
+                    v["contests"].as_array().map(|all| {
+                        all.iter()
+                            .filter_map(|c| c.as_str().map(str::to_owned))
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .unwrap_or_default();
+            return Err(Error::ProfileInUse(contests));
+        }
         code => format!("The Hub responded with {code}."),
     }))
 }
@@ -1477,7 +1493,7 @@ mod tests {
             let sent = super::upload_profile(hub, &session, id, &profile)
                 .unwrap_err()
                 .to_string();
-            let removed = super::delete_profile(hub, &session, id)
+            let removed = super::delete_profile(hub, &session, id, false)
                 .unwrap_err()
                 .to_string();
             assert!(

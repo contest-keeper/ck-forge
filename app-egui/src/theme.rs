@@ -82,9 +82,9 @@ pub struct Sizes {
     /// The gap inside a card.
     pub card_gap: f32,
     pub card_pad: egui::Margin,
-    pub button: f32,
-    pub button_small: f32,
-    pub input: f32,
+    /// The one height of every control that can sit in a row: buttons, icon buttons, text fields,
+    /// drop-downs and segmented controls, so a row of them lines up.
+    pub control: f32,
     pub check_row: f32,
     pub hint: f32,
     pub step_title: f32,
@@ -95,6 +95,17 @@ pub struct Sizes {
     pub h2: f32,
     pub pill: f32,
     pub body_pad: egui::Margin,
+}
+
+/// The spacing scale for gaps and insets. New spacing takes a step from here.
+// shortcut: not every step has a user yet and many screens still use literal gaps; move them here as they are touched.
+#[allow(dead_code)]
+pub mod space {
+    pub const XS: f32 = 4.0;
+    pub const S: f32 = 8.0;
+    pub const M: f32 = 12.0;
+    pub const L: f32 = 16.0;
+    pub const XL: f32 = 24.0;
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -225,7 +236,7 @@ pub fn tokens_for(look: Look) -> Tokens {
     let (c, s) = match look.theme {
         Theme::Modern => (
             modern(look.mode),
-            // Compact, like a Mac app: 13 point text, 26 point controls, small gaps.
+            // Compact, like a Mac app: 13 point text, 28 point controls, small gaps.
             Sizes {
                 rem: 13.0,
                 radius: 5,
@@ -233,9 +244,7 @@ pub fn tokens_for(look: Look) -> Tokens {
                 gap: 10.0,
                 card_gap: 8.0,
                 card_pad: margin(12, 12, 8, 8),
-                button: 28.0,
-                button_small: 24.0,
-                input: 26.0,
+                control: 28.0,
                 check_row: 26.0,
                 hint: 12.0,
                 step_title: 13.0,
@@ -257,9 +266,7 @@ pub fn tokens_for(look: Look) -> Tokens {
                 gap: 10.0,
                 card_gap: 10.0,
                 card_pad: margin(14, 14, 12, 12),
-                button: 30.0,
-                button_small: 30.0,
-                input: 30.0,
+                control: 30.0,
                 check_row: 32.0,
                 hint: 12.0,
                 step_title: 13.0,
@@ -316,9 +323,9 @@ fn set_style(style: &mut egui::Style, t: &Tokens) {
         (TextStyle::Monospace, font(Weight::Mono, t.rem(0.85))),
     ]
     .into();
-    style.spacing.item_spacing = egui::vec2(8.0, 6.0);
+    style.spacing.item_spacing = egui::vec2(space::S, 6.0);
     style.spacing.button_padding = egui::vec2(12.0, 4.0);
-    style.spacing.interact_size.y = if t.classic() { 24.0 } else { 32.0 };
+    style.spacing.interact_size.y = t.s.control;
     style.spacing.icon_width = 18.0;
     style.spacing.scroll = egui::style::ScrollStyle::solid();
 

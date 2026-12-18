@@ -27,6 +27,8 @@ pub enum Outcome {
     Saved(Box<Profile>, PathBuf),
     /// A profile was deleted from the Hub (and its local file removed if requested).
     Deleted,
+    /// The Hub kept the profile: these contests start from it.
+    InUse(Vec<String>),
     Failed(String),
 }
 
@@ -151,9 +153,19 @@ impl Panel {
         id: String,
         local_folder: Option<PathBuf>,
         data: Option<PathBuf>,
+        force: bool,
     ) {
         self.start(ctx, move || {
-            as_admin(|session| delete_profile(HUB_URL, session, &id))?;
+            let session =
+                vault::load().ok_or_else(|| "Please sign in to the Hub first.".to_owned())?;
+            match vault::forget_ended(&session, delete_profile(HUB_URL, &session, &id, force)) {
+                Ok(()) => {}
+                // Nothing is deleted yet: the admin is asked whether to delete anyway.
+                Err(ck_admin_core::Error::ProfileInUse(contests)) => {
+                    return Ok(Outcome::InUse(contests));
+                }
+                Err(e) => return Err(e.to_string()),
+            }
             if let Some(path) = local_folder {
                 crate::folder::delete_local(data.as_deref(), &path)?;
             }

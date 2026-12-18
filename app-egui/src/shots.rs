@@ -14,11 +14,11 @@ use crate::theme::{Mode, Theme};
 /// Writes `<name>-<theme>-<mode>.png` at 1100 by 756 for both looks, light and dark. `setup` puts
 /// a sample window into the state to show; `scroll` is how far down the page is.
 pub fn capture(name: &str, scroll: f32, setup: impl Fn(&mut Forge)) {
-    capture_then(name, setup, |harness| wheel(harness, scroll));
+    capture_then(name, setup, |harness, _| wheel(harness, scroll));
 }
 
 /// Like [`capture`], with `act` to click and scroll before the picture is taken.
-pub fn capture_then(name: &str, setup: impl Fn(&mut Forge), act: impl Fn(&mut Harness<'_>)) {
+pub fn capture_then(name: &str, setup: impl Fn(&mut Forge), act: impl Fn(&mut Harness<'_>, Theme)) {
     let Some(folder) = std::env::var_os("CK_SHOTS_DIR").map(PathBuf::from) else {
         #[allow(clippy::print_stdout)]
         {
@@ -27,7 +27,7 @@ pub fn capture_then(name: &str, setup: impl Fn(&mut Forge), act: impl Fn(&mut Ha
         return;
     };
     std::fs::create_dir_all(&folder).expect("folder for the pictures");
-    for (theme, theme_name) in [(Theme::Modern, "modern")] {
+    for (theme, theme_name) in [(Theme::Modern, "modern"), (Theme::Classic, "classic")] {
         for (mode, mode_name) in [(Mode::Light, "light"), (Mode::Dark, "dark")] {
             let mut forge = Forge::sample();
             setup(&mut forge);
@@ -51,7 +51,7 @@ pub fn capture_then(name: &str, setup: impl Fn(&mut Forge), act: impl Fn(&mut Ha
                 });
             // A few frames: the fonts load and the panels find their sizes.
             harness.run_steps(4);
-            act(&mut harness);
+            act(&mut harness, theme);
             let picture = harness.render().expect("render");
             picture
                 .save(folder.join(format!("{name}-{theme_name}-{mode_name}.png")))
@@ -246,12 +246,20 @@ fn shots_of_the_pages() {
             forge.step = PROFILE;
             signed_in(forge, "");
         },
-        |harness| {
+        |harness, theme| {
             use eframe::egui::accesskit::Role;
             use egui_kittest::kittest::Queryable;
-            harness
-                .get_by_role_and_label(Role::Button, "Account: admin@example.org")
-                .click();
+            // Required in Modern; Classic draws no account button, so only it skips the lookup.
+            if theme == Theme::Classic {
+                #[allow(clippy::print_stdout)]
+                {
+                    println!("skipped the account click: Classic has no account button");
+                }
+            } else {
+                harness
+                    .get_by_role_and_label(Role::Button, "Account: admin@example.org")
+                    .click();
+            }
             harness.run_steps(3);
         },
     );

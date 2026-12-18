@@ -584,7 +584,7 @@ fn language_select(ui: &mut Ui, settings: &mut Settings, note: &mut String) {
         .iter()
         .position(|language| Some(language.code) == settings.language.as_deref());
     let before = chosen;
-    ui.allocate_ui(vec2(170.0, tokens(ui.ctx()).s.input), |ui| {
+    ui.allocate_ui(vec2(170.0, tokens(ui.ctx()).s.control), |ui| {
         widgets::select(ui, "language", &mut chosen, &options);
     });
     if chosen != before {
@@ -653,7 +653,7 @@ fn is_home(home: Option<&str>, url: &str) -> bool {
 /// The house button: filled when the bookmark is the home page.
 fn house(ui: &mut Ui, on: bool) -> egui::Response {
     let t = tokens(ui.ctx());
-    let size = t.s.button_small;
+    let size = t.s.control;
     let (rect, response) = ui.allocate_exact_size(vec2(size, size), egui::Sense::click());
     let radius = if t.classic() { 0 } else { t.s.radius };
     let fill = if on {
@@ -836,19 +836,22 @@ fn name_for_readers(ui: &Ui, response: &egui::Response, name: &str) {
 
 /// A section heading with a line under it, and an action at the right edge of the heading line.
 pub(super) fn section_head(ui: &mut Ui, title: &str, desc: &str, action: impl FnOnce(&mut Ui)) {
-    ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        if desc.is_empty() {
-            widgets::subtitle(ui, title);
-        } else {
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 1.0;
-                widgets::subtitle(ui, title);
-                widgets::hint(ui, desc);
-            });
-        }
-        ui.with_layout(Layout::right_to_left(Align::Center), action);
-    });
+    // The same heading as the groups that have no action, so every section starts alike.
+    widgets::row(
+        ui,
+        |ui| {
+            // Rows as high as their text: the title and its line read as one block.
+            ui.spacing_mut().interact_size.y = 0.0;
+            kit::section_label(ui, title);
+            if !desc.is_empty() {
+                ui.horizontal(|ui| {
+                    ui.add_space(2.0);
+                    widgets::hint(ui, desc);
+                });
+            }
+        },
+        action,
+    );
 }
 
 /// The page "Network": Wi-Fi, the sites a stick may open, and the fallback. It fits one page.

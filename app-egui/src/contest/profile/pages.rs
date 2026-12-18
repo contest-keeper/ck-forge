@@ -3,7 +3,9 @@
 
 use eframe::egui::{self, Align, Layout, Sense, Stroke, Ui, vec2};
 
-use super::{Click, Entry, PendingDiscard, RowAction, Screen, checked, is_open, merged, summary};
+use super::{
+    Click, Entry, PendingDiscard, RowAction, Screen, checked, is_open, merged, scope_of, summary,
+};
 use crate::contest::{Ask, Library, Tab, forms};
 use crate::kit::{self, Icon, ListRow, Pick};
 use crate::state::AppState;
@@ -348,8 +350,9 @@ impl Screen {
         }
         self.follow(ui.ctx(), state);
         let mut ask = None;
-        // The sub-steps, numbered; the foot has Back and Next.
-        ui.horizontal(|ui| {
+        // The sub-steps, numbered; the foot has Back and Next. They wrap in a narrow window rather
+        // than widen the page past its edge.
+        ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             for (at, (candidate, label, _)) in TABS.into_iter().enumerate() {
                 if step_chip(ui, at + 1, label, *tab == candidate).clicked() {
@@ -483,6 +486,7 @@ impl Screen {
 
     /// "Delete this profile?" for the one in the editor. True once it is gone.
     fn delete_question(&mut self, ctx: &egui::Context, state: &mut AppState) -> bool {
+        self.force_question(ctx, state);
         if self.confirm_delete.is_none() {
             return false;
         }
@@ -523,6 +527,49 @@ impl Screen {
                 false
             }
             None => false,
+        }
+    }
+
+    /// The Hub kept the profile because contests start from it: names them and asks again.
+    fn force_question(&mut self, ctx: &egui::Context, state: &AppState) {
+        let Some(((file, id), contests)) = self.confirm_force.clone() else {
+            return;
+        };
+        let text = format!(
+            "{} contest(s) start from this profile: {}. If you delete it anyway, they start from no profile; sticks already written keep working.",
+            contests.len(),
+            contests.join(", ")
+        );
+        match widgets::confirm(
+            ctx,
+            "delete-profile-force",
+            420.0,
+            "Delete this profile anyway?",
+            &text,
+            "Delete anyway",
+        ) {
+            Some(true) => {
+                self.confirm_force = None;
+                let entries = merged(&self.local, self.hub_profiles.as_deref());
+                let found = entries.into_iter().find(|entry| match &file {
+                    Some(file) => entry.file.as_ref() == Some(file),
+                    None => id.is_some() && entry.hub_id == id,
+                });
+                // Recheck: the question may have been asked in another account or organisation.
+                let same = self.delete_scope.as_ref() == Some(&scope_of(state));
+                if let (Some(entry), Some(id), true) = (found, id, same) {
+                    self.deleting_active = is_open(state, &entry);
+                    self.hub.delete(
+                        ctx,
+                        id,
+                        entry.file,
+                        state.data().map(std::path::Path::to_path_buf),
+                        true,
+                    );
+                }
+            }
+            Some(false) => self.confirm_force = None,
+            None => {}
         }
     }
 }

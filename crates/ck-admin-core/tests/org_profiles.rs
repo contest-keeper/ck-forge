@@ -49,6 +49,10 @@ fn hub(seen: Arc<Mutex<Vec<String>>>) -> String {
                     r#"{"organizations":[{"slug":"one"},{"slug":"two"}]}"#.to_owned(),
                 ),
                 r if r.ends_with("/wallpaper") => ("200 OK", "PNGBYTES".to_owned()),
+                r if r.starts_with("DELETE ") && r.contains("/busy") && !r.contains("force") => (
+                    "409 Conflict",
+                    r#"{"error":"in use","count":1,"contests":["Spring"]}"#.to_owned(),
+                ),
                 r if r.starts_with("GET ") && r.ends_with("/profiles") => (
                     "200 OK",
                     r#"[{"id":"p1","name":"Round","updated_at":"now"}]"#.to_owned(),
@@ -100,7 +104,11 @@ fn profiles_are_listed_read_saved_and_deleted_in_the_chosen_organization() {
     list_profiles(&hub, &session).expect("list");
     let loaded = fetch_profile(&hub, &session, "p1").expect("fetch");
     upload_profile(&hub, &session, "p1", &loaded).expect("save");
-    delete_profile(&hub, &session, "p1").expect("delete");
+    delete_profile(&hub, &session, "p1", false).expect("delete");
+    // A profile that contests use is kept and named; force deletes it.
+    let refused = delete_profile(&hub, &session, "busy", false).unwrap_err();
+    assert!(refused.to_string().contains("Spring"), "{refused}");
+    delete_profile(&hub, &session, "busy", true).expect("forced");
     choose_organization(None).expect("cleared");
 
     let lines = seen.lock().expect("seen").clone();
@@ -115,6 +123,8 @@ fn profiles_are_listed_read_saved_and_deleted_in_the_chosen_organization() {
         "GET /api/v1/orgs/two/profiles/p1/wallpaper HTTP/1.1",
         "PUT /api/v1/orgs/two/profiles/p1 HTTP/1.1",
         "DELETE /api/v1/orgs/two/profiles/p1 HTTP/1.1",
+        "DELETE /api/v1/orgs/two/profiles/busy HTTP/1.1",
+        "DELETE /api/v1/orgs/two/profiles/busy?force=true HTTP/1.1",
     ];
     assert_eq!(lines, expected);
 }
