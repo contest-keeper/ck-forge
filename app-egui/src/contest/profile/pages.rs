@@ -3,7 +3,9 @@
 
 use eframe::egui::{self, Align, Layout, Sense, Stroke, Ui, vec2};
 
-use super::{Click, Entry, PendingDiscard, RowAction, Screen, checked, is_open, merged, summary};
+use super::{
+    Click, Entry, PendingDiscard, RowAction, Screen, checked, is_open, merged, scope_of, summary,
+};
 use crate::contest::{Ask, Library, Tab, forms};
 use crate::kit::{self, Icon, ListRow, Pick};
 use crate::state::AppState;
@@ -553,7 +555,9 @@ impl Screen {
                     Some(file) => entry.file.as_ref() == Some(file),
                     None => id.is_some() && entry.hub_id == id,
                 });
-                if let (Some(entry), Some(id)) = (found, id) {
+                // Recheck: the question may have been asked in another account or organisation.
+                let same = self.delete_scope.as_ref() == Some(&scope_of(state));
+                if let (Some(entry), Some(id), true) = (found, id, same) {
                     self.deleting_active = is_open(state, &entry);
                     self.hub.delete(
                         ctx,
