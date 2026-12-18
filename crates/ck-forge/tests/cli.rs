@@ -930,3 +930,144 @@ fn forge_has_no_command_that_writes_a_secret_into_the_settings_file() {
     let help = text(&forge(&["image", "--help"], dir.path()).stdout);
     assert!(!help.contains("build"), "{help}");
 }
+
+#[test]
+fn stick_check_passes_on_matching_image_and_fails_on_tampered_root() {
+    use std::fs::OpenOptions;
+    use std::io::{Read, Seek, SeekFrom, Write};
+
+    use ck_image::SECTOR_SIZE;
+
+    let dir = TempDir::new().expect("temp dir");
+    let base = support::make_image_with_config(&dir, "base.img");
+    // Rename the third GPT partition ("root") to "CKROOT" and rewrite the GPT checksums.
+    let mut f = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&base)
+        .expect("open base");
+    let mut entries = vec![0_u8; 128 * 128];
+    f.seek(SeekFrom::Start(2 * SECTOR_SIZE)).expect("seek");
+    f.read_exact(&mut entries).expect("read entries");
+    let entry = &mut entries[2 * 128..3 * 128];
+    entry[56..128].fill(0);
+    for (i, unit) in "CKROOT".encode_utf16().enumerate() {
+        entry[56 + i * 2..58 + i * 2].copy_from_slice(&unit.to_le_bytes());
+    }
+    let mut header = [0_u8; 92];
+    f.seek(SeekFrom::Start(SECTOR_SIZE)).expect("seek");
+    f.read_exact(&mut header).expect("read header");
+    header[88..92].copy_from_slice(&crc32fast::hash(&entries).to_le_bytes());
+    header[16..20].fill(0);
+    let crc = crc32fast::hash(&header);
+    header[16..20].copy_from_slice(&crc.to_le_bytes());
+    f.seek(SeekFrom::Start(SECTOR_SIZE)).expect("seek");
+    f.write_all(&header).expect("write header");
+    f.seek(SeekFrom::Start(2 * SECTOR_SIZE)).expect("seek");
+    f.write_all(&entries).expect("write entries");
+    drop(f);
+
+    let root_start =
+        u64::from_le_bytes(entries[2 * 128 + 32..2 * 128 + 40].try_into().expect("u64"))
+            * SECTOR_SIZE;
+    let stick = dir.path().join("stick.img");
+    std::fs::copy(&base, &stick).expect("copy");
+
+    let ok = forge(
+        &[
+            "stick",
+            "check",
+            "--image",
+            "base.img",
+            "--file",
+            "stick.img",
+            "--progress-file",
+            "progress.json",
+        ],
+        dir.path(),
+    );
+    assert!(ok.status.success(), "{}", text(&ok.stderr));
+    let out = text(&ok.stdout);
+    assert!(out.contains("EFI: ok"), "{out}");
+    assert!(out.contains("CKROOT: ok"), "{out}");
+    assert!(out.contains("Result: OK"), "{out}");
+    let progress = std::fs::read_to_string(dir.path().join("progress.json")).expect("progress");
+    assert!(progress.contains(r#""state":"done""#), "{progress}");
+
+    // Flip one byte in CKROOT on the stick.
+    let mut f = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&stick)
+        .expect("open stick");
+    f.seek(SeekFrom::Start(root_start + 17)).expect("seek");
+    let mut b = [0_u8; 1];
+    f.read_exact(&mut b).expect("read");
+    b[0] ^= 0x01;
+    f.seek(SeekFrom::Start(root_start + 17)).expect("seek");
+    f.write_all(&b).expect("write");
+    drop(f);
+
+    let bad = forge(
+        &[
+            "stick",
+            "check",
+            "--image",
+            "base.img",
+            "--file",
+            "stick.img",
+        ],
+        dir.path(),
+    );
+    assert!(!bad.status.success());
+    let out = text(&bad.stdout);
+    assert!(out.contains("CKROOT: MISMATCH"), "{out}");
+    assert!(out.contains("first difference at byte 17"), "{out}");
+    assert!(text(&bad.stderr).contains("does not match"));
+}
+
+#[test]
+fn a_stick_check_names_the_disk_the_admin_picked_and_reads_nothing_else() {
+    let dir = TempDir::new().expect("dir");
+    let image = dir.path().join("os.img");
+    std::fs::write(&image, b"x").expect("image");
+    let image = image.to_str().expect("utf-8 path");
+    // A token without a disk number is refused by the parser.
+    let no_disk = forge(
+        &[
+            "stick",
+            "check",
+            "--image",
+            image,
+            "--file",
+            "s.img",
+            "--confirmed",
+            "ab12",
+        ],
+        dir.path(),
+    );
+    assert!(!no_disk.status.success());
+    // No disk has this number, so it is not the one that was picked: it cannot be opened, or is refused once open, before any read.
+    let other = forge(
+        &[
+            "stick",
+            "check",
+            "--image",
+            image,
+            "--disk",
+            "4000000",
+            "--confirmed",
+            "ab12",
+        ],
+        dir.path(),
+    );
+    assert!(!other.status.success());
+    // Where disks cannot be listed at all, the check is refused for that reason instead.
+    let why = text(&other.stderr);
+    assert!(
+        why.contains("not the disk that was picked")
+            || why.contains("could not be listed")
+            || why.contains("opening"),
+        "{why}"
+    );
+}

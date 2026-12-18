@@ -3,6 +3,7 @@
 
 mod add_to_hub;
 mod apps_picker;
+mod check_stick;
 pub mod contest_pick;
 pub mod format;
 pub mod images;
@@ -23,6 +24,7 @@ pub struct Page {
     write: write::Screen,
     sticks: sticks::Screen,
     add: add_to_hub::Screen,
+    check: check_stick::Screen,
     /// The admin the old keys were listed for.
     pub(crate) email: Option<String>,
     /// The organization (slug) they were listed for.
@@ -38,6 +40,7 @@ impl Page {
         self.images.receive();
         self.sticks.receive();
         self.add.receive();
+        self.check.receive();
         self.write.receive(ctx);
         // A write changes the registry file, and what the Hub has.
         if self.write.writing() {
@@ -63,6 +66,7 @@ impl Page {
             || self.images.busy()
             || self.sticks.retiring_old()
             || self.add.adding()
+            || self.check.busy()
     }
 
     /// Passes a new base image to the shared state, and the shared state to the steps.
@@ -300,6 +304,11 @@ impl Page {
         self.add.forget();
     }
 
+    /// Refreshes the disk list when opening the "Check stick" page.
+    pub fn enter_check(&mut self, ctx: &Context) {
+        self.check.enter(ctx);
+    }
+
     /// The profile was saved: the image is asked again whether it can read it.
     pub fn profile_saved(&mut self, ctx: &Context) {
         self.write.profile_saved(ctx);
@@ -333,6 +342,11 @@ impl Page {
             return;
         }
         self.sticks.show(ui, self.locked());
+    }
+
+    /// The page that compares a stick against the original OS image, read-only.
+    pub fn show_check(&mut self, ui: &mut Ui, state: &AppState) {
+        self.check.show(ui, state.base_path(), self.locked());
     }
 }
 

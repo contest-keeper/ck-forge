@@ -176,7 +176,7 @@ pub fn signed_in(forge: &mut Forge, contest: &str) {
 #[ignore = "writes pictures; needs CK_SHOTS_DIR and a graphics adapter"]
 fn shots_of_the_pages() {
     use crate::app::{
-        ADD, EDIT, FILES, IMAGES, PROFILE, PROFILES, RETIRE, SETTINGS, STICKS, WRITE,
+        ADD, CHECK, EDIT, FILES, IMAGES, PROFILE, PROFILES, RETIRE, SETTINGS, STICKS, WRITE,
     };
     use crate::contest::Tab;
     let data = tempfile::tempdir().expect("folder");
@@ -200,6 +200,7 @@ fn shots_of_the_pages() {
         ("files", FILES),
         ("add", ADD),
         ("retire", RETIRE),
+        ("check", CHECK),
         ("settings", SETTINGS),
     ];
     for (name, tab) in [

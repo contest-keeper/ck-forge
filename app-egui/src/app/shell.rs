@@ -10,8 +10,8 @@ use eframe::egui::{
 };
 
 use super::{
-    ADD, EDIT, FILES, Forge, IMAGES, MAKE, PROFILE, PROFILES, RETIRE, SETTINGS, STEPS, STICKS,
-    WRITE,
+    ADD, CHECK, EDIT, FILES, Forge, IMAGES, MAKE, PROFILE, PROFILES, RETIRE, SETTINGS, STEPS,
+    STICKS, WRITE,
 };
 use crate::chrome;
 use crate::contest::{Ask, Tab};
@@ -242,6 +242,7 @@ impl Forge {
                         for (at, icon, text) in [
                             (ADD, Icon::Plus, "Add sticks to Hub\u{2026}"),
                             (RETIRE, Icon::Trash, "Retire old sticks\u{2026}"),
+                            (CHECK, Icon::Check, "Check stick\u{2026}"),
                         ] {
                             if nav_row(ui, t, &Lead::Icon(icon), text, None, self.step == at)
                                 .clicked()

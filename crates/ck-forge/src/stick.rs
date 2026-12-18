@@ -5,9 +5,14 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use ck_admin_core::{Error, check_one_stick};
+use ck_admin_core::{
+    CheckProgress, EfiCheck, Error, PartitionCheck, StickCheck, check_one_stick,
+    check_stick_verified,
+};
 use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
 use serde_json::json;
+
+use crate::hub::plain;
 
 pub(crate) fn stick_list() -> Result<String, Error> {
     let mut text = String::new();
@@ -531,21 +536,30 @@ pub(crate) fn report_slowest(file: Option<&Path>, state: &[(u64, u64)], total: u
 // person's own programs cannot change, which the window cannot make without elevation; upgrade
 // when the helper gets its own root-owned folder for progress files.
 pub(crate) fn report_progress(file: Option<&Path>, state: &serde_json::Value) {
+    let _ = publish_progress(file, state);
+}
+
+fn publish_progress(file: Option<&Path>, state: &serde_json::Value) -> io::Result<()> {
     let Some(path) = file else {
-        return;
+        return Ok(());
     };
     // Named for this process, so it is never a file that belongs to anyone else.
     let mut temporary = path.as_os_str().to_owned();
     temporary.push(format!(".{}.new", std::process::id()));
     let temporary = PathBuf::from(temporary);
-    let written = std::fs::OpenOptions::new()
+    // Created first: if it already exists it belongs to someone else and must not be removed below.
+    let mut out = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
-        .open(&temporary)
-        .and_then(|mut out| Write::write_all(&mut out, state.to_string().as_bytes()));
-    if written.is_err() || std::fs::rename(&temporary, path).is_err() {
+        .open(&temporary)?;
+    let written = Write::write_all(&mut out, state.to_string().as_bytes()).and_then(|()| {
+        drop(out); // Windows cannot rename an open file.
+        std::fs::rename(&temporary, path)
+    });
+    if written.is_err() {
         let _ = std::fs::remove_file(&temporary);
     }
+    written
 }
 
 #[cfg(test)]
@@ -574,6 +588,242 @@ mod confirmed_tests {
             format_write_failures(&failures, 2, "Wrote a.img to disk 2\n"),
             "1 of 2 sticks failed (disk 1: removed). The others are written and checked: Wrote a.img to disk 2"
         );
+    }
+}
+
+/// Checks a stick against `image` (strictly read-only) and, when `progress_file` is given, writes
+/// JSON progress and the final report there for the admin window.
+pub(crate) fn stick_check_reported(
+    image: &Path,
+    disk: Option<u32>,
+    file: Option<PathBuf>,
+    confirmed: Option<&str>,
+    progress_file: Option<&Path>,
+) -> Result<String, Error> {
+    let target = match (disk, file) {
+        // Never call `prepare_disk`: checking is strictly read-only and must not unmount or alter the stick.
+        (Some(number), None) => ck_writer::disk_path(number),
+        (None, Some(path)) => path,
+        _ => {
+            return Err(Error::io(
+                "checking the stick",
+                io::Error::new(io::ErrorKind::InvalidInput, "give either --disk or --file"),
+            ));
+        }
+    };
+    // Guards against a progress path that names an input: renaming the JSON onto it would replace the image.
+    if let Some(progress) = progress_file {
+        for input in [image, target.as_path()] {
+            if std::fs::canonicalize(progress).ok() == std::fs::canonicalize(input).ok()
+                && progress.exists()
+            {
+                return Err(Error::io(
+                    "checking the stick",
+                    io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "the progress file must not be the image or the stick",
+                    ),
+                ));
+            }
+        }
+    }
+    let bar = ProgressBar::hidden();
+    let style = ProgressStyle::with_template("{msg} {bar:28} {bytes}/{total_bytes} ({eta})")
+        .unwrap_or_else(|_| ProgressStyle::default_bar());
+    bar.set_style(style);
+    if progress_file.is_none() {
+        bar.set_draw_target(indicatif::ProgressDrawTarget::stderr());
+    }
+    let mut last_report = Instant::now();
+    let mut last_stage = None;
+    let on_progress = |progress: CheckProgress| {
+        bar.set_length(progress.total);
+        bar.set_position(progress.done);
+        bar.set_message(format!("checking {}", progress.stage.label()));
+        let stage_changed = last_stage != Some(progress.stage);
+        if stage_changed
+            || progress.done == progress.total
+            || last_report.elapsed() >= Duration::from_millis(500)
+        {
+            last_stage = Some(progress.stage);
+            last_report = Instant::now();
+            report_progress(
+                progress_file,
+                &json!({
+                    "state": "checking",
+                    "stage": progress.stage,
+                    "done": progress.done,
+                    "total": progress.total,
+                }),
+            );
+        }
+    };
+    // The disk is listed again while the device is already open, so the open handle is the one checked.
+    // Then the open handle itself is asked who it is and compared with the confirmed disk.
+    let verify = |file: &std::fs::File| match (disk, confirmed) {
+        (Some(number), Some(token)) => {
+            let listed = ensure_confirmed(number, token)?;
+            crate::handle::verify_open_disk(file, &listed)
+                .map_err(|detail| ck_writer::Error::Prepare { number, detail }.into())
+        }
+        _ => Ok(()),
+    };
+    let result = check_stick_verified(image, &target, verify, on_progress).map_err(admin_hint_io);
+    bar.finish_and_clear();
+    // Also after the read: a stick swapped out during it is not reported as checked.
+    let result = result.and_then(|report| match (disk, confirmed) {
+        (Some(number), Some(token)) => ensure_confirmed(number, token).map(|_| report),
+        _ => Ok(report),
+    });
+    let report = match result {
+        Ok(report) => report,
+        Err(error) => {
+            report_progress(
+                progress_file,
+                &json!({ "state": "error", "message": error.message() }),
+            );
+            return Err(error);
+        }
+    };
+    publish_progress(progress_file, &json!({ "state": "done", "report": report }))
+        .map_err(|e| Error::io("writing the check report", e))?;
+    let text = format_stick_check(&report);
+    if report.is_ok() {
+        Ok(text)
+    } else {
+        io::stdout()
+            .write_all(text.as_bytes())
+            .map_err(|e| Error::io("writing the output", e))?;
+        Err(Error::Files(
+            "The stick does not match the reference image.".to_owned(),
+        ))
+    }
+}
+
+/// Refuses to read a disk that is not the one the admin picked: another stick may have taken
+/// the number since the window listed the disks.
+fn ensure_confirmed(number: u32, token: &str) -> Result<ck_writer::Disk, Error> {
+    let same = ck_writer::list_disks()?
+        .into_iter()
+        .find(|d| d.number == number && d.identity_token() == token.to_ascii_lowercase());
+    if let Some(disk) = same {
+        return Ok(disk);
+    }
+    Err(ck_writer::Error::Prepare {
+        number,
+        detail: "This is not the disk that was picked. Please list the disks again.".to_owned(),
+    }
+    .into())
+}
+
+fn admin_hint_io(error: Error) -> Error {
+    if let Error::Io { source, .. } = &error
+        && source.kind() == io::ErrorKind::PermissionDenied
+        && source.raw_os_error() != Some(EPERM)
+    {
+        return Error::io(ADMIN_HINT, io::Error::from(io::ErrorKind::PermissionDenied));
+    }
+    error
+}
+
+fn format_stick_check(report: &StickCheck) -> String {
+    let mut text = String::new();
+    match &report.efi {
+        EfiCheck::Ok { files, ignored } => {
+            let _ = writeln!(text, "EFI: ok ({files} file(s))");
+            write_ignored(&mut text, ignored);
+        }
+        EfiCheck::Mismatch {
+            added,
+            missing,
+            modified,
+            ignored,
+        } => {
+            let _ = writeln!(text, "EFI: MISMATCH");
+            for path in added {
+                let _ = writeln!(text, "  added:    {}", plain(path));
+            }
+            for path in missing {
+                let _ = writeln!(text, "  missing:  {}", plain(path));
+            }
+            for path in modified {
+                let _ = writeln!(text, "  modified: {}", plain(path));
+            }
+            write_ignored(&mut text, ignored);
+        }
+        EfiCheck::Missing => {
+            let _ = writeln!(text, "EFI: MISSING");
+        }
+        EfiCheck::Duplicate { count } => {
+            let _ = writeln!(
+                text,
+                "EFI: MISMATCH ({count} EFI partitions found; expected 1)"
+            );
+        }
+        EfiCheck::Unreadable { reason } => {
+            let _ = writeln!(text, "EFI: UNREADABLE ({})", plain(reason));
+        }
+    }
+    format_partition(&mut text, "CKROOT", &report.root);
+    if let Some(verity) = &report.verity {
+        format_partition(&mut text, "CKVERITY", verity);
+    } else {
+        let _ = writeln!(text, "CKVERITY: not present in reference image (skipped)");
+    }
+    if report.is_ok() {
+        let _ = writeln!(text, "Result: OK (stick matches the reference image)");
+    }
+    text
+}
+
+fn write_ignored(text: &mut String, ignored: &[String]) {
+    for path in ignored {
+        let _ = writeln!(text, "  ignored Windows metadata: {}", plain(path));
+    }
+}
+
+fn format_partition(text: &mut String, name: &str, check: &PartitionCheck) {
+    match check {
+        PartitionCheck::Ok { bytes, sha256 } => {
+            let _ = writeln!(text, "{name}: ok ({bytes} bytes, sha256 {sha256})");
+        }
+        PartitionCheck::Mismatch {
+            bytes,
+            first_diff,
+            expected_sha256,
+            actual_sha256,
+        } => {
+            let _ = writeln!(
+                text,
+                "{name}: MISMATCH ({bytes} bytes, first difference at byte {first_diff})"
+            );
+            let _ = writeln!(text, "  expected sha256: {expected_sha256}");
+            let _ = writeln!(text, "  actual sha256:   {actual_sha256}");
+        }
+        PartitionCheck::SizeMismatch { expected, actual } => {
+            let _ = writeln!(
+                text,
+                "{name}: MISMATCH (expected {expected} bytes, found {actual} bytes)"
+            );
+        }
+        PartitionCheck::Missing => {
+            let _ = writeln!(text, "{name}: MISSING");
+        }
+        PartitionCheck::Duplicate { count } => {
+            let _ = writeln!(
+                text,
+                "{name}: MISMATCH ({count} partitions named {name}; expected 1)"
+            );
+        }
+        PartitionCheck::Unexpected => {
+            let _ = writeln!(
+                text,
+                "{name}: UNEXPECTED (present on stick, absent from reference image)"
+            );
+        }
+        PartitionCheck::Unreadable { reason } => {
+            let _ = writeln!(text, "{name}: UNREADABLE ({})", plain(reason));
+        }
     }
 }
 
@@ -626,5 +876,17 @@ mod progress_tests {
             std::fs::read_to_string(&path).expect("progress"),
             r#"{"state":"done"}"#
         );
+    }
+
+    #[test]
+    fn an_existing_file_with_the_temporary_name_is_not_removed() {
+        let folder = tempfile::tempdir().expect("folder");
+        let path = folder.path().join("progress.json");
+        let input = folder
+            .path()
+            .join(format!("progress.json.{}.new", std::process::id()));
+        std::fs::write(&input, "keep me").expect("input");
+        report_progress(Some(&path), &json!({ "state": "writing" }));
+        assert_eq!(std::fs::read_to_string(&input).expect("input"), "keep me");
     }
 }

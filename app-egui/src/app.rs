@@ -22,7 +22,7 @@ struct Step {
     hint: &'static str,
 }
 
-const STEPS: [Step; 11] = [
+const STEPS: [Step; 12] = [
     Step {
         title: "Contest and profile",
         hint: "Choose the contest and its settings",
@@ -60,6 +60,10 @@ const STEPS: [Step; 11] = [
         hint: "Old keys of rewritten sticks",
     },
     Step {
+        title: "Check stick",
+        hint: "Compare a stick against its image",
+    },
+    Step {
         title: "Profile",
         hint: "",
     },
@@ -80,9 +84,10 @@ pub const IMAGES: usize = 5;
 pub const FILES: usize = 6;
 pub const ADD: usize = 7;
 pub const RETIRE: usize = 8;
+pub const CHECK: usize = 9;
 /// The profile editor, with its tabs, and the settings; opened from other pages.
-pub const EDIT: usize = 9;
-pub const SETTINGS: usize = 10;
+pub const EDIT: usize = 10;
+pub const SETTINGS: usize = 11;
 
 pub struct Forge {
     pub state: AppState,
@@ -183,6 +188,9 @@ impl Forge {
         }
         if target == ADD && self.step != ADD {
             self.make.enter_add();
+        }
+        if target == CHECK && self.step != CHECK {
+            self.make.enter_check(ctx);
         }
         if target >= PROFILES {
             if self.step < PROFILES {
@@ -505,6 +513,7 @@ impl Forge {
                                 WRITE => self.make.show_write(ui, &mut self.state),
                                 FILES => self.files.show(ui, &self.state),
                                 RETIRE => self.make.show_retire(ui, &self.state),
+                                CHECK => self.make.show_check(ui, &self.state),
                                 SETTINGS => self.settings_page(ui, t),
                                 _ => self.make.show_add(ui, &self.state),
                             }
@@ -780,8 +789,8 @@ mod tests {
             ["Profiles", "Images", "Files"]
         );
         assert_eq!(
-            [titles[ADD], titles[RETIRE]],
-            ["Add sticks to Hub", "Retire old sticks"]
+            [titles[ADD], titles[RETIRE], titles[CHECK]],
+            ["Add sticks to Hub", "Retire old sticks", "Check stick"]
         );
     }
 }

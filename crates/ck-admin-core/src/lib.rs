@@ -17,6 +17,7 @@ mod language;
 mod profile;
 mod registry;
 mod stick;
+mod stick_check;
 mod stick_evidence;
 mod stick_files;
 pub mod vault;
@@ -73,6 +74,10 @@ pub use registry::{CredentialScope, Registry, RegistryEntry};
 pub use stick::local_now;
 #[cfg(feature = "legacy-token-builders")]
 pub use stick::make_stick_config;
+pub use stick_check::{
+    CheckProgress, CheckStage, EfiCheck, PartitionCheck, StickCheck, check_stick,
+    check_stick_readers, check_stick_verified,
+};
 pub use stick_evidence::{
     AlignedDisk, EvidenceFile, Recovery, StickEvidence, read_stick_evidence, read_stick_id,
     recover_stick_evidence, send_stick_evidence,

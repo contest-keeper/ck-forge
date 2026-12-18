@@ -55,7 +55,7 @@ fn hub_status() -> Result<String, Error> {
 /// Text the Hub sent, safe to print: control characters (a terminal reads them as commands, for
 /// example to rewrite earlier lines) and bidirectional controls (they reorder what the admin
 /// reads) become `?`.
-fn plain(text: &str) -> String {
+pub(crate) fn plain(text: &str) -> String {
     text.chars()
         .map(|c| {
             let bidi = matches!(
