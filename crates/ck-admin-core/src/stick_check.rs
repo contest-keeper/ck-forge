@@ -255,6 +255,15 @@ pub fn check_stick_readers<I: Read + Seek, S: Read + Seek>(
     });
     let efi = check_efi(image, image_efi, stick, &stick_parts)?;
 
+    // The bytes really compared in the root stage (also when a read fails midway) carry into the verity bar.
+    let root_done = std::cell::Cell::new(0_u64);
+    let mut progress = |p: CheckProgress| {
+        if p.stage == CheckStage::Root {
+            root_done.set(p.done);
+        }
+        progress(p);
+    };
+
     let root = check_partition(
         CheckStage::Root,
         ROOT_PARTITION,
@@ -275,15 +284,7 @@ pub fn check_stick_readers<I: Read + Seek, S: Read + Seek>(
             part,
             stick,
             &stick_parts,
-            // Only a root that was really read counts as checked; a skipped one must not inflate the bar.
-            if matches!(
-                root,
-                PartitionCheck::Ok { .. } | PartitionCheck::Mismatch { .. }
-            ) {
-                root_len
-            } else {
-                0
-            },
+            root_done.get(),
             total,
             &mut progress,
         )?),

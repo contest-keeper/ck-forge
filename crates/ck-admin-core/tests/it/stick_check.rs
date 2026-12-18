@@ -521,9 +521,19 @@ fn truncated_stick_reports_unreadable() {
         .expect("truncate");
     drop(f);
 
-    let report = check_stick(&base, &stick, |_| {}).expect("check");
+    let (mut root_done, mut verity_start) = (0, None);
+    let report = check_stick(&base, &stick, |p| match p.stage {
+        CheckStage::Root => root_done = p.done,
+        CheckStage::Verity => {
+            verity_start.get_or_insert(p.done);
+        }
+        CheckStage::Efi => {}
+    })
+    .expect("check");
     assert!(!report.is_ok());
     assert!(matches!(report.root, PartitionCheck::Unreadable { .. }));
+    // The verity bar starts at the bytes the root stage really compared, not at zero or the full root.
+    assert_eq!(verity_start.unwrap_or(root_done), root_done);
 }
 
 #[test]

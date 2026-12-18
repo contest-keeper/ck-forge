@@ -662,6 +662,13 @@ pub(crate) fn stick_check_reported(
     };
     let result = ck_admin_core::check_stick(image, &target, on_progress).map_err(admin_hint_io);
     bar.finish_and_clear();
+    // shortcut: the disk is listed again once the read is over, not held open by identity; a stick swapped in
+    // between the list and the open is caught only if it is still the swapped one here. Upgrade by
+    // reading the identity from the opened device handle.
+    let result = result.and_then(|report| match (disk, confirmed) {
+        (Some(number), Some(token)) => ensure_confirmed(number, token).map(|()| report),
+        _ => Ok(report),
+    });
     let report = match result {
         Ok(report) => report,
         Err(error) => {

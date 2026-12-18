@@ -71,25 +71,35 @@ impl Screen {
         self.refresh_disks(ctx);
     }
 
+    /// Forgets the selection and its result when the listed disk with the selected number is not the one that was picked
+    /// (replaced, or gone), so a result is never shown for another stick.
+    fn drop_result_of_a_changed_disk(&mut self) {
+        if let Some(Target::Disk(number)) = &self.target {
+            let same = self
+                .disks
+                .iter()
+                .find(|d| d.number == *number)
+                .is_some_and(|d| Some(d.identity_token()) == self.disk_token);
+            if !same {
+                self.target = None;
+                self.result = None;
+            }
+        }
+    }
+
     /// Drains any updates sent by background worker threads.
     pub fn receive(&mut self) {
         let Some(rx) = &self.events else {
             return;
         };
-        while let Ok(event) = rx.try_recv() {
+        let events: Vec<_> = rx.try_iter().collect();
+        for event in events {
             match event {
                 Event::Disks(Ok(disks)) => {
-                    if let Some(Target::Disk(number)) = &self.target {
-                        let same = disks
-                            .iter()
-                            .find(|d| d.number == *number)
-                            .is_some_and(|d| Some(d.identity_token()) == self.disk_token);
-                        if !same && !self.running {
-                            self.target = None;
-                            self.result = None;
-                        }
-                    }
                     self.disks = disks;
+                    if !self.running {
+                        self.drop_result_of_a_changed_disk();
+                    }
                     self.disks_loaded = true;
                     self.disks_error = None;
                 }
@@ -105,6 +115,7 @@ impl Screen {
                     self.running = false;
                     self.progress = None;
                     self.result = Some(outcome);
+                    self.drop_result_of_a_changed_disk();
                 }
             }
         }
