@@ -76,7 +76,7 @@ pub use stick::local_now;
 pub use stick::make_stick_config;
 pub use stick_check::{
     CheckProgress, CheckStage, EfiCheck, PartitionCheck, StickCheck, check_stick,
-    check_stick_readers,
+    check_stick_readers, check_stick_verified,
 };
 pub use stick_evidence::{
     AlignedDisk, EvidenceFile, Recovery, StickEvidence, read_stick_evidence, read_stick_id,

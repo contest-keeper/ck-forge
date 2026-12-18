@@ -5,7 +5,10 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use ck_admin_core::{CheckProgress, EfiCheck, Error, PartitionCheck, StickCheck, check_one_stick};
+use ck_admin_core::{
+    CheckProgress, EfiCheck, Error, PartitionCheck, StickCheck, check_one_stick,
+    check_stick_verified,
+};
 use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
 use serde_json::json;
 
@@ -599,12 +602,7 @@ pub(crate) fn stick_check_reported(
 ) -> Result<String, Error> {
     let target = match (disk, file) {
         // Never call `prepare_disk`: checking is strictly read-only and must not unmount or alter the stick.
-        (Some(number), None) => {
-            if let Some(token) = confirmed {
-                ensure_confirmed(number, token)?;
-            }
-            ck_writer::disk_path(number)
-        }
+        (Some(number), None) => ck_writer::disk_path(number),
         (None, Some(path)) => path,
         _ => {
             return Err(Error::io(
@@ -660,11 +658,14 @@ pub(crate) fn stick_check_reported(
             );
         }
     };
-    let result = ck_admin_core::check_stick(image, &target, on_progress).map_err(admin_hint_io);
+    // The disk is listed again while the device is already open, so the open handle is the one checked.
+    let verify = || match (disk, confirmed) {
+        (Some(number), Some(token)) => ensure_confirmed(number, token),
+        _ => Ok(()),
+    };
+    let result = check_stick_verified(image, &target, verify, on_progress).map_err(admin_hint_io);
     bar.finish_and_clear();
-    // shortcut: the disk is listed again once the read is over, not held open by identity; a stick swapped in
-    // between the list and the open is caught only if it is still the swapped one here. Upgrade by
-    // reading the identity from the opened device handle.
+    // Also after the read: a stick swapped out during it is not reported as checked.
     let result = result.and_then(|report| match (disk, confirmed) {
         (Some(number), Some(token)) => ensure_confirmed(number, token).map(|()| report),
         _ => Ok(report),

@@ -1047,7 +1047,7 @@ fn a_stick_check_names_the_disk_the_admin_picked_and_reads_nothing_else() {
         dir.path(),
     );
     assert!(!no_disk.status.success());
-    // No disk has this number, so it is not the one that was picked: refused before any read.
+    // No disk has this number, so it is not the one that was picked: it cannot be opened, or is refused once open, before any read.
     let other = forge(
         &[
             "stick",
@@ -1065,7 +1065,9 @@ fn a_stick_check_names_the_disk_the_admin_picked_and_reads_nothing_else() {
     // Where disks cannot be listed at all, the check is refused for that reason instead.
     let why = text(&other.stderr);
     assert!(
-        why.contains("not the disk that was picked") || why.contains("could not be listed"),
+        why.contains("not the disk that was picked")
+            || why.contains("could not be listed")
+            || why.contains("opening"),
         "{why}"
     );
 }
