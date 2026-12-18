@@ -1219,12 +1219,7 @@ pub fn upload_profile(
 
 /// Removes the profile `id` from the Hub. While contests start from it the Hub answers 409
 /// (`Error::ProfileInUse`) and keeps it, unless `force`, which also clears it from those contests.
-pub fn delete_profile(
-    hub: &str,
-    session: &HubSession,
-    id: &str,
-    force: bool,
-) -> Result<(), Error> {
+pub fn delete_profile(hub: &str, session: &HubSession, id: &str, force: bool) -> Result<(), Error> {
     check_profile_id(id)?;
     let base = checked_base(hub)?;
     let query = if force { "?force=true" } else { "" };
