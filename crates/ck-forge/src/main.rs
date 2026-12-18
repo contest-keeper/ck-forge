@@ -2,6 +2,7 @@
 //! done by `ck-admin-core`.
 
 mod cli;
+mod handle;
 mod hub;
 mod image;
 mod profile;

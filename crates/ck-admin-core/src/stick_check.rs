@@ -190,23 +190,23 @@ pub fn check_stick(
     stick: &Path,
     progress: impl FnMut(CheckProgress),
 ) -> Result<StickCheck, Error> {
-    check_stick_verified(image, stick, || Ok(()), progress)
+    check_stick_verified(image, stick, |_| Ok(()), progress)
 }
 
 /// Like [`check_stick`], and runs `verify` once the stick is open and before anything is read. The
-/// handle is held while `verify` runs, so a disk that is the one listed at that moment and was
+/// open stick is handed to `verify` and held while it runs, so a disk that is the one listed at that moment and was
 /// opened before it cannot have been replaced in between; a refusal from `verify` stops the check.
 pub fn check_stick_verified(
     image: &Path,
     stick: &Path,
-    verify: impl FnOnce() -> Result<(), Error>,
+    verify: impl FnOnce(&File) -> Result<(), Error>,
     progress: impl FnMut(CheckProgress),
 ) -> Result<StickCheck, Error> {
     let image_file =
         File::open(image).map_err(|e| Error::io(format!("opening {}", image.display()), e))?;
     let stick_file =
         File::open(stick).map_err(|e| Error::io(format!("opening {}", stick.display()), e))?;
-    verify()?;
+    verify(&stick_file)?;
     let mut image_disk = AlignedDisk::new(image_file);
     let mut stick_disk = AlignedDisk::new(stick_file);
     check_stick_readers(&mut image_disk, &mut stick_disk, progress)

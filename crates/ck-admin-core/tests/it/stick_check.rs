@@ -681,7 +681,7 @@ fn a_refused_verification_stops_the_check_and_runs_only_on_an_open_stick() {
     let base = make_image(&dir, "base.img");
     let stick = dir.path().join("stick.img");
     fs::copy(&base, &stick).expect("copy");
-    let refuse = || Err(ck_admin_core::Error::Files("swapped".to_owned()));
+    let refuse = |_: &File| Err(ck_admin_core::Error::Files("swapped".to_owned()));
     let err = check_stick_verified(&base, &stick, refuse, |_| {}).expect_err("refused");
     assert!(err.to_string().contains("swapped"), "{err}");
 
@@ -690,7 +690,7 @@ fn a_refused_verification_stops_the_check_and_runs_only_on_an_open_stick() {
     check_stick_verified(
         &base,
         &missing,
-        || {
+        |_| {
             ran = true;
             Ok(())
         },
@@ -698,5 +698,5 @@ fn a_refused_verification_stops_the_check_and_runs_only_on_an_open_stick() {
     )
     .expect_err("no stick");
     assert!(!ran, "verify must not run when the stick cannot be opened");
-    assert!(check_stick_verified(&base, &stick, || Ok(()), |_| {}).is_ok());
+    assert!(check_stick_verified(&base, &stick, |_| Ok(()), |_| {}).is_ok());
 }

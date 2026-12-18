@@ -659,15 +659,20 @@ pub(crate) fn stick_check_reported(
         }
     };
     // The disk is listed again while the device is already open, so the open handle is the one checked.
-    let verify = || match (disk, confirmed) {
-        (Some(number), Some(token)) => ensure_confirmed(number, token),
+    // Then the open handle itself is asked who it is and compared with the confirmed disk.
+    let verify = |file: &std::fs::File| match (disk, confirmed) {
+        (Some(number), Some(token)) => {
+            let listed = ensure_confirmed(number, token)?;
+            crate::handle::verify_open_disk(file, &listed)
+                .map_err(|detail| ck_writer::Error::Prepare { number, detail }.into())
+        }
         _ => Ok(()),
     };
     let result = check_stick_verified(image, &target, verify, on_progress).map_err(admin_hint_io);
     bar.finish_and_clear();
     // Also after the read: a stick swapped out during it is not reported as checked.
     let result = result.and_then(|report| match (disk, confirmed) {
-        (Some(number), Some(token)) => ensure_confirmed(number, token).map(|()| report),
+        (Some(number), Some(token)) => ensure_confirmed(number, token).map(|_| report),
         _ => Ok(report),
     });
     let report = match result {
@@ -697,12 +702,12 @@ pub(crate) fn stick_check_reported(
 
 /// Refuses to read a disk that is not the one the admin picked: another stick may have taken
 /// the number since the window listed the disks.
-fn ensure_confirmed(number: u32, token: &str) -> Result<(), Error> {
+fn ensure_confirmed(number: u32, token: &str) -> Result<ck_writer::Disk, Error> {
     let same = ck_writer::list_disks()?
-        .iter()
-        .any(|d| d.number == number && d.identity_token() == token.to_ascii_lowercase());
-    if same {
-        return Ok(());
+        .into_iter()
+        .find(|d| d.number == number && d.identity_token() == token.to_ascii_lowercase());
+    if let Some(disk) = same {
+        return Ok(disk);
     }
     Err(ck_writer::Error::Prepare {
         number,
