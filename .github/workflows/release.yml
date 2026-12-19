@@ -209,10 +209,11 @@ jobs:
   # job in the production environment, so the one approval of a release is asked here, after the builds.
   bundle:
     needs: [release-please, signer, windows, macos]
-    # With macOS switched on, a release is published with both systems or not at all.
+    # With macOS switched on, a release is published with both systems or not at all: a failed macos-build
+    # skips macos, so skipped counts only when macOS is off (the notes link the dmg).
     if: >-
       !cancelled() && needs.signer.result == 'success' && needs.windows.result == 'success' &&
-      (needs.macos.result == 'success' || needs.macos.result == 'skipped')
+      (needs.macos.result == 'success' || (needs.macos.result == 'skipped' && vars.CK_MACOS_CI != 'true'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: production
@@ -296,6 +297,7 @@ jobs:
       # publish-download.yml, done here because calling that workflow would ask for a second approval.
       # The signing-key step above is already signed in to production Azure as the same identity.
       # shortcut: copies publish-download.yml's production steps; use an infra composite action once there is one.
+      # This goes live before publish adds the GitHub assets and attestation; if publish fails, "Re-run failed jobs" reruns only publish, with no new approval.
       - name: Find the storage accounts
         run: |
           [[ "$VERSION" =~ ^[0-9A-Za-z._+-]{1,64}$ ]] || { echo "version must be 1 to 64 letters, digits and . _ + -" >&2; exit 1; }
