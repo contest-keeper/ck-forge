@@ -7,6 +7,12 @@ on:
 
 permissions: {}
 
+# A production release asks for one approval: only bundle names the production environment, which every
+# job that does would ask for again. So the builds take the public update key from here instead of
+# logging in to read it, and bundle checks it against the Key Vault before it signs anything.
+env:
+  PRODUCTION_PUBKEY: dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEJEQzcyOTE2MEI1RjI1MzkKUldRNUpWOExGaW5IdlVhcndNYld1QWpPYkVYbTc3enZzd0FweWhFUlh5TDdYcmtJajkyQUpyQmQK
+
 jobs:
   release-please:
     permissions:
@@ -18,47 +24,14 @@ jobs:
     secrets:
       token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
 
-  # Makes the update key when it is missing, before the two builds start, so they never both make one.
-  prepare:
-    needs: release-please
-    if: needs.release-please.outputs.release_created == 'true'
-    runs-on: ubuntu-latest
-    environment: production
-    permissions:
-      contents: read
-      id-token: write
-    # Two runs must not both make the key.
-    concurrency:
-      group: forge-production-update-key
-      cancel-in-progress: false
-    outputs:
-      version: ${{ steps.version.outputs.version }}
-      # The builds take the public key from here and never log in to Azure.
-      pubkey: ${{ steps.key.outputs.pubkey }}
-    steps:
-      - id: version
-        run: echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
-        env:
-          TAG: ${{ needs.release-please.outputs.tag_name }}
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ needs.release-please.outputs.tag_name }}
-      - id: key
-        uses: ./.github/actions/signing-key
-        with:
-          environment: production
-          client-id: ${{ vars.AZURE_CLIENT_ID_PRODUCTION }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-
   # The Windows installer (per-machine, so the elevated helper sits in a folder only administrators
   # can write) and the command line tool. Both get stable names: the download links under
   # /releases/latest/download/ never change.
   windows:
-    needs: [release-please, prepare]
+    needs: release-please
     if: needs.release-please.outputs.release_created == 'true'
     runs-on: windows-latest
-    environment: production
+    timeout-minutes: 30
     permissions:
       contents: read
     # Releases are the only builds that use the production Hub; everything else keeps the develop one.
@@ -73,17 +46,12 @@ jobs:
           rustup toolchain install 1.99.1-x86_64-pc-windows-gnu --profile minimal
           echo "RUSTUP_TOOLCHAIN=1.99.1-x86_64-pc-windows-gnu" >> "$GITHUB_ENV"
         shell: bash
+      # The develop build's cache (same branch, same key), so a release does not build from cold.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: |
-            .
-            app-egui
-      # A build without the public key looks for no updates and could never be updated.
-      - name: Check the update key
-        run: test -n "$PUBKEY" || { echo "::error::The prepare job returned no public key"; exit 1; }
-        shell: bash
-        env:
-          PUBKEY: ${{ needs.prepare.outputs.pubkey }}
+          shared-key: forge-windows
+          # One workspace only: see the windows job in develop.yml.
+          workspaces: app-egui -> ../target
       - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-about
@@ -112,7 +80,7 @@ jobs:
         shell: bash
         env:
           TAG: ${{ needs.release-please.outputs.tag_name }}
-          CK_UPDATE_PUBKEY: ${{ needs.prepare.outputs.pubkey }}
+          CK_UPDATE_PUBKEY: ${{ env.PRODUCTION_PUBKEY }}
           CK_UPDATE_FEED: https://github.com/contest-keeper/ck-forge/releases/latest/download/update.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -123,18 +91,15 @@ jobs:
   # The macOS download the website's button looks for (keeper-forge-macos-universal.dmg). Off until the
   # repository variable CK_MACOS_CI is `true`: on 2026-11-24 GitHub refused to start macOS runners for
   # this organization.
-  # Each architecture is built on its own runner, side by side, and macos puts the two together.
+  # Both architectures are built on one runner (macOS runners queue for minutes each), and macos puts
+  # the two together.
   macos-build:
-    needs: [release-please, prepare]
+    needs: release-please
     if: needs.release-please.outputs.release_created == 'true' && vars.CK_MACOS_CI == 'true'
     runs-on: macos-latest
-    environment: production
+    timeout-minutes: 45
     permissions:
       contents: read
-    strategy:
-      fail-fast: true
-      matrix:
-        target: [aarch64-apple-darwin, x86_64-apple-darwin]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -143,37 +108,36 @@ jobs:
         run: rustup toolchain install --profile minimal
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: forge-macos-release-${{ matrix.target }}
-          workspaces: |
-            .
-            app-egui
-      # A build without the public key looks for no updates and could never be updated.
-      - name: Check the update key
-        run: test -n "$PUBKEY" || { echo "::error::The prepare job returned no public key"; exit 1; }
-        shell: bash
+          shared-key: forge-macos-build
+          # One workspace only: see the windows job in develop.yml.
+          workspaces: app-egui -> ../target
+      - name: Build both architectures
+        run: |
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            CK_MAC_STEP="build:$target" tools/make-macos-dmg.sh "${TAG#v}"
+          done
         env:
-          PUBKEY: ${{ needs.prepare.outputs.pubkey }}
-      - name: Build one architecture
-        run: tools/make-macos-dmg.sh "${TAG#v}"
-        env:
-          CK_MAC_STEP: build:${{ matrix.target }}
           TAG: ${{ needs.release-please.outputs.tag_name }}
-          CK_UPDATE_PUBKEY: ${{ needs.prepare.outputs.pubkey }}
+          CK_UPDATE_PUBKEY: ${{ env.PRODUCTION_PUBKEY }}
           CK_UPDATE_FEED: https://github.com/contest-keeper/ck-forge/releases/latest/download/update.json
           CK_HUB_URL: https://hub.contestkeeper.com
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: macos-build-${{ matrix.target }}
+          name: macos-build
           path: |
-            target/${{ matrix.target }}/release/ck-forge
-            target/${{ matrix.target }}/release/ck-forge-egui
+            target/aarch64-apple-darwin/release/ck-forge
+            target/aarch64-apple-darwin/release/ck-forge-egui
+            target/x86_64-apple-darwin/release/ck-forge
+            target/x86_64-apple-darwin/release/ck-forge-egui
           if-no-files-found: error
 
+  # The Apple credentials must stay repository or organization secrets: this job has no environment, so
+  # production environment secrets would be empty here and the app would be signed ad hoc.
   macos:
-    needs: [release-please, prepare, macos-build]
+    needs: [release-please, macos-build]
     if: needs.release-please.outputs.release_created == 'true' && vars.CK_MACOS_CI == 'true'
     runs-on: macos-latest
-    environment: production
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -193,16 +157,10 @@ jobs:
           tool: cargo-about
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          pattern: macos-build-*
-          path: built
+          name: macos-build
+          path: target
       # The artifacts do not keep the executable bit.
-      - name: Put the two builds where the script expects them
-        run: |
-          for target in aarch64-apple-darwin x86_64-apple-darwin; do
-            mkdir -p "target/$target/release"
-            cp "built/macos-build-$target/"* "target/$target/release/"
-            chmod +x "target/$target/release/"*
-          done
+      - run: chmod +x target/*-apple-darwin/release/*
       - name: Put the two builds together
         run: |
           mkdir -p mac
@@ -247,18 +205,24 @@ jobs:
           if-no-files-found: error
 
   # Everything that is published, in one artifact, so the feed is complete before it is checksummed,
-  # attested and uploaded: nothing is edited afterwards. The only job that reads the update key.
+  # attested and uploaded: nothing is edited afterwards. The only job that reads the update key, the only
+  # job in the production environment, so the one approval of a release is asked here, after the builds.
   bundle:
-    needs: [release-please, prepare, signer, windows, macos]
+    needs: [release-please, signer, windows, macos]
     # With macOS switched on, a release is published with both systems or not at all.
     if: >-
       !cancelled() && needs.signer.result == 'success' && needs.windows.result == 'success' &&
       (needs.macos.result == 'success' || needs.macos.result == 'skipped')
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     environment: production
     permissions:
       contents: read
       id-token: write
+    # Two runs must not both make the key, nor upload to the production storage at the same time.
+    concurrency:
+      group: forge-production-update-key
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -288,6 +252,12 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
           private-key: 'true'
+      # The builds carry PRODUCTION_PUBKEY. Signing with a key that does not match it would publish an
+      # update that no installed copy accepts, so a mismatch stops the release here.
+      - name: Check that the builds carry the Key Vault's public key
+        run: test "$VAULT_PUBKEY" = "$PRODUCTION_PUBKEY" || { echo "::error::PRODUCTION_PUBKEY in release.yml is not the Key Vault's forge-update-pubkey"; exit 1; }
+        env:
+          VAULT_PUBKEY: ${{ steps.key.outputs.pubkey }}
       # The update signature covers the final bytes of the installer and of the disk image.
       - name: Sign the update and write the feed
         run: |
@@ -322,6 +292,38 @@ jobs:
           path: out/*
           if-no-files-found: error
           overwrite: true
+      # The production Hub links to these from its private storage. The same upload as ck-infra's
+      # publish-download.yml, done here because calling that workflow would ask for a second approval.
+      # The signing-key step above is already signed in to production Azure as the same identity.
+      # shortcut: copies publish-download.yml's production steps; use an infra composite action once there is one.
+      - name: Find the storage accounts
+        run: |
+          [[ "$VERSION" =~ ^[0-9A-Za-z._+-]{1,64}$ ]] || { echo "version must be 1 to 64 letters, digits and . _ + -" >&2; exit 1; }
+          find() {
+            az storage account list --resource-group rg-ckhub \
+              --query "[?tags.component=='$1'].name | [0]" -o tsv
+          }
+          downloads=$(find downloads)
+          site=$(find website)
+          test -n "$downloads" || { echo "No downloads storage account in rg-ckhub: deploy the Hub first" >&2; exit 1; }
+          test -n "$site" || { echo "No website storage account in rg-ckhub: deploy the website first" >&2; exit 1; }
+          echo "DOWNLOADS=$downloads" >> "$GITHUB_ENV"
+          echo "SITE=$site" >> "$GITHUB_ENV"
+        env:
+          VERSION: ${{ needs.release-please.outputs.tag_name }}
+      - name: Upload the files to private storage
+        run: |
+          az storage blob upload-batch --account-name "$DOWNLOADS" --auth-mode login \
+            --destination downloads --destination-path forge \
+            --source out --overwrite --only-show-errors
+      - name: Publish the version on the site
+        run: |
+          jq -n --arg version "${TAG#v}" '{version: $version}' > latest.json
+          az storage blob upload --account-name "$SITE" --auth-mode login \
+            --container-name "\$web" --name downloads/forge/latest.json --file latest.json \
+            --content-cache-control "no-cache" --overwrite --only-show-errors
+        env:
+          TAG: ${{ needs.release-please.outputs.tag_name }}
 
   publish:
     needs: [release-please, bundle]
@@ -359,17 +361,3 @@ jobs:
             echo "$body"
           } > notes.md
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
-
-  # The production Hub links to these from its private storage.
-  azure:
-    needs: [release-please, prepare, publish]
-    if: ${{ !cancelled() && needs.publish.result == 'success' }}
-    permissions:
-      contents: read
-      id-token: write
-    uses: contest-keeper/ck-infra/.github/workflows/publish-download.yml@c35ca93e6ab5f57293b09328f901dc2b6b910458 # main
-    with:
-      environment: production
-      artifact: forge-release
-      folder: forge
-      version: ${{ needs.prepare.outputs.version }}
