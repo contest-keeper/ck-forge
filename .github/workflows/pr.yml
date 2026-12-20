@@ -27,6 +27,7 @@ jobs:
     permissions:
       contents: read
     runs-on: windows-latest
+    timeout-minutes: 30
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
@@ -65,6 +66,7 @@ jobs:
     permissions:
       contents: read
     runs-on: windows-latest
+    timeout-minutes: 30
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
@@ -116,6 +118,7 @@ jobs:
     permissions:
       contents: read
     runs-on: windows-latest
+    timeout-minutes: 30
     # No CARGO_* variables here: the cache key hashes them, and the develop build that saves this cache sets none.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -145,10 +148,8 @@ jobs:
         if: steps.installer.outputs.build == 'true'
         with:
           shared-key: forge-windows
-          workspaces: |
-            .
-            app
-            app-egui
+          # The same as the develop build, so the key matches the cache it saves.
+          workspaces: app-egui -> ../target
       - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         if: steps.installer.outputs.build == 'true'
         with:
