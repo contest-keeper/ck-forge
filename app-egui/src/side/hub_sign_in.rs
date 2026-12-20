@@ -907,16 +907,16 @@ mod tests {
 
     #[test]
     fn the_screen_names_the_page_and_the_page_opens_with_the_code_in_it() {
-        let text = instructions("https://hub.dev.contestkeeper.com/code");
+        let text = instructions("https://hub-dev.contestkeeper.com/code");
         // Names the page to go to by hand when the browser does not open.
         assert!(
-            text.contains("hub.dev.contestkeeper.com/code yourself"),
+            text.contains("hub-dev.contestkeeper.com/code yourself"),
             "{text}"
         );
         assert!(text.contains("filled in"), "{text}");
         assert_eq!(
-            prefilled("https://hub.dev.contestkeeper.com/code", "K7QM-42XP"),
-            "https://hub.dev.contestkeeper.com/code?code=K7QM-42XP"
+            prefilled("https://hub-dev.contestkeeper.com/code", "K7QM-42XP"),
+            "https://hub-dev.contestkeeper.com/code?code=K7QM-42XP"
         );
     }
 

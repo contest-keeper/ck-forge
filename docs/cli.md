@@ -6,20 +6,24 @@ The short version is in the [README](../README.md#the-command-line).
 ck-forge image create --distro ubuntu-24.04 --out base.img --patch ck-os-patch.tar.gz
 ```
 
-The `--patch` file is the Keeper OS patch from the [ck-os releases](https://github.com/contest-keeper/ck-os/releases/latest); without it the image is a plain desktop, not a Keeper OS base image. `image create` is for an admin with no contest image: it downloads the official Ubuntu cloud image
+The `--patch` file is the Keeper OS patch from the [ck-os releases](https://github.com/contest-keeper/ck-os/releases/latest); without it the image is a plain desktop, not a Keeper OS base image. `image create` is for an organizer with no contest image. It downloads the official Ubuntu cloud image
 (checked against the hash in the catalog), boots it once in QEMU to install a desktop and the contest
 tools, and applies the Keeper OS patch (needs WSL). It takes 15 to 40 minutes, needs QEMU and 30 GB
 free, and writes `base.img.base.json` with what the image was made from. The window does the same in
-the image step ("No base image? Make one"). Use the result as the base image in the window.
+the Base image step ("build one"). Use the result as the base image in the window.
 
-The command line does not make sticks. Every stick is enrolled with the Hub when it first starts, so
-its settings file never holds a secret: make sticks in the window, signed in to the Hub, with a Keeper
-OS image that supports enrolment. The window writes a thin image: the settings of a stick sit in the
-EFI partition at the start of the image, so the image holds only that start (about 130 MB) and a
-manifest, `stick.img.thin.json`, that names the base image. `stick write` reads the start from the image
-and the rest from the base, and refuses to write when the base is not the image it was made from. Keep
-the base where it was. Several sticks are written at the same time, which takes about as long as the
-slowest one: give one image per stick (each has its own identity), in the order of the disks:
+The command line does not make sticks: make them in the window, signed in to the Hub, with a Keeper OS
+image that supports enrolment. Each stick enrols with the Hub the first time it starts, so its settings file
+never holds a secret.
+
+The window writes a *thin* image for each stick. A stick's settings sit on the `CKCONFIG` partition near the
+start of the disk, so the thin image holds only that start (about 150 MB, or about 700 MB for an image with
+room for documentation) plus a manifest, `stick.img.thin.json`, naming the base image. `stick write` reads
+the start from the thin image and the rest from the base, and refuses to write if the base has changed. Keep
+the base where it was.
+
+Several sticks can be written at once, which takes about as long as the slowest one. Give one image per
+stick (each has its own identity), in the same order as the disks:
 
 ```sh
 ck-forge stick write a.img b.img c.img --disk 3 --disk 4 --disk 5

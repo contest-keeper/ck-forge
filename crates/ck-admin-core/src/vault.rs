@@ -179,7 +179,7 @@ mod tests {
     fn each_hub_has_its_own_entry() {
         assert_ne!(
             account("https://hub.contestkeeper.com"),
-            account("https://hub.dev.contestkeeper.com")
+            account("https://hub-dev.contestkeeper.com")
         );
     }
 
