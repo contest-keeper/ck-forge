@@ -153,8 +153,10 @@ computer runs from. Making a base image and writing several sticks at once are i
 - Sticks record the screen and report logins and submissions: see
   [ck-os](https://github.com/contest-keeper/ck-os/blob/develop/README.md#security-and-privacy) before using them with contestants.
 - What Keeper Forge sends over the network: at start it reads the release feed on GitHub (`update.json`)
-  to offer new versions. It talks to a Keeper Hub only after you sign in to that Hub, to download images
-  and add sticks. It sends no usage statistics or crash reports.
+  to offer new versions. It talks to a Keeper Hub only after you sign in to that Hub. Signing in sends that
+  Hub the open profile's registry (`ck-registry.json`, including each stick's secret, without its
+  `enrolments` list) so the sticks are known there; after that, it downloads images and adds sticks when you
+  ask. It sends no usage statistics or crash reports.
 
 ## Code signing policy
 
@@ -163,7 +165,8 @@ for open-source projects. Until it accepts this project, releases are not code-s
 install in [Download](#download).
 
 - Only files built by this repository's release workflow from a release tag are signed. No file built on
-  a person's computer is signed.
+  a person's computer is signed, and neither are the `develop` previews: the develop workflow's own signing
+  step has no certificate set up and is to be removed when SignPath signing starts.
 - Committers and reviewers: the members of the
   [maintainers team](https://github.com/orgs/contest-keeper/teams/maintainers). Every change reaches
   `develop` through a pull request with the required checks passing.
