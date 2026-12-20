@@ -347,8 +347,11 @@ fn build_images(
 }
 
 /// Takes the Wi-Fi password the Network tab saved in the Hub for this profile, so the admin types it
-/// once. The Hub being unreachable means the stick gets no password.
-fn keep_wifi_password_in_hub(session: Option<&HubSession>, profile: &mut Profile) {
+/// once. A Hub that cannot be asked stops the write.
+fn keep_wifi_password_in_hub(
+    session: Option<&HubSession>,
+    profile: &mut Profile,
+) -> Result<(), String> {
     let found = match (
         session,
         profile.hub_id.as_deref(),
@@ -362,19 +365,40 @@ fn keep_wifi_password_in_hub(session: Option<&HubSession>, profile: &mut Profile
         }
         _ => Ok(None),
     };
-    take_hub_password(profile, found);
+    take_hub_password(profile, found)
 }
 
 /// Puts the Hub's answer in the profile snapshot the sticks are made from.
 fn take_hub_password(
     profile: &mut Profile,
     found: Result<Option<WifiPassword>, impl std::fmt::Display>,
-) {
+) -> Result<(), String> {
     match found {
-        Ok(password) => profile.set_wifi_password(password),
-        Err(e) => step(&format!(
-            "image: Wi-Fi password not synced with the Hub: {e}"
+        Ok(password) => {
+            profile.set_wifi_password(password);
+            Ok(())
+        }
+        // Writing on would make sticks for an open network that never connects.
+        Err(e) => Err(format!(
+            "The Wi-Fi password could not be read from the Hub: {e}"
         )),
+    }
+}
+
+/// A secured network without a password would be written as an open one, which never connects, and
+/// nobody would be told. The Hub may hold no password for it, or may not have been reached.
+fn check_wifi_password(profile: &Profile) -> Result<(), String> {
+    match &profile.settings.wifi {
+        Some(wifi)
+            if wifi.password.is_none()
+                && wifi.security != Some(ck_protocol::WifiSecurity::Open) =>
+        {
+            Err(format!(
+                "No Wi-Fi password is saved for \u{201c}{}\u{201d}. Sign in to the Hub, then on the Network tab select Change, enter the password and save the profile.",
+                wifi.ssid
+            ))
+        }
+        _ => Ok(()),
     }
 }
 
@@ -474,7 +498,8 @@ fn each_image(
                 }
                 StickDocs::default()
             };
-            keep_wifi_password_in_hub(session, &mut profile);
+            keep_wifi_password_in_hub(session, &mut profile)?;
+            check_wifi_password(&profile)?;
             snapshot = Some(Snapshot {
                 profile,
                 wallpaper,
@@ -814,7 +839,7 @@ fn progress_of(state: &HelperState) -> Option<Progress> {
 /// What the helper said, and on macOS what to do when the system refused it. The administrator
 /// password does not give access to a disk there: the program that asked also needs the permission
 /// "Full Disk Access", so the helper stops with "Operation not permitted" (os error 1).
-fn explain(why: String, macos: bool) -> String {
+pub(super) fn explain(why: String, macos: bool) -> String {
     if macos && (why.contains("Operation not permitted") || why.contains("(os error 1)")) {
         return format!(
             "{why}\n\nmacOS blocked the write to the stick, although the password was accepted. \
@@ -851,7 +876,7 @@ fn outcome(finished: Option<HelperState>, permission_given: bool) -> Result<Stri
 
 /// Puts a path in quotes for the argument string of `Start-Process`. The helper runs with
 /// administrator rights, so a path that could break out of its quotes is refused.
-fn quote(path: &Path) -> Result<String, String> {
+pub(super) fn quote(path: &Path) -> Result<String, String> {
     let text = path.display().to_string();
     if text.contains('"') || text.ends_with('\\') {
         return Err(format!("{text} cannot be used as a file name here."));
@@ -939,7 +964,7 @@ const HELPER: &str = if cfg!(windows) {
     "ck-forge"
 };
 
-fn forge_exe() -> Result<PathBuf, String> {
+pub(super) fn forge_exe() -> Result<PathBuf, String> {
     let here = std::env::current_exe().map_err(|e| e.to_string())?;
     helper_places(&here, cfg!(debug_assertions))
         .into_iter()
@@ -974,7 +999,7 @@ fn requirement(team: &str) -> Option<String> {
 /// A development build is unsigned and skips this. A program that cannot tell its own team (ad hoc
 /// signature) cannot compare, and the signature check alone remains.
 #[cfg(target_os = "macos")]
-fn check_helper(exe: &Path) -> Result<(), String> {
+pub(super) fn check_helper(exe: &Path) -> Result<(), String> {
     if cfg!(debug_assertions) {
         return Ok(());
     }
@@ -1015,7 +1040,7 @@ fn check_helper(exe: &Path) -> Result<(), String> {
 
 #[cfg(not(target_os = "macos"))]
 #[allow(clippy::unnecessary_wraps)]
-fn check_helper(_exe: &Path) -> Result<(), String> {
+pub(super) fn check_helper(_exe: &Path) -> Result<(), String> {
     Ok(())
 }
 
@@ -1038,7 +1063,10 @@ fn shell_line(exe: &Path, arguments: &[String]) -> String {
 /// system. The program and its arguments are never part of a script text that could be changed by
 /// a file name: they travel in environment variables or as separate arguments.
 #[cfg(windows)]
-fn start_elevated(exe: &Path, arguments: &[String]) -> Result<std::process::Child, String> {
+pub(super) fn start_elevated(
+    exe: &Path,
+    arguments: &[String],
+) -> Result<std::process::Child, String> {
     let mut powershell = ck_writer::powershell_command();
     powershell
         .args([
@@ -1059,7 +1087,10 @@ fn start_elevated(exe: &Path, arguments: &[String]) -> Result<std::process::Chil
 /// On macOS: the system's own password dialog, through `/usr/bin/osascript`. The command line is
 /// the script's argument, not part of the script, and every word of it is quoted for the shell.
 #[cfg(target_os = "macos")]
-fn start_elevated(exe: &Path, arguments: &[String]) -> Result<std::process::Child, String> {
+pub(super) fn start_elevated(
+    exe: &Path,
+    arguments: &[String],
+) -> Result<std::process::Child, String> {
     // Full path so a trojan `osascript` earlier on PATH cannot capture the admin prompt.
     Command::new("/usr/bin/osascript")
         .args([
@@ -1076,7 +1107,10 @@ fn start_elevated(exe: &Path, arguments: &[String]) -> Result<std::process::Chil
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn start_elevated(_exe: &Path, _arguments: &[String]) -> Result<std::process::Child, String> {
+pub(super) fn start_elevated(
+    _exe: &Path,
+    _arguments: &[String],
+) -> Result<std::process::Child, String> {
     Err("Writing sticks directly is not supported on this system.".to_owned())
 }
 
@@ -1385,21 +1419,35 @@ mod tests {
         take_hub_password(
             &mut profile,
             Ok::<_, String>(Some(WifiPassword::new(&saved))),
-        );
+        )
+        .expect("taken");
         let wifi = profile.settings.wifi.as_ref().expect("wifi");
         assert_eq!(
             wifi.password.as_ref().map(WifiPassword::expose),
             Some(saved.as_str())
         );
-        // The Hub not answering leaves what the snapshot has.
-        take_hub_password(&mut profile, Err("down"));
+        // The Hub not answering stops the write instead of making sticks for an open network.
         assert!(
-            profile
-                .settings
-                .wifi
-                .as_ref()
-                .is_some_and(|w| w.password.is_some())
+            take_hub_password(&mut profile, Err("down"))
+                .unwrap_err()
+                .contains("down")
         );
+    }
+
+    #[test]
+    fn a_secured_wifi_network_without_a_password_stops_the_write() {
+        let mut profile = Profile::template();
+        let mut wifi = ck_protocol::Wifi {
+            ssid: "venue".to_owned(),
+            password: None,
+            security: None,
+            hidden: false,
+        };
+        profile.settings.wifi = Some(wifi.clone());
+        assert!(check_wifi_password(&profile).unwrap_err().contains("venue"));
+        wifi.security = Some(ck_protocol::WifiSecurity::Open);
+        profile.settings.wifi = Some(wifi);
+        assert!(check_wifi_password(&profile).is_ok());
     }
 
     #[test]

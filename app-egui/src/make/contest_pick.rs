@@ -6,7 +6,7 @@ use eframe::egui::Ui;
 
 use crate::kit;
 use crate::state::WritePick;
-use crate::widgets::{self, Input};
+use crate::widgets::{self, Input, Tone};
 
 /// How wide a text box or list beside its label is.
 const FIELD: f32 = 220.0;
@@ -68,6 +68,11 @@ fn from_hub(ui: &mut Ui, choice: &mut ContestChoice, list: &[HubContest]) {
             widgets::select(ui, "write-contest", &mut chosen, &options).labelled_by(id);
         });
     });
+    if current.is_some()
+        && let Some(warning) = choice.window_warning(time::OffsetDateTime::now_utc())
+    {
+        widgets::note(ui, Tone::Warn, &warning);
+    }
     if chosen != NOT_CHOSEN && Some(chosen) != current {
         // Only the hash of the password is kept. When hashing fails the choice is not taken.
         match ContestChoice::from_hub(&list[chosen]) {

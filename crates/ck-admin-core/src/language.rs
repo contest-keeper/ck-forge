@@ -1,5 +1,5 @@
 //! The programming language of a contest. Its code is saved in the profile (`language`), and the
-//! language brings its own bookmarks: the online reference and the offline one on the stick.
+//! language brings its own bookmarks: the online reference.
 
 use ck_protocol::{Bookmark, Settings};
 
@@ -17,11 +17,9 @@ pub const LANGUAGES: [Language; 1] = [Language {
     code: "cpp",
     name: "C++",
     bookmarks: &[
+        // No offline bookmark: offline docs come as docs, and a ck-os older than ck-protocol #115
+        // refuses the whole settings file over a file:// bookmark.
         ("C++ reference", "https://en.cppreference.com"),
-        (
-            "C++ reference (offline)",
-            "file:///opt/ck-docs/cppreference/index.html",
-        ),
     ],
 }];
 
@@ -91,15 +89,16 @@ mod tests {
         let urls = |s: &Settings| -> Vec<String> {
             s.branding.bookmarks.iter().map(|b| b.url.clone()).collect()
         };
-        assert_eq!(urls(&settings).len(), 3);
+        assert_eq!(urls(&settings).len(), 2);
         assert!(settings.validate().is_empty(), "{:?}", settings.validate());
+        assert!(urls(&settings).iter().all(|u| !u.starts_with("file:")));
         // Choosing it again adds nothing twice.
         set_language(&mut settings, Some("cpp"));
-        assert_eq!(urls(&settings).len(), 3);
+        assert_eq!(urls(&settings).len(), 2);
         let tags: Vec<&str> = (settings.branding.bookmarks.iter())
             .map(|b| bookmark_tag(settings.language.as_deref(), &b.url))
             .collect();
-        assert_eq!(tags, ["Added", "C++", "C++"]);
+        assert_eq!(tags, ["Added", "C++"]);
         settings.branding.home_page = Some("https://en.cppreference.com".to_owned());
         set_language(&mut settings, None);
         assert_eq!(settings.language, None);

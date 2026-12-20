@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use base64::Engine;
-use ck_protocol::{EnrolmentCode, Settings, StickId};
+use ck_protocol::{EnrolmentCode, Settings, StickId, WifiPassword};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use time::OffsetDateTime;
@@ -1072,6 +1072,53 @@ pub fn fetch_profile(hub: &str, session: &HubSession, id: &str) -> Result<HubPro
     request_profile(hub, session, id, true)
 }
 
+#[derive(Deserialize)]
+struct WifiPasswordAnswer {
+    password: WifiPassword,
+}
+
+/// The Wi-Fi password the Hub keeps for profile `id`, or `None` when it keeps none.
+///
+/// # Errors
+/// [`Error::Hub`] when the Hub cannot hand it out (an older Hub without the route), or any error of
+/// the request.
+pub fn fetch_wifi_password(
+    hub: &str,
+    session: &HubSession,
+    id: &str,
+) -> Result<Option<WifiPassword>, Error> {
+    check_profile_id(id)?;
+    let base = checked_base(hub)?;
+    let mut answer = agent()
+        .get(session.org_url(base, &format!("/profiles/{id}/wifi-password"))?)
+        .header(AUTHORIZATION, session.authorization()?)
+        .call()
+        .map_err(|e| unreachable_hub(base, &e))?;
+    match answer.status().as_u16() {
+        // The route answers a missing password with an error in JSON; a Hub without the route
+        // answers an empty 404 or a 405, and must not end up as an open network on the stick.
+        404 | 405 => {
+            let text = answer.body_mut().read_to_string().unwrap_or_default();
+            if serde_json::from_str::<serde_json::Value>(&text)
+                .is_ok_and(|v| v.get("error").is_some())
+            {
+                Ok(None)
+            } else {
+                Err(Error::Hub(
+                    "This Hub cannot hand out the saved Wi-Fi password yet. Please try again after the Hub is updated.".to_owned(),
+                ))
+            }
+        }
+        _ => {
+            check_profile_status(&mut answer)?;
+            let found: WifiPasswordAnswer = answer.body_mut().read_json().map_err(|_| {
+                Error::Hub("The Hub returned an unreadable Wi-Fi password.".to_owned())
+            })?;
+            Ok(Some(found.password))
+        }
+    }
+}
+
 /// Without `with_wallpaper` the picture is not asked for and the answer has none, so such a profile
 /// must not be uploaded again.
 pub(crate) fn request_profile(
@@ -1170,12 +1217,14 @@ pub fn upload_profile(
     check_profile_status(&mut answer)
 }
 
-/// Removes the profile `id` from the Hub.
-pub fn delete_profile(hub: &str, session: &HubSession, id: &str) -> Result<(), Error> {
+/// Removes the profile `id` from the Hub. While contests start from it the Hub answers 409
+/// (`Error::ProfileInUse`) and keeps it, unless `force`, which also clears it from those contests.
+pub fn delete_profile(hub: &str, session: &HubSession, id: &str, force: bool) -> Result<(), Error> {
     check_profile_id(id)?;
     let base = checked_base(hub)?;
+    let query = if force { "?force=true" } else { "" };
     let mut answer = agent()
-        .delete(session.org_url(base, &format!("/profiles/{id}"))?)
+        .delete(session.org_url(base, &format!("/profiles/{id}{query}"))?)
         .header(AUTHORIZATION, session.authorization()?)
         .call()
         .map_err(|e| unreachable_hub(base, &e))?;
@@ -1220,7 +1269,21 @@ fn check_profile_status(answer: &mut ureq::http::Response<ureq::Body>) -> Result
         }
         403 => "This account is not an administrator.".to_owned(),
         404 => "The Hub has no such profile.".to_owned(),
+        405 => "This Hub is too old to delete profiles; nothing was deleted.".to_owned(),
         400 | 413 => format!("The Hub refused the profile: {text}"),
+        409 => {
+            let contests = serde_json::from_str::<serde_json::Value>(&text)
+                .ok()
+                .and_then(|v| {
+                    v["contests"].as_array().map(|all| {
+                        all.iter()
+                            .filter_map(|c| c.as_str().map(str::to_owned))
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .unwrap_or_default();
+            return Err(Error::ProfileInUse(contests));
+        }
         code => format!("The Hub responded with {code}."),
     }))
 }
@@ -1333,6 +1396,35 @@ mod tests {
     }
 
     #[test]
+    fn the_wifi_password_route_maps_each_answer() {
+        let session = HubSession::restore("token".to_owned(), "a@example.test".to_owned());
+        session.org.set("acme".to_owned()).unwrap();
+        let fetch =
+            |status, body| super::fetch_wifi_password(&stub_hub(status, body), &session, "p-1");
+        // Built at runtime so secret scanners do not flag a fixture as a hard-coded credential.
+        let saved = ["from", "the", "hub"].join(" ");
+        let body = serde_json::json!({ "password": saved }).to_string().leak();
+        let found = fetch("200 OK", body).unwrap();
+        assert_eq!(
+            found.as_ref().map(super::WifiPassword::expose),
+            Some(saved.as_str())
+        );
+        // None saved: the Hub says so in JSON.
+        assert!(
+            fetch("404 Not Found", r#"{"error":"none"}"#)
+                .unwrap()
+                .is_none()
+        );
+        // A Hub without the route must not end up as an open network on the stick.
+        assert!(fetch("404 Not Found", "").is_err());
+        assert!(fetch("405 Method Not Allowed", "").is_err());
+        assert!(fetch("401 Unauthorized", "{}").is_err());
+        assert!(fetch("403 Forbidden", "{}").is_err());
+        assert!(fetch("500 Internal Server Error", "{}").is_err());
+        assert!(fetch("200 OK", "{}").is_err());
+    }
+
+    #[test]
     fn a_saved_privacy_notice_is_used_and_a_default_never_is() {
         let body =
             r#"{"text":null,"defaults":{"en":"Default.","ro":"Implicit."},"max_chars":2000}"#;
@@ -1401,7 +1493,7 @@ mod tests {
             let sent = super::upload_profile(hub, &session, id, &profile)
                 .unwrap_err()
                 .to_string();
-            let removed = super::delete_profile(hub, &session, id)
+            let removed = super::delete_profile(hub, &session, id, false)
                 .unwrap_err()
                 .to_string();
             assert!(

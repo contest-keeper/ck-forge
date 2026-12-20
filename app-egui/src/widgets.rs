@@ -12,7 +12,7 @@ use eframe::egui::{
     text::LayoutJob, vec2,
 };
 
-use crate::theme::{Tokens, Weight, font, tokens};
+use crate::theme::{Tokens, Weight, font, space, tokens};
 
 // ---------------------------------------------------------------------------------------------
 // Text
@@ -254,7 +254,11 @@ pub enum Kind {
     Danger,
 }
 
-/// A button (`.btn`): `Btn::new("Save").primary().small().enabled(ready).show(ui)`.
+/// The narrowest a primary button is.
+pub const MIN_PRIMARY: f32 = 80.0;
+
+/// A button (`.btn`): `Btn::new("Save").primary().small().enabled(ready).show(ui)`. Every button is
+/// `control` high; `small` only narrows the padding.
 #[must_use = "call show"]
 pub struct Btn<'a> {
     text: &'a str,
@@ -301,38 +305,41 @@ impl<'a> Btn<'a> {
         self
     }
 
-    /// The width the button takes with its own label, for a row that must leave room for it.
-    pub fn natural_width(&self, ui: &Ui) -> f32 {
+    /// The label laid out, and the padding at each side of it.
+    fn label(&self, ui: &Ui) -> (Arc<egui::Galley>, f32) {
         let t = tokens(ui.ctx());
-        let size = if self.small { t.rem(0.85) } else { t.s.rem };
+        // One text size for every button; a small button only has less padding.
         let galley = ui.painter().layout_no_wrap(
             self.text.to_owned(),
-            font(Weight::Semibold, size),
+            font(Weight::Semibold, t.s.rem),
             Color32::PLACEHOLDER,
         );
-        let pad = if self.small { 12.0 } else { 18.0 };
-        galley.size().x + 2.0 * pad
+        let pad = if self.small { space::M } else { 18.0 };
+        (galley, pad)
+    }
+
+    /// The width the button takes with its own label, for a row that must leave room for it.
+    pub fn natural_width(&self, ui: &Ui) -> f32 {
+        let (galley, pad) = self.label(ui);
+        let width = galley.size().x + 2.0 * pad;
+        // Primary actions share one minimum width, so a short "Save" is not a stub beside "Next".
+        if self.kind == Kind::Primary {
+            width.max(MIN_PRIMARY)
+        } else {
+            width
+        }
     }
 
     pub fn show(self, ui: &mut Ui) -> Response {
         let t = tokens(ui.ctx());
         let enabled = self.enabled && ui.is_enabled();
-        let size = if self.small { t.rem(0.85) } else { t.s.rem };
-        let galley = ui.painter().layout_no_wrap(
-            self.text.to_owned(),
-            font(Weight::Semibold, size),
-            Color32::PLACEHOLDER,
-        );
-        let pad = if self.small { 12.0 } else { 18.0 };
-        let mut width = galley.size().x + 2.0 * pad;
-        if self.full_width {
-            width = ui.available_width();
-        }
-        let height = if self.small {
-            t.s.button_small
+        let width = if self.full_width {
+            ui.available_width()
         } else {
-            t.s.button
+            self.natural_width(ui)
         };
+        let (galley, pad) = self.label(ui);
+        let height = t.s.control;
         let sense = if enabled {
             Sense::click()
         } else {
@@ -693,7 +700,7 @@ impl<'a> Input<'a> {
             .font(font(weight, t.s.rem))
             .hint_text(RichText::new(self.placeholder.to_owned()).color(t.c.muted))
             .desired_width(width)
-            .min_size(vec2(width, t.s.input));
+            .min_size(vec2(width, t.s.control));
         if self.rows.is_none() {
             edit = edit.align(Align2::LEFT_CENTER);
         }
@@ -750,7 +757,7 @@ pub fn select<T: Copy + PartialEq>(
         .find(|(value, _)| value == chosen)
         .map_or("", |(_, label)| *label);
     ui.scope(|ui| {
-        ui.spacing_mut().interact_size.y = t.s.input;
+        ui.spacing_mut().interact_size.y = t.s.control;
         ui.spacing_mut().button_padding.x = 12.0;
         let widgets = &mut ui.visuals_mut().widgets;
         for state in [
@@ -1634,7 +1641,7 @@ mod tests {
     use egui_kittest::kittest::Queryable;
 
     use super::*;
-    use crate::theme::{Look, Mode, Theme};
+    use crate::theme::{Look, Mode, Theme, tokens_for};
 
     /// Every shared widget on one sheet, to compare with the style sheets and to show what there is.
     #[test]
@@ -1661,6 +1668,55 @@ mod tests {
         harness.key_press(egui::Key::Tab);
         harness.run_steps(3);
         assert!(harness.get_by_label("Disk 1").is_focused());
+    }
+
+    /// Buttons, icon buttons, fields and drop-downs in one row are one height, so they line up.
+    #[test]
+    fn the_controls_of_a_row_are_one_height() {
+        for theme in [Theme::Modern, Theme::Classic] {
+            let rects = std::cell::RefCell::new(Vec::new());
+            let mut text = String::new();
+            let mut chosen = 1;
+            let mut harness = egui_kittest::Harness::builder()
+                .with_accessibility_check(false)
+                .build_ui(|ui| {
+                    let mode = Mode::Light;
+                    crate::theme::apply(ui.ctx(), Look { theme, mode });
+                    let mut row = Vec::new();
+                    ui.horizontal(|ui| {
+                        row.push(Btn::new("Save").primary().show(ui).rect);
+                        row.push(Btn::new("Refresh").small().show(ui).rect);
+                        let plus = crate::kit::icon_button(ui, crate::kit::Icon::Plus, "New");
+                        row.push(plus.rect);
+                        let group = ui.horizontal(|ui| {
+                            crate::kit::icon_group(ui, &[(crate::kit::Icon::Plus, "Add", true)]);
+                        });
+                        row.push(group.response.rect);
+                        row.push(Input::new(&mut text).width(120.0).show(ui).rect);
+                        ui.allocate_ui(vec2(120.0, 40.0), |ui| {
+                            row.push(select(ui, "kind", &mut chosen, &[(1, "One")]).rect);
+                        });
+                    });
+                    *rects.borrow_mut() = row;
+                });
+            harness.run_steps(3);
+            let rects = rects.borrow().clone();
+            let height = tokens_for(Look {
+                theme,
+                mode: Mode::Light,
+            })
+            .s
+            .control;
+            for rect in &rects {
+                assert!((rect.height() - height).abs() < 0.5, "{theme:?}: {rect:?}");
+            }
+            let plus = rects[2];
+            assert!(
+                (plus.width() - plus.height()).abs() < 0.5,
+                "{theme:?}: {plus:?}"
+            );
+            assert!(rects[0].width() >= MIN_PRIMARY);
+        }
     }
 
     #[test]

@@ -10,8 +10,8 @@ use eframe::egui::{
 };
 
 use super::{
-    ADD, EDIT, FILES, Forge, IMAGES, MAKE, PROFILE, PROFILES, RETIRE, SETTINGS, STEPS, STICKS,
-    WRITE,
+    ADD, CHECK, EDIT, FILES, Forge, IMAGES, MAKE, PROFILE, PROFILES, RETIRE, SETTINGS, STEPS,
+    STICKS, WRITE,
 };
 use crate::chrome;
 use crate::contest::{Ask, Tab};
@@ -242,6 +242,7 @@ impl Forge {
                         for (at, icon, text) in [
                             (ADD, Icon::Plus, "Add sticks to Hub\u{2026}"),
                             (RETIRE, Icon::Trash, "Retire old sticks\u{2026}"),
+                            (CHECK, Icon::Check, "Check stick\u{2026}"),
                         ] {
                             if nav_row(ui, t, &Lead::Icon(icon), text, None, self.step == at)
                                 .clicked()
@@ -497,10 +498,13 @@ impl Forge {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.set_min_height(28.0);
-                ui.horizontal(|ui| {
-                    self.title_modern(ui, t);
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        self.tools(ui);
+                // The tools first, from the right; the title takes what is left and is cut short
+                // in a narrow window instead of running under them.
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    self.tools(ui);
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                        self.title_modern(ui, t);
                     });
                 });
             });
@@ -551,8 +555,14 @@ impl Forge {
             .map(|p| p.name.clone())
             .filter(|name| !name.trim().is_empty())
             .unwrap_or_else(|| "New profile".to_owned());
-        title(ui, &name);
-        if self.state.is_unsaved() || self.state.profile_path.is_none() {
+        let unsaved = self.state.is_unsaved() || self.state.profile_path.is_none();
+        // shortcut: room for the "Unsaved" pill is a fixed width; measure it if the pill text changes.
+        let pill_room = if unsaved { 72.0 } else { 0.0 };
+        ui.scope(|ui| {
+            ui.set_max_width((ui.available_width() - pill_room).max(0.0));
+            title(ui, &name);
+        });
+        if unsaved {
             widgets::pill(ui, widgets::Tone::Info, "Unsaved");
         }
     }
@@ -831,24 +841,33 @@ fn settings_row_with(
     Frame::new()
         .inner_margin(Margin::symmetric(12, 8))
         .show(ui, |ui| {
-            ui.set_min_height(if icon { 52.0 } else { 28.0 });
-            ui.horizontal(|ui| {
-                if icon {
-                    widgets::forge_icon(ui, 36.0);
-                }
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    widgets::strong(ui, title);
-                    if !sub.is_empty() {
-                        ui.label(
-                            egui::RichText::new(sub)
-                                .font(font(Weight::Regular, t.s.hint))
-                                .color(t.c.muted),
-                        );
+            ui.set_min_height(if icon { 52.0 } else { t.s.control });
+            widgets::row(
+                ui,
+                |ui| {
+                    // A title alone is centred on the control at the right, as in a form row.
+                    if !icon && sub.is_empty() {
+                        ui.add_space(((t.s.control - t.s.rem * 1.35) / 2.0).max(0.0));
                     }
-                });
-                ui.with_layout(Layout::right_to_left(Align::Center), control);
-            });
+                    ui.horizontal(|ui| {
+                        if icon {
+                            widgets::forge_icon(ui, 36.0);
+                        }
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            widgets::strong(ui, title);
+                            if !sub.is_empty() {
+                                ui.label(
+                                    egui::RichText::new(sub)
+                                        .font(font(Weight::Regular, t.s.hint))
+                                        .color(t.c.muted),
+                                );
+                            }
+                        });
+                    });
+                },
+                control,
+            );
         });
 }
 
@@ -964,7 +983,6 @@ impl Forge {
 /// A small text button for the title bar that asks the Hub again. Off when signed out.
 fn refresh_button(ui: &mut Ui, text: &str, tip: &str, signed: bool) -> bool {
     Btn::new(text)
-        .small()
         .enabled(signed)
         .show(ui)
         .on_hover_text(tip)

@@ -47,6 +47,14 @@ struct EnrolmentReservation {
     stick_id: StickId,
     contest: String,
     machine_number: u32,
+    /// Who the stick is for and which image file it went to, so the local file names every stick
+    /// written. Older reservations have none of these.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    team: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    site: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    image: String,
 }
 
 impl Registry {
@@ -81,6 +89,7 @@ impl Registry {
         path: &Path,
         stick_id: &StickId,
         contest: &str,
+        (team, site, image): (&str, &str, &str),
     ) -> Result<u32, Error> {
         let _lock = Lock::acquire(path)?;
         let mut registry = Self::load(path)?;
@@ -95,6 +104,9 @@ impl Registry {
             stick_id: stick_id.clone(),
             contest: contest.to_owned(),
             machine_number,
+            team: team.to_owned(),
+            site: site.to_owned(),
+            image: image.to_owned(),
         });
         registry.save(path)?;
         Ok(machine_number)
@@ -218,8 +230,10 @@ mod tests {
         let first = StickId::parse("first").expect("stick id");
         let second = StickId::parse("second").expect("stick id");
         let mut numbers = std::thread::scope(|scope| {
-            let a = scope.spawn(|| Registry::reserve_enrolment(&path, &first, "Contest"));
-            let b = scope.spawn(|| Registry::reserve_enrolment(&path, &second, "Contest"));
+            let a =
+                scope.spawn(|| Registry::reserve_enrolment(&path, &first, "Contest", ("", "", "")));
+            let b = scope
+                .spawn(|| Registry::reserve_enrolment(&path, &second, "Contest", ("", "", "")));
             [
                 a.join().expect("first thread").expect("first number"),
                 b.join().expect("second thread").expect("second number"),
@@ -234,11 +248,23 @@ mod tests {
             3
         );
         assert!(matches!(
-            Registry::reserve_enrolment(&path, &first, "Contest"),
+            Registry::reserve_enrolment(&path, &first, "Contest", ("", "", "")),
             Err(Error::DuplicateStick(_))
         ));
         let document = std::fs::read_to_string(&path).expect("registry JSON");
         assert!(!document.contains("token"));
         assert!(!document.contains("code"));
+    }
+
+    #[test]
+    fn a_reservation_names_the_team_site_and_image_of_its_stick() {
+        let folder = tempfile::tempdir().expect("temp folder");
+        let path = folder.path().join("registry.json");
+        let id = StickId::parse("written").expect("stick id");
+        Registry::reserve_enrolment(&path, &id, "Contest", ("Team A", "Lab 1", "a.img"))
+            .expect("reserve");
+        let document = std::fs::read_to_string(&path).expect("registry JSON");
+        assert!(document.contains("Team A") && document.contains("Lab 1"));
+        assert!(document.contains("a.img"));
     }
 }

@@ -17,6 +17,7 @@ mod language;
 mod profile;
 mod registry;
 mod stick;
+mod stick_check;
 mod stick_evidence;
 mod stick_files;
 pub mod vault;
@@ -60,8 +61,9 @@ pub use hub_profile::{
 pub use image::{Built, build_image, build_thin_image};
 pub use image::{
     EnrolmentBuild, ImageConfiguration, SignSettings, build_enrolment_image, check_one_stick,
-    configure_image, enrolment_config_sha256, image_configuration, requires_signed_settings,
-    show_image, stick_config_sha256, supports_enrolment,
+    configure_image, enrolment_config_sha256, image_configuration, image_refuses,
+    image_too_old_for, requires_signed_settings, show_image, stick_config_sha256,
+    supports_enrolment,
 };
 pub use language::{LANGUAGES, Language, bookmark_tag, language_name, set_language};
 pub use profile::{
@@ -72,6 +74,10 @@ pub use registry::{CredentialScope, Registry, RegistryEntry};
 pub use stick::local_now;
 #[cfg(feature = "legacy-token-builders")]
 pub use stick::make_stick_config;
+pub use stick_check::{
+    CheckProgress, CheckStage, EfiCheck, PartitionCheck, StickCheck, check_stick,
+    check_stick_readers, check_stick_verified,
+};
 pub use stick_evidence::{
     AlignedDisk, EvidenceFile, Recovery, StickEvidence, read_stick_evidence, read_stick_id,
     recover_stick_evidence, send_stick_evidence,

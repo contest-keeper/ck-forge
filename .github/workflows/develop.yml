@@ -71,6 +71,7 @@ jobs:
   windows:
     needs: prepare
     runs-on: windows-latest
+    timeout-minutes: 30
     environment: develop
     permissions:
       contents: read
@@ -84,9 +85,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: forge-windows
-          workspaces: |
-            .
-            app-egui
+          # Both builds share target/, and rust-cache prunes a target to the crates of the workspace it is
+          # listed under, so listing both made each save drop the other's crates (egui was rebuilt every run).
+          # shortcut: the few crates only the command line tool uses (clap) are rebuilt each run; fine while they build in seconds.
+          workspaces: app-egui -> ../target
       # A build without the public key looks for no updates and could never be updated.
       - name: Check the update key
         run: test -n "$PUBKEY" || { echo "::error::The prepare job returned no public key"; exit 1; }
@@ -164,54 +166,56 @@ jobs:
 
   # Off until the repository variable CK_MACOS_CI is `true`: GitHub refused to start macOS runners for
   # this organization on 2026-11-24.
-  # Each architecture is built on its own runner, side by side, and macos puts the two together.
+  # Both architectures are built on one runner: macOS runners queue for minutes each (up to 18), so one
+  # build job and one assemble job finish sooner than a job per architecture.
   macos-build:
     needs: prepare
     if: vars.CK_MACOS_CI == 'true'
     runs-on: macos-latest
+    timeout-minutes: 45
     environment: develop
     permissions:
       contents: read
-    strategy:
-      fail-fast: true
-      matrix:
-        target: [aarch64-apple-darwin, x86_64-apple-darwin]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Install the pinned toolchain
         run: rustup toolchain install --profile minimal
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: forge-macos-develop-${{ matrix.target }}
-          workspaces: |
-            .
-            app-egui
+          shared-key: forge-macos-build
+          # One workspace only: see the windows job.
+          workspaces: app-egui -> ../target
       # A build without the public key looks for no updates and could never be updated.
       - name: Check the update key
         run: test -n "$PUBKEY" || { echo "::error::The prepare job returned no public key"; exit 1; }
         shell: bash
         env:
           PUBKEY: ${{ needs.prepare.outputs.pubkey }}
-      - name: Build one architecture
-        run: tools/make-macos-dmg.sh "$VERSION"
+      - name: Build both architectures
+        run: |
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            CK_MAC_STEP="build:$target" tools/make-macos-dmg.sh "$VERSION"
+          done
         env:
-          CK_MAC_STEP: build:${{ matrix.target }}
           VERSION: ${{ needs.prepare.outputs.version }}
           CK_FORGE_DEVELOP: "1"
           CK_UPDATE_PUBKEY: ${{ needs.prepare.outputs.pubkey }}
           CK_UPDATE_FEED: https://github.com/contest-keeper/ck-forge/releases/download/dev/update.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: macos-build-${{ matrix.target }}
+          name: macos-build
           path: |
-            target/${{ matrix.target }}/release/ck-forge
-            target/${{ matrix.target }}/release/ck-forge-egui
+            target/aarch64-apple-darwin/release/ck-forge
+            target/aarch64-apple-darwin/release/ck-forge-egui
+            target/x86_64-apple-darwin/release/ck-forge
+            target/x86_64-apple-darwin/release/ck-forge-egui
           if-no-files-found: error
 
   macos:
     needs: [prepare, macos-build]
     if: vars.CK_MACOS_CI == 'true'
     runs-on: macos-latest
+    timeout-minutes: 30
     environment: develop
     permissions:
       contents: read
@@ -230,16 +234,10 @@ jobs:
           tool: cargo-about
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          pattern: macos-build-*
-          path: built
+          name: macos-build
+          path: target
       # The artifacts do not keep the executable bit.
-      - name: Put the two builds where the script expects them
-        run: |
-          for target in aarch64-apple-darwin x86_64-apple-darwin; do
-            mkdir -p "target/$target/release"
-            cp "built/macos-build-$target/"* "target/$target/release/"
-            chmod +x "target/$target/release/"*
-          done
+      - run: chmod +x target/*-apple-darwin/release/*
       - name: Put the two builds together
         run: |
           mkdir -p mac
@@ -390,7 +388,7 @@ jobs:
       contents: write
       id-token: write
       attestations: write
-    uses: contest-keeper/.github/.github/workflows/release-assets.yml@6e087c5b22990246442d5d36efa2358b93024de5 # develop
+    uses: contest-keeper/.github/.github/workflows/release-assets.yml@b271b751ca9a48b0c4593482ffa33f35c2356c59 # develop
     with:
       tag_name: dev
       artifact_name: forge-release
@@ -402,7 +400,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: contest-keeper/ck-infra/.github/workflows/publish-download.yml@8787d295a4ce6a2d671a5a1cbd51fdae2cef11c6 # develop
+    uses: contest-keeper/ck-infra/.github/workflows/publish-download.yml@44eedd5a5ae49e53b0516fecb014a0cbf6dd2efd # develop
     with:
       environment: develop
       artifact: forge-release

@@ -3,6 +3,7 @@
 
 mod add_to_hub;
 mod apps_picker;
+mod check_stick;
 pub mod contest_pick;
 pub mod format;
 pub mod images;
@@ -23,10 +24,13 @@ pub struct Page {
     write: write::Screen,
     sticks: sticks::Screen,
     add: add_to_hub::Screen,
+    check: check_stick::Screen,
     /// The admin the old keys were listed for.
     pub(crate) email: Option<String>,
     /// The organization (slug) they were listed for.
     org: Option<String>,
+    /// Whether the chosen base image file is still there.
+    base_found: bool,
 }
 
 impl Page {
@@ -36,6 +40,7 @@ impl Page {
         self.images.receive();
         self.sticks.receive();
         self.add.receive();
+        self.check.receive();
         self.write.receive(ctx);
         // A write changes the registry file, and what the Hub has.
         if self.write.writing() {
@@ -46,6 +51,10 @@ impl Page {
             self.sticks
                 .after_write(previous, retire, account.as_deref(), ctx);
         }
+        // The sidebar asks every frame; the file is looked at once a second.
+        self.base_found = state
+            .base_path()
+            .is_some_and(|base| images::base_exists(ctx, base));
         state.written |= self.write.written;
         state.busy = self.locked() || self.sticks.busy();
     }
@@ -57,6 +66,7 @@ impl Page {
             || self.images.busy()
             || self.sticks.retiring_old()
             || self.add.adding()
+            || self.check.busy()
     }
 
     /// Passes a new base image to the shared state, and the shared state to the steps.
@@ -130,8 +140,9 @@ impl Page {
     }
 
     /// Whether the base image is there and no download or import still changes it.
-    pub fn image_ready(&self, state: &AppState) -> bool {
-        state.base_path().is_some() && !self.images.busy()
+    pub fn image_ready(&self) -> bool {
+        // A deleted file is no base image, though the page still shows it as "File not found".
+        self.base_found && !self.images.busy()
     }
 
     /// Whether sticks are being written, which nothing of the steps may change.
@@ -210,11 +221,15 @@ impl Page {
         let base = state
             .base_path()
             .map_or_else(|| "None chosen".to_owned(), format::file_name);
-        let wifi = profile
-            .settings
-            .wifi
-            .as_ref()
-            .map_or_else(|| "None (wired)".to_owned(), |wifi| wifi.ssid.clone());
+        let wifi = profile.settings.wifi.as_ref().map_or_else(
+            || "None (wired)".to_owned(),
+            |wifi| match wifi.security {
+                Some(ck_protocol::WifiSecurity::Open) => {
+                    format!("{} (open, no password)", wifi.ssid)
+                }
+                _ => wifi.ssid.clone(),
+            },
+        );
         let sticks = self.write.chosen.len();
         let items = [
             ("Profile", profile.name.clone()),
@@ -272,6 +287,13 @@ impl Page {
         ]
     }
 
+    /// A new setup starts: the last write's banner and its "done" mark no longer describe it.
+    pub fn new_setup(&mut self, state: &mut AppState) {
+        self.write.success.clear();
+        self.write.written = false;
+        state.written = false;
+    }
+
     /// Clears transient state when leaving the Retire sticks page.
     pub fn leave_retire(&mut self) {
         self.sticks.leave();
@@ -280,6 +302,16 @@ impl Page {
     /// Makes the page "Add sticks to Hub" read the files and ask the Hub again.
     pub fn enter_add(&mut self) {
         self.add.forget();
+    }
+
+    /// Refreshes the disk list when opening the "Check stick" page.
+    pub fn enter_check(&mut self, ctx: &Context) {
+        self.check.enter(ctx);
+    }
+
+    /// The profile was saved: the image is asked again whether it can read it.
+    pub fn profile_saved(&mut self, ctx: &Context) {
+        self.write.profile_saved(ctx);
     }
 
     /// The page that adds written sticks to the Hub.
@@ -311,6 +343,11 @@ impl Page {
         }
         self.sticks.show(ui, self.locked());
     }
+
+    /// The page that compares a stick against the original OS image, read-only.
+    pub fn show_check(&mut self, ui: &mut Ui, state: &AppState) {
+        self.check.show(ui, state.base_path(), self.locked());
+    }
 }
 
 #[cfg(test)]
@@ -318,6 +355,21 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+
+    #[test]
+    fn a_new_setup_drops_the_banner_of_the_last_write() {
+        let mut page = Page::default();
+        let mut state = AppState::load(None);
+        page.write.success = "Written and read back on the stick in 5:14.".to_owned();
+        page.write.written = true;
+        page.poll(&Context::default(), &mut state);
+        assert!(state.written);
+        page.new_setup(&mut state);
+        page.poll(&Context::default(), &mut state);
+        assert!(!state.written);
+        assert!(page.notices(false).iter().all(|(_, text)| text.is_empty()));
+    }
+
     #[test]
     fn a_chosen_image_becomes_the_base_of_the_window_and_of_the_next_write() {
         let mut page = Page::default();

@@ -26,7 +26,7 @@ use sha2::{Digest, Sha256};
 pub use appstream::{CatalogApp, icons_dir, load as load_app_catalog, valid_package};
 pub use catalog::{App, Entry, apps, catalog, find};
 pub use detect::{
-    DetectedImage, detect_image, requires_signed_settings, supports_enrolment_schema,
+    DetectedImage, detect_image, image_version, requires_signed_settings, supports_enrolment_schema,
 };
 pub use download::sha256_file;
 pub use error::Error;

@@ -92,6 +92,7 @@ impl Files {
                 .map(|meta| meta.len())
                 .sum()
         });
+        let used = used + library.picked_bytes();
         let local = profile.files.len();
         let max_picks = MAX_DOC_PACKAGES.min(MAX_STICK_FILES.saturating_sub(local));
         let count = local + library.picked_count();

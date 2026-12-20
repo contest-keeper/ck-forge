@@ -9,7 +9,7 @@ use eframe::egui::{
     StrokeKind, Ui, WidgetInfo, pos2, vec2,
 };
 
-use crate::theme::{Tokens, Weight, font, tokens};
+use crate::theme::{Tokens, Weight, font, space, tokens};
 use crate::widgets;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -188,7 +188,7 @@ type Vec2 = egui::Vec2;
 /// A square button with only an icon, named for screen readers and in a tooltip.
 pub fn icon_button(ui: &mut Ui, icon: Icon, label: &str) -> Response {
     let t = tokens(ui.ctx());
-    let size = t.s.button_small;
+    let size = t.s.control;
     let (rect, response) = ui.allocate_exact_size(vec2(size, size), Sense::click());
     response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), label));
     let enabled = ui.is_enabled();
@@ -215,44 +215,43 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, label: &str) -> Response {
 pub fn icon_group(ui: &mut Ui, items: &[(Icon, &str, bool)]) -> Option<usize> {
     let t = tokens(ui.ctx());
     let mut clicked = None;
-    Frame::new()
-        .fill(t.c.panel)
-        .stroke(Stroke::new(1.0, t.c.line_strong))
-        .corner_radius(t.s.radius)
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            ui.horizontal(|ui| {
-                for (at, (icon, label, enabled)) in items.iter().enumerate() {
-                    let response = ui
-                        .add_enabled_ui(*enabled, |ui| icon_button(ui, *icon, label))
-                        .inner;
-                    if response.clicked() {
-                        clicked = Some(at);
-                    }
-                }
-            });
-        });
+    let shown = ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        for (at, (icon, label, enabled)) in items.iter().enumerate() {
+            let response = ui
+                .add_enabled_ui(*enabled, |ui| icon_button(ui, *icon, label))
+                .inner;
+            if response.clicked() {
+                clicked = Some(at);
+            }
+        }
+    });
+    // The border is drawn inside the buttons: a framed box would be taller than the controls beside it.
+    ui.painter().rect_stroke(
+        shown.response.rect,
+        t.s.radius,
+        Stroke::new(1.0, t.c.line_strong),
+        StrokeKind::Inside,
+    );
     clicked
 }
 
 /// A small heading above a group.
 pub fn section_label(ui: &mut Ui, text: &str) {
-    let t = tokens(ui.ctx());
-    ui.add_space(4.0);
-    ui.horizontal(|ui| {
-        ui.add_space(2.0);
-        ui.label(
-            egui::RichText::new(text)
-                .font(font(Weight::Semibold, t.s.hint))
-                .color(t.c.muted),
-        );
-    });
+    section_label_with(ui, text, |_| {});
 }
 
 /// `section_label` with a note at the right edge.
 pub fn section_label_note(ui: &mut Ui, text: &str, note: &str) {
+    section_label_with(ui, text, |ui| {
+        info_icon(ui, note);
+    });
+}
+
+/// The one heading style above a group, with `after` beside the text.
+pub fn section_label_with(ui: &mut Ui, text: &str, after: impl FnOnce(&mut Ui)) {
     let t = tokens(ui.ctx());
-    ui.add_space(4.0);
+    ui.add_space(space::XS);
     ui.horizontal(|ui| {
         ui.add_space(2.0);
         ui.label(
@@ -260,7 +259,7 @@ pub fn section_label_note(ui: &mut Ui, text: &str, note: &str) {
                 .font(font(Weight::Semibold, t.s.hint))
                 .color(t.c.muted),
         );
-        info_icon(ui, note);
+        after(ui);
     });
 }
 
@@ -440,18 +439,19 @@ impl<'a> ListRow<'a> {
         };
         let text_right = right.left - 8.0;
         let text_width = (text_right - left).max(40.0);
-        let title = ui.painter().layout(
-            self.title.to_owned(),
-            font(Weight::Semibold, t.s.rem),
-            title_ink,
-            text_width,
-        );
+        // One line each, cut with an ellipsis: a wrapped title would run over the line under it.
+        let one_line = |text: &str, font_id, color| {
+            let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font_id, color);
+            job.wrap.max_width = text_width;
+            job.wrap.max_rows = 1;
+            ui.painter().layout_job(job)
+        };
+        let title = one_line(self.title, font(Weight::Semibold, t.s.rem), title_ink);
         let sub = (!self.sub.is_empty()).then(|| {
-            ui.painter().layout(
-                self.sub.to_owned(),
+            one_line(
+                self.sub,
                 font(Weight::Regular, t.s.hint),
                 if enabled { t.c.muted } else { t.c.disabled },
-                text_width,
             )
         });
         let total =
@@ -495,6 +495,9 @@ pub fn row_line(ui: &mut Ui) {
     separator(ui);
 }
 
+/// The line height of a form row's label, as a factor of its size.
+const LABEL_LINE: f32 = 1.25;
+
 /// A form row: the label with a hint under it at the left, the control at the right.
 pub fn form_row<R>(
     ui: &mut Ui,
@@ -528,6 +531,20 @@ pub fn form_row_error<R>(
                     |ui| {
                         ui.set_width(left);
                         ui.spacing_mut().item_spacing.y = 1.0;
+                        // A label of one line is centred on the control; a longer one starts at its top.
+                        let lines = ui
+                            .painter()
+                            .layout(
+                                label.to_owned(),
+                                font(Weight::Semibold, t.s.rem),
+                                t.c.text,
+                                left,
+                            )
+                            .rows
+                            .len();
+                        if lines == 1 {
+                            ui.add_space((t.s.control - t.s.rem * LABEL_LINE).max(0.0) / 2.0);
+                        }
                         // The label is the first widget, so the control can name itself by it.
                         let shown = widgets::paragraph(
                             ui,
@@ -535,13 +552,13 @@ pub fn form_row_error<R>(
                             Weight::Semibold,
                             t.s.rem,
                             t.c.text,
-                            1.25,
+                            LABEL_LINE,
                         );
                         if !hint.is_empty() && error.is_none() {
                             // The hint is a tooltip on a small (i) after the label.
                             let spot = Rect::from_center_size(
-                                pos2(shown.rect.right() + 11.0, shown.rect.top() + 8.0),
-                                vec2(14.0, 14.0),
+                                pos2(shown.rect.right() + 12.0, shown.rect.center().y),
+                                vec2(16.0, 16.0),
                             );
                             ui.put(spot, |ui: &mut Ui| info_icon(ui, hint));
                         }
@@ -561,7 +578,7 @@ pub fn form_row_error<R>(
                 let label_id = label_box.inner;
                 // The control sits in a box as high as the label: without a fixed box a layout
                 // that centres or right-aligns takes all the height there is.
-                let height = label_box.response.rect.height().max(t.s.input);
+                let height = label_box.response.rect.height().max(t.s.control);
                 let room = Rect::from_min_size(
                     pos2(top.x + left + ui.spacing().item_spacing.x, top.y),
                     vec2(ui.available_width(), height),
@@ -639,12 +656,13 @@ pub fn segmented<T: Copy + PartialEq>(ui: &mut Ui, value: &mut T, options: &[(T,
                         ),
                         t.c.text,
                     );
-                    let size = vec2(galley.size().x + 24.0, t.s.button_small - 4.0);
+                    let size = vec2(galley.size().x + 24.0, t.s.control - 4.0);
                     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
                     response
                         .widget_info(|| WidgetInfo::selected(Role::RadioButton, true, on, *label));
                     if on {
-                        ui.painter().rect_filled(rect, t.s.radius - 1, t.c.panel);
+                        ui.painter()
+                            .rect_filled(rect, t.s.radius.saturating_sub(1), t.c.panel);
                     }
                     ui.painter()
                         .galley(rect.center() - galley.size() / 2.0, galley, t.c.text);
@@ -678,23 +696,7 @@ pub fn avatar(
     );
 }
 
-/// A small (i) that shows `text` as a tooltip.
+/// A small (i) that shows `text` as a tooltip, on hover and on keyboard focus.
 pub fn info_icon(ui: &mut Ui, text: &str) -> Response {
-    let t = tokens(ui.ctx());
-    let (rect, response) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
-    let ink = if response.hovered() {
-        t.c.accent
-    } else {
-        t.c.muted
-    };
-    ui.painter()
-        .circle_stroke(rect.center(), 6.0, Stroke::new(1.0, ink));
-    ui.painter().text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        "i",
-        font(Weight::Semibold, 9.0),
-        ink,
-    );
-    response.on_hover_text(text)
+    widgets::info(ui, text)
 }

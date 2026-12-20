@@ -38,6 +38,9 @@ pub enum Error {
     /// The Hub said 401: the saved sign-in is over, and the admin must sign in again.
     #[error("{0}")]
     SignedOut(String),
+    /// The Hub refused to delete a profile that contests still start from (409).
+    #[error("{} contest(s) start from this profile: {}.", .0.len(), .0.join(", "))]
+    ProfileInUse(Vec<String>),
     #[error("This organization has no such stick.")]
     NoSuchStick,
     #[error(

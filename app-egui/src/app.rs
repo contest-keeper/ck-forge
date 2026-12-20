@@ -22,7 +22,7 @@ struct Step {
     hint: &'static str,
 }
 
-const STEPS: [Step; 11] = [
+const STEPS: [Step; 12] = [
     Step {
         title: "Contest and profile",
         hint: "Choose the contest and its settings",
@@ -60,6 +60,10 @@ const STEPS: [Step; 11] = [
         hint: "Old keys of rewritten sticks",
     },
     Step {
+        title: "Check stick",
+        hint: "Compare a stick against its image",
+    },
+    Step {
         title: "Profile",
         hint: "",
     },
@@ -80,9 +84,10 @@ pub const IMAGES: usize = 5;
 pub const FILES: usize = 6;
 pub const ADD: usize = 7;
 pub const RETIRE: usize = 8;
+pub const CHECK: usize = 9;
 /// The profile editor, with its tabs, and the settings; opened from other pages.
-pub const EDIT: usize = 9;
-pub const SETTINGS: usize = 10;
+pub const EDIT: usize = 10;
+pub const SETTINGS: usize = 11;
 
 pub struct Forge {
     pub state: AppState,
@@ -160,7 +165,10 @@ impl Forge {
             || (self.step == EDIT && target != EDIT && self.state.has_edits());
         if saves {
             match self.state.save_profile() {
-                Ok(path) => self.contest.sync_hub(ctx, &mut self.state, path),
+                Ok(path) => {
+                    self.make.profile_saved(ctx);
+                    self.contest.sync_hub(ctx, &mut self.state, path);
+                }
                 Err(why) => {
                     self.leave_failure = why;
                     // Between the editing pages the move goes on, so the page that holds the
@@ -174,8 +182,15 @@ impl Forge {
         if self.step == RETIRE && target != RETIRE {
             self.make.leave_retire();
         }
+        // Back at the first step from outside the editor: the next stick's setup begins.
+        if target == PROFILE && self.step != PROFILE && self.step != EDIT {
+            self.make.new_setup(&mut self.state);
+        }
         if target == ADD && self.step != ADD {
             self.make.enter_add();
+        }
+        if target == CHECK && self.step != CHECK {
+            self.make.enter_check(ctx);
         }
         if target >= PROFILES {
             if self.step < PROFILES {
@@ -205,7 +220,7 @@ impl Forge {
                         .as_ref()
                         .is_some_and(|profile| profile.problems().is_empty())
             }
-            MAKE => self.make.image_ready(&self.state),
+            MAKE => self.make.image_ready(),
             STICKS => self.make.chosen_sticks() > 0,
             WRITE => self.state.written,
             _ => false,
@@ -498,6 +513,7 @@ impl Forge {
                                 WRITE => self.make.show_write(ui, &mut self.state),
                                 FILES => self.files.show(ui, &self.state),
                                 RETIRE => self.make.show_retire(ui, &self.state),
+                                CHECK => self.make.show_check(ui, &self.state),
                                 SETTINGS => self.settings_page(ui, t),
                                 _ => self.make.show_add(ui, &self.state),
                             }
@@ -743,9 +759,13 @@ mod tests {
         // The checks do not depend on the page that is open.
         forge.step = PROFILES;
         assert_eq!(done(&forge), [true, false, false, false]);
-        forge
-            .state
-            .set_base_path(Some(data.path().join("keeper.img")));
+        let image = data.path().join("keeper.img");
+        forge.state.set_base_path(Some(image.clone()));
+        // The file is not there: the step is not done, whatever the page shows.
+        forge.make.poll(&egui::Context::default(), &mut forge.state);
+        assert!(!forge.step_done(MAKE));
+        std::fs::write(&image, b"image").expect("image");
+        forge.make.poll(&egui::Context::default(), &mut forge.state);
         assert!(forge.step_done(MAKE));
         forge.state.written = true;
         assert!(forge.step_done(WRITE));
@@ -769,8 +789,8 @@ mod tests {
             ["Profiles", "Images", "Files"]
         );
         assert_eq!(
-            [titles[ADD], titles[RETIRE]],
-            ["Add sticks to Hub", "Retire old sticks"]
+            [titles[ADD], titles[RETIRE], titles[CHECK]],
+            ["Add sticks to Hub", "Retire old sticks", "Check stick"]
         );
     }
 }

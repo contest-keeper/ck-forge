@@ -21,6 +21,8 @@ const FIELD: f32 = f32::INFINITY;
 
 /// Text as it was typed, which is not always what the profile holds.
 #[derive(Default)]
+// Independent flags of the form, not states of one thing.
+#[allow(clippy::struct_excessive_bools)]
 pub struct Typed {
     /// What is typed beside the allowed sites and the bookmarks.
     pub(super) sites: ListInput,
@@ -34,6 +36,8 @@ pub struct Typed {
     password_saved: bool,
     /// A saved password was there when the profile came in: "Change" can be taken back.
     was_saved: bool,
+    /// The network has a password that this computer did not give out, so an empty field does not mean open.
+    password_missing: bool,
     show_password: bool,
     /// The answer about this PC's Wi-Fi, while it is awaited.
     host: Option<Receiver<Result<HostWifi, String>>>,
@@ -69,8 +73,14 @@ impl Typed {
         self.host.is_some()
     }
 
+    /// Whether the network needs a password that nobody has typed yet. Save waits for it: the stick could never join.
+    pub fn needs_wifi_password(&self) -> bool {
+        self.password_missing && !self.password_saved && self.wifi_password.is_empty()
+    }
+
     /// The saved password is for another network, or gone.
     fn forget_saved(&mut self) {
+        self.password_missing = false;
         self.password_saved = false;
         self.was_saved = false;
     }
@@ -92,6 +102,7 @@ impl Typed {
             wifi_password: String::new(),
             password_saved: has_saved_password(settings),
             was_saved: has_saved_password(settings),
+            password_missing: false,
             show_password: false,
             host: None,
             host_note: String::new(),
@@ -167,6 +178,7 @@ fn take_host_wifi(settings: &mut Settings, typed: &mut Typed, found: Result<Host
                 typed.forget_saved();
             }
             typed.ssid.clone_from(&wifi.ssid);
+            typed.password_missing = wifi.password.is_err();
             let password = match wifi.password {
                 Ok(Some(password)) => {
                     password.expose().clone_into(&mut typed.wifi_password);
@@ -281,6 +293,7 @@ fn sync_wifi_security(settings: &mut Settings, typed: &Typed) {
     };
     match (typed.password_saved, typed.wifi_password.is_empty()) {
         (true, _) => {}
+        (false, true) if typed.password_missing => wifi.security = None,
         (false, true) => wifi.security = Some(ck_protocol::WifiSecurity::Open),
         (false, false) => {
             if wifi.security == Some(ck_protocol::WifiSecurity::Open) {
@@ -320,7 +333,11 @@ fn wifi_password_ui(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
             });
         });
     } else {
-        let hint = "Leave empty if the network has no password";
+        let hint = if typed.needs_wifi_password() {
+            "This network has a password. Please enter it before you save"
+        } else {
+            "Leave empty if the network has no password"
+        };
         kit::form_row(ui, "Password", hint, |ui, id| {
             ui.add_enabled_ui(!waiting, |ui| {
                 ui.horizontal(|ui| {
@@ -373,6 +390,7 @@ fn apply_choice(settings: &mut Settings, typed: &mut Typed, network: &ck_macos_w
         typed.forget_saved();
     }
     typed.ssid.clone_from(&network.ssid);
+    typed.password_missing = network.security == ck_macos_wifi::Security::Personal;
     settings.wifi = Some(wifi_from_choice(network));
     // A pending "current network" answer would replace the chosen network when it arrives.
     typed.host = None;
@@ -566,7 +584,7 @@ fn language_select(ui: &mut Ui, settings: &mut Settings, note: &mut String) {
         .iter()
         .position(|language| Some(language.code) == settings.language.as_deref());
     let before = chosen;
-    ui.allocate_ui(vec2(170.0, tokens(ui.ctx()).s.input), |ui| {
+    ui.allocate_ui(vec2(170.0, tokens(ui.ctx()).s.control), |ui| {
         widgets::select(ui, "language", &mut chosen, &options);
     });
     if chosen != before {
@@ -635,7 +653,7 @@ fn is_home(home: Option<&str>, url: &str) -> bool {
 /// The house button: filled when the bookmark is the home page.
 fn house(ui: &mut Ui, on: bool) -> egui::Response {
     let t = tokens(ui.ctx());
-    let size = t.s.button_small;
+    let size = t.s.control;
     let (rect, response) = ui.allocate_exact_size(vec2(size, size), egui::Sense::click());
     let radius = if t.classic() { 0 } else { t.s.radius };
     let fill = if on {
@@ -818,19 +836,22 @@ fn name_for_readers(ui: &Ui, response: &egui::Response, name: &str) {
 
 /// A section heading with a line under it, and an action at the right edge of the heading line.
 pub(super) fn section_head(ui: &mut Ui, title: &str, desc: &str, action: impl FnOnce(&mut Ui)) {
-    ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        if desc.is_empty() {
-            widgets::subtitle(ui, title);
-        } else {
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 1.0;
-                widgets::subtitle(ui, title);
-                widgets::hint(ui, desc);
-            });
-        }
-        ui.with_layout(Layout::right_to_left(Align::Center), action);
-    });
+    // The same heading as the groups that have no action, so every section starts alike.
+    widgets::row(
+        ui,
+        |ui| {
+            // Rows as high as their text: the title and its line read as one block.
+            ui.spacing_mut().interact_size.y = 0.0;
+            kit::section_label(ui, title);
+            if !desc.is_empty() {
+                ui.horizontal(|ui| {
+                    ui.add_space(2.0);
+                    widgets::hint(ui, desc);
+                });
+            }
+        },
+        action,
+    );
 }
 
 /// The page "Network": Wi-Fi, the sites a stick may open, and the fallback. It fits one page.
@@ -999,7 +1020,7 @@ fn allowed_sites(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
             ui,
             &mut typed.sites,
             &spec,
-            own,
+            total,
             rows.len(),
             &visible,
             |ui, at| {
@@ -1571,7 +1592,22 @@ mod tests {
             !typed.has_wifi_password(),
             "A's password must not be sent for B"
         );
-        assert_eq!(settings.wifi.expect("taken").ssid, "B");
+        assert_eq!(settings.wifi.as_ref().expect("taken").ssid, "B");
+
+        // The password exists but was refused: the network must not become an open one, and Save waits.
+        sync_wifi_security(&mut settings, &typed);
+        assert_eq!(settings.wifi.as_ref().expect("taken").security, None);
+        assert!(typed.needs_wifi_password());
+        typed.wifi_password = "typed by hand".to_owned();
+        assert!(!typed.needs_wifi_password());
+
+        take_host_wifi(&mut settings, &mut typed, found("C", Ok(None)));
+        sync_wifi_security(&mut settings, &typed);
+        assert!(!typed.needs_wifi_password(), "C is really open");
+        assert_eq!(
+            settings.wifi.expect("taken").security,
+            Some(ck_protocol::WifiSecurity::Open)
+        );
     }
 
     #[test]
