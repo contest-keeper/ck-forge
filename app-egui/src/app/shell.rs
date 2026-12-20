@@ -15,6 +15,7 @@ use super::{
 };
 use crate::chrome;
 use crate::contest::{Ask, Tab};
+use crate::i18n::{self, LANGUAGES, tr, trf};
 use crate::kit::{self, Icon};
 use crate::theme::{Mode, Theme, Tokens, Weight, font};
 use crate::widgets::{self, Btn};
@@ -197,7 +198,7 @@ impl Forge {
                     .auto_shrink(false)
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 1.0;
-                        group_label(ui, t, "Make a stick", true);
+                        group_label(ui, t, tr("shell.make_stick"), true);
                         for (at, step) in STEPS.iter().enumerate().take(WRITE + 1) {
                             let download = self.make.download_progress().filter(|_| at == MAKE);
                             let lead = match download {
@@ -209,18 +210,19 @@ impl Forge {
                                 || (at == PROFILE
                                     && self.step == EDIT
                                     && self.edit_from == PROFILE);
-                            let mut row = nav_row(ui, t, &lead, step.title, None, on);
+                            let mut row = nav_row(ui, t, &lead, tr(step.title), None, on);
                             if let Some(fraction) = download {
-                                row = row.on_hover_text(format!(
-                                    "Downloading Keeper OS: {:.0}%",
-                                    fraction * 100.0
+                                let percent = format!("{:.0}", fraction * 100.0);
+                                row = row.on_hover_text(trf(
+                                    "shell.downloading",
+                                    &[("percent", &percent)],
                                 ));
                             }
                             if row.clicked() {
                                 self.go(at, ui.ctx());
                             }
                         }
-                        group_label(ui, t, "Library", false);
+                        group_label(ui, t, tr("shell.group_library"), false);
                         let counts = [self.contest.count(), None, self.files.count()];
                         let library = [
                             (PROFILES, Icon::Document),
@@ -232,19 +234,19 @@ impl Forge {
                                 || (at == PROFILES
                                     && self.step == EDIT
                                     && self.edit_from == PROFILES);
-                            if nav_row(ui, t, &Lead::Icon(icon), STEPS[at].title, count, on)
+                            if nav_row(ui, t, &Lead::Icon(icon), tr(STEPS[at].title), count, on)
                                 .clicked()
                             {
                                 self.go(at, ui.ctx());
                             }
                         }
-                        group_label(ui, t, "Other", false);
+                        group_label(ui, t, tr("shell.group_other"), false);
                         for (at, icon, text) in [
-                            (ADD, Icon::Plus, "Add sticks to Hub\u{2026}"),
-                            (RETIRE, Icon::Trash, "Retire old sticks\u{2026}"),
-                            (CHECK, Icon::Check, "Check stick\u{2026}"),
+                            (ADD, Icon::Plus, "shell.add_sticks_more"),
+                            (RETIRE, Icon::Trash, "shell.retire_more"),
+                            (CHECK, Icon::Check, "shell.check_more"),
                         ] {
-                            if nav_row(ui, t, &Lead::Icon(icon), text, None, self.step == at)
+                            if nav_row(ui, t, &Lead::Icon(icon), tr(text), None, self.step == at)
                                 .clicked()
                             {
                                 self.go(at, ui.ctx());
@@ -286,11 +288,16 @@ impl Forge {
                         );
                         ui.vertical(|ui| {
                             ui.spacing_mut().item_spacing.y = 0.0;
-                            widgets::strong(ui, "Update available");
-                            widgets::hint(ui, &format!("Version {version}"));
+                            widgets::strong(ui, tr("shell.update_available"));
+                            widgets::hint(ui, &trf("shell.version", &[("version", &version)]));
                         });
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if Btn::new("Update").primary().small().show(ui).clicked() {
+                            if Btn::new(tr("shell.update"))
+                                .primary()
+                                .small()
+                                .show(ui)
+                                .clicked()
+                            {
                                 self.update.reopen();
                             }
                         });
@@ -332,7 +339,7 @@ impl Forge {
                     ui,
                     t,
                     &Lead::Icon(Icon::Gear),
-                    "Settings",
+                    tr("app.step_settings"),
                     None,
                     self.step == SETTINGS,
                 )
@@ -345,7 +352,7 @@ impl Forge {
                         ui,
                         t,
                         &Lead::Icon(Icon::Gear),
-                        "Switch organization",
+                        tr("shell.switch_organization"),
                         None,
                         false,
                     )
@@ -354,12 +361,27 @@ impl Forge {
                     self.hub.switch_organization();
                 }
                 if account.signed_in {
-                    if nav_row(ui, t, &Lead::Icon(Icon::SignOut), "Sign out", None, false).clicked()
+                    if nav_row(
+                        ui,
+                        t,
+                        &Lead::Icon(Icon::SignOut),
+                        tr("shell.sign_out"),
+                        None,
+                        false,
+                    )
+                    .clicked()
                     {
                         ui.data_mut(|d| d.insert_temp(egui::Id::unique("sign-out-ask"), true));
                     }
-                } else if nav_row(ui, t, &Lead::Icon(Icon::SignOut), "Sign in", None, false)
-                    .clicked()
+                } else if nav_row(
+                    ui,
+                    t,
+                    &Lead::Icon(Icon::SignOut),
+                    tr("shell.sign_in"),
+                    None,
+                    false,
+                )
+                .clicked()
                 {
                     self.hub.begin_sign_in(ui.ctx(), &self.state);
                 }
@@ -371,7 +393,8 @@ impl Forge {
             let (rect, response) =
                 ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click());
             response.widget_info(|| {
-                WidgetInfo::labeled(Role::Button, true, format!("Account: {}", account.title))
+                let name = trf("shell.account", &[("name", &account.title)]);
+                WidgetInfo::labeled(Role::Button, true, name)
             });
             kit::avatar(
                 ui.painter(),
@@ -417,7 +440,7 @@ impl Forge {
             let line = if account.signed_in {
                 (account.organization.clone()).unwrap_or_else(|| "Keeper Hub".to_owned())
             } else {
-                "Not signed in".to_owned()
+                tr("shell.not_signed_in").to_owned()
             };
             let mut job = egui::text::LayoutJob::simple_singleline(
                 line,
@@ -469,9 +492,9 @@ impl Forge {
             ctx,
             "sign-out",
             400.0,
-            "Sign out of the Hub?",
-            "You can sign in again any time.",
-            "Sign out",
+            tr("shell.sign_out_title"),
+            tr("shell.sign_out_body"),
+            tr("shell.sign_out"),
         );
         match choice {
             Some(true) => {
@@ -521,27 +544,28 @@ impl Forge {
             );
         };
         if matches!(self.step, MAKE | IMAGES) && self.make.is_building() {
-            if kit::icon_button(ui, Icon::Back, "Back to the images").clicked() {
+            if kit::icon_button(ui, Icon::Back, tr("shell.back_to_images")).clicked() {
                 self.make.open_build();
             }
-            title(ui, &format!("{} \u{b7} Build here", STEPS[self.step].title));
+            let step = tr(STEPS[self.step].title);
+            title(ui, &trf("shell.build_here", &[("step", &step)]));
             return;
         }
         if self.step == SETTINGS && self.settings_advanced {
-            if kit::icon_button(ui, Icon::Back, "Back to the settings").clicked() {
+            if kit::icon_button(ui, Icon::Back, tr("shell.back_to_settings")).clicked() {
                 self.settings_advanced = false;
             }
-            title(ui, "Settings \u{b7} Advanced");
+            title(ui, tr("shell.settings_advanced"));
             return;
         }
         if self.step != EDIT {
-            title(ui, STEPS[self.step].title);
+            title(ui, tr(STEPS[self.step].title));
             return;
         }
-        if kit::icon_button(ui, Icon::Back, "Back").clicked() {
+        if kit::icon_button(ui, Icon::Back, tr("common.back")).clicked() {
             self.go(self.edit_from, ui.ctx());
         }
-        let from = STEPS[self.edit_from].title;
+        let from = tr(STEPS[self.edit_from].title);
         ui.label(
             egui::RichText::new(from)
                 .font(font(Weight::Regular, t.s.rem))
@@ -554,7 +578,7 @@ impl Forge {
             .as_ref()
             .map(|p| p.name.clone())
             .filter(|name| !name.trim().is_empty())
-            .unwrap_or_else(|| "New profile".to_owned());
+            .unwrap_or_else(|| tr("shell.new_profile").to_owned());
         let unsaved = self.state.is_unsaved() || self.state.profile_path.is_none();
         // shortcut: room for the "Unsaved" pill is a fixed width; measure it if the pill text changes.
         let pill_room = if unsaved { 72.0 } else { 0.0 };
@@ -563,7 +587,7 @@ impl Forge {
             title(ui, &name);
         });
         if unsaved {
-            widgets::pill(ui, widgets::Tone::Info, "Unsaved");
+            widgets::pill(ui, widgets::Tone::Info, tr("shell.unsaved"));
         }
     }
 
@@ -572,14 +596,19 @@ impl Forge {
         let ctx = ui.ctx().clone();
         match self.step {
             PROFILE | PROFILES => {
-                if self.step == PROFILES && Btn::new("Make a stick").primary().show(ui).clicked() {
+                if self.step == PROFILES
+                    && Btn::new(tr("shell.make_stick"))
+                        .primary()
+                        .show(ui)
+                        .clicked()
+                {
                     self.go(MAKE, &ctx);
                 }
                 let signed = self.state.hub_email.is_some();
-                if kit::icon_group(ui, &[(Icon::Plus, "New profile", true)]) == Some(0) {
+                if kit::icon_group(ui, &[(Icon::Plus, tr("shell.new_profile"), true)]) == Some(0) {
                     self.new_profile(&ctx);
                 }
-                if refresh_button(ui, "Refresh", "Refresh from the Hub", signed) {
+                if refresh_button(ui, tr("shell.refresh"), tr("shell.refresh_tip"), signed) {
                     self.contest.refresh_hub(&ctx);
                 }
             }
@@ -588,21 +617,21 @@ impl Forge {
             MAKE | IMAGES => {
                 let signed = self.state.hub_email.is_some();
                 let items = [
-                    (Icon::Plus, "Build one here", true),
-                    (Icon::Folder, "Use an image file from this computer", true),
+                    (Icon::Plus, tr("shell.build_one_here"), true),
+                    (Icon::Folder, tr("shell.use_image_file"), true),
                 ];
                 match kit::icon_group(ui, &items) {
                     Some(0) => self.make.open_build(),
                     Some(1) => self.make.pick_image_file(&ctx),
                     _ => {}
                 }
-                if refresh_button(ui, "Check the Hub", "Check the Hub for images", signed) {
+                if refresh_button(ui, tr("shell.check_hub"), tr("shell.check_hub_tip"), signed) {
                     self.make.refresh_images(&ctx);
                 }
             }
             FILES => {
                 let signed = self.state.hub_email.is_some();
-                if Btn::new("Add from this computer\u{2026}")
+                if Btn::new(tr("shell.add_from_computer"))
                     .primary()
                     .enabled(signed)
                     .show(ui)
@@ -610,7 +639,7 @@ impl Forge {
                 {
                     self.files.add_from_computer();
                 }
-                if refresh_button(ui, "Refresh", "Refresh from the Hub", signed) {
+                if refresh_button(ui, tr("shell.refresh"), tr("shell.refresh_tip"), signed) {
                     self.files.refresh(&ctx);
                 }
             }
@@ -636,7 +665,7 @@ impl Forge {
                     }
                     ui.horizontal(|ui| {
                         let editing = self.step == EDIT;
-                        if self.step > PROFILE && Btn::new("Back").show(ui).clicked() {
+                        if self.step > PROFILE && Btn::new(tr("common.back")).show(ui).clicked() {
                             // Editing steps through the sub-steps; the first one leaves the editor.
                             if editing && let Some(prev) = self.tab.prev() {
                                 self.tab = prev;
@@ -653,7 +682,7 @@ impl Forge {
                             match self.step {
                                 STICKS => {
                                     let enabled = self.make.can_ask_erase(&self.state);
-                                    if Btn::new("Erase and write\u{2026}")
+                                    if Btn::new(tr("shell.erase_and_write"))
                                         .primary()
                                         .enabled(enabled)
                                         .show(ui)
@@ -666,7 +695,11 @@ impl Forge {
                                 EDIT => {
                                     let ready = self.state.profile.is_some();
                                     let last = self.tab.next().is_none();
-                                    let label = if last { "Save" } else { "Next" };
+                                    let label = if last {
+                                        tr("common.save")
+                                    } else {
+                                        tr("common.next")
+                                    };
                                     if Btn::new(label).primary().enabled(ready).show(ui).clicked() {
                                         if let Some(next) = self.tab.next() {
                                             self.tab = next;
@@ -677,7 +710,7 @@ impl Forge {
                                 }
                                 _ => {
                                     let ready = self.state.profile.is_some();
-                                    if Btn::new("Continue")
+                                    if Btn::new(tr("common.continue"))
                                         .primary()
                                         .enabled(ready)
                                         .show(ui)
@@ -705,47 +738,56 @@ impl Forge {
             self.settings_advanced_page(ui);
             return;
         }
-        kit::section_label(ui, "Hub account");
+        kit::section_label(ui, tr("shell.hub_account"));
         let account = self.hub.account();
         kit::group(ui, |ui| {
             if let (true, Some((_, name))) = (account.signed_in, self.state.hub_org.clone()) {
-                settings_row(ui, t, "Organization", &name, |ui| {
-                    if account.can_switch && Btn::new("Switch").small().show(ui).clicked() {
+                settings_row(ui, t, tr("shell.organization"), &name, |ui| {
+                    if account.can_switch && Btn::new(tr("shell.switch")).small().show(ui).clicked()
+                    {
                         self.hub.switch_organization();
                     }
                 });
                 kit::separator(ui);
             }
             let title = if account.signed_in {
-                format!("Signed in as {}", account.subtitle)
+                trf("shell.signed_in_as", &[("account", &account.subtitle)])
             } else {
-                "Not signed in".to_owned()
+                tr("shell.not_signed_in").to_owned()
             };
             settings_row(ui, t, &title, "", |ui| {
                 if !account.signed_in {
-                    if Btn::new("Sign in").small().show(ui).clicked() {
+                    if Btn::new(tr("shell.sign_in")).small().show(ui).clicked() {
                         self.hub.begin_sign_in(ui.ctx(), &self.state);
                     }
-                } else if Btn::new("Sign out").small().danger().show(ui).clicked() {
+                } else if Btn::new(tr("shell.sign_out"))
+                    .small()
+                    .danger()
+                    .show(ui)
+                    .clicked()
+                {
                     ui.data_mut(|d| d.insert_temp(egui::Id::unique("sign-out-ask"), true));
                 }
             });
         });
-        kit::section_label(ui, "Appearance");
+        kit::section_label(ui, tr("shell.appearance"));
         let look = self.state.look();
         kit::group(ui, |ui| {
-            kit::form_row(ui, "Look", "", |ui, _| {
+            kit::form_row(ui, tr("shell.look"), "", |ui, _| {
                 let mut theme = look.theme;
                 if kit::segmented(
                     ui,
                     &mut theme,
-                    &[(Theme::Modern, "Default"), (Theme::Classic, "Classic")],
+                    &[
+                        (Theme::Modern, tr("shell.theme_default")),
+                        (Theme::Classic, tr("shell.theme_classic")),
+                    ],
                 ) {
                     self.state.set_theme(theme);
                 }
             });
             kit::separator(ui);
-            kit::form_row(ui, "Mode", "", |ui, _| {
+            kit::form_row(ui, tr("shell.mode"), "", |ui, _| {
                 let current = if self.state.follows_system() {
                     None
                 } else {
@@ -756,9 +798,9 @@ impl Forge {
                     ui,
                     &mut choice,
                     &[
-                        (None, "System"),
-                        (Some(Mode::Light), "Light"),
-                        (Some(Mode::Dark), "Dark"),
+                        (None, tr("shell.mode_system")),
+                        (Some(Mode::Light), tr("shell.mode_light")),
+                        (Some(Mode::Dark), tr("shell.mode_dark")),
                     ],
                 );
                 if changed {
@@ -773,20 +815,41 @@ impl Forge {
                     }
                 }
             });
+            kit::separator(ui);
+            kit::form_row(ui, tr("settings.language"), "", |ui, label| {
+                // A list, not side-by-side options: it holds any number of languages.
+                let options: Vec<(&str, &str)> = LANGUAGES
+                    .iter()
+                    .map(|language| (language.code, i18n::name(language.code)))
+                    .collect();
+                let mut chosen = self.state.language();
+                let before = chosen;
+                ui.allocate_ui(vec2(170.0, t.s.control), |ui| {
+                    widgets::select(ui, "settings-page-language", &mut chosen, &options)
+                        .labelled_by(label);
+                });
+                if chosen != before {
+                    let chosen = chosen.to_owned();
+                    self.state.set_language(&chosen);
+                }
+            });
         });
-        kit::section_label(ui, "About");
+        kit::section_label(ui, tr("shell.about"));
         let waiting = self.update.waiting_version().is_some();
         kit::group(ui, |ui| {
             let status = if self.update.checking() {
-                "Checking\u{2026}"
+                tr("shell.checking")
             } else if waiting {
-                "Update available"
+                tr("shell.update_available")
             } else {
-                "Up to date"
+                tr("shell.up_to_date")
             };
-            let version = format!("Version {} \u{b7} {status}", crate::update::VERSION);
+            let version = trf(
+                "shell.version_status",
+                &[("version", &crate::update::VERSION), ("status", &status)],
+            );
             settings_row_with(ui, t, true, "Keeper Forge", &version, |ui| {
-                let button = Btn::new("Check for updates")
+                let button = Btn::new(tr("shell.check_for_updates"))
                     .small()
                     .enabled(!self.update.checking());
                 if button.show(ui).clicked() {
@@ -794,18 +857,18 @@ impl Forge {
                 }
             });
         });
-        kit::section_label(ui, "More");
+        kit::section_label(ui, tr("shell.more"));
         kit::group(ui, |ui| {
             let (rect, response) =
                 ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::click());
-            response.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Advanced"));
+            response.widget_info(|| WidgetInfo::labeled(Role::Button, true, tr("shell.advanced")));
             if response.hovered() {
                 ui.painter().rect_filled(rect, t.s.radius, t.c.soft);
             }
             ui.painter().text(
                 pos2(rect.left() + 12.0, rect.center().y),
                 Align2::LEFT_CENTER,
-                "Advanced",
+                tr("shell.advanced"),
                 font(Weight::Semibold, t.s.rem),
                 t.c.text,
             );
@@ -874,37 +937,38 @@ fn settings_row_with(
 impl Forge {
     /// The page "Settings · Advanced": developer tools, where Forge keeps its files, and the reset.
     fn settings_advanced_page(&mut self, ui: &mut Ui) {
-        kit::section_label(ui, "Developer tools");
+        kit::section_label(ui, tr("shell.developer_tools"));
         kit::group(ui, |ui| {
             let mut dev = self.state.dev_tools();
             kit::form_row(
                 ui,
-                "Developer tools",
-                "Write into a file, and show virtual disks (Sticks step).",
+                tr("shell.developer_tools"),
+                tr("shell.developer_tools_hint"),
                 |ui, _| {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if kit::switch(ui, &mut dev, "Developer tools").changed() {
+                        if kit::switch(ui, &mut dev, tr("shell.developer_tools")).changed() {
                             self.state.set_dev_tools(dev);
                         }
                     });
                 },
             );
         });
-        kit::section_label(ui, "Files on this computer");
+        kit::section_label(ui, tr("shell.files_on_computer"));
         kit::group(ui, |ui| {
             let folder = self.state.data().map(std::path::Path::to_path_buf);
             let shown = folder.as_deref().map_or_else(
-                || "Not available".to_owned(),
+                || tr("shell.not_available").to_owned(),
                 |path| path.display().to_string(),
             );
             kit::form_row(
                 ui,
-                "Forge folder",
-                "Profiles, wallpapers and window.json.",
+                tr("shell.forge_folder"),
+                tr("shell.forge_folder_hint"),
                 |ui, _| {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if let Some(folder) = &folder
-                            && kit::icon_button(ui, Icon::Folder, "Show in folder").clicked()
+                            && kit::icon_button(ui, Icon::Folder, tr("shell.show_in_folder"))
+                                .clicked()
                         {
                             let _ = open::that(folder);
                         }
@@ -919,11 +983,15 @@ impl Forge {
                 .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
             kit::form_row(
                 ui,
-                "Log file",
-                "One line per step; never holds passwords. Send it when asked.",
+                tr("shell.log_file"),
+                tr("shell.log_file_hint"),
                 |ui, _| {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if Btn::new("Show in folder").small().show(ui).clicked() {
+                        if Btn::new(tr("shell.show_in_folder"))
+                            .small()
+                            .show(ui)
+                            .clicked()
+                        {
                             let _ = open::that(log.parent().unwrap_or(&log));
                         }
                         widgets::mono(ui, &name);
@@ -934,38 +1002,45 @@ impl Forge {
             let image = self.state.base_path().map(crate::make::format::file_name);
             kit::form_row(
                 ui,
-                "Remembered base image",
-                "Used for the next stick until you choose another.",
+                tr("shell.remembered_image"),
+                tr("shell.remembered_image_hint"),
                 |ui, _| {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if image.is_some() && Btn::new("Forget").small().show(ui).clicked() {
+                        if image.is_some()
+                            && Btn::new(tr("shell.forget")).small().show(ui).clicked()
+                        {
                             self.state.set_base_path(None);
                         }
-                        widgets::mono(ui, image.as_deref().unwrap_or("None"));
+                        widgets::mono(ui, image.as_deref().unwrap_or(tr("shell.none")));
                     });
                 },
             );
         });
-        kit::section_label(ui, "Reset");
+        kit::section_label(ui, tr("shell.reset"));
         kit::group(ui, |ui| {
             let asking = ui.make_persistent_id("reset-window-ask");
             let mut ask = ui.data(|d| d.get_temp::<bool>(asking)).unwrap_or(false);
             kit::form_row(
                 ui,
-                "Appearance and choices",
-                "Theme, mode, developer tools and the remembered image. Profiles are not touched.",
+                tr("shell.reset_choices"),
+                tr("shell.reset_choices_hint"),
                 |ui, _| {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         // Asked first: the choices are lost for good.
                         if ask {
-                            if Btn::new("Cancel").small().show(ui).clicked() {
+                            if Btn::new(tr("common.cancel")).small().show(ui).clicked() {
                                 ask = false;
                             }
-                            if Btn::new("Reset").small().danger().show(ui).clicked() {
+                            if Btn::new(tr("shell.reset"))
+                                .small()
+                                .danger()
+                                .show(ui)
+                                .clicked()
+                            {
                                 self.state.reset_window();
                                 ask = false;
                             }
-                        } else if Btn::new("Reset window settings\u{2026}")
+                        } else if Btn::new(tr("shell.reset_window"))
                             .small()
                             .show(ui)
                             .clicked()
@@ -995,6 +1070,35 @@ mod tests {
     use egui_kittest::kittest::Queryable;
 
     use super::*;
+
+    /// The language is picked from a list in Settings, the window changes at once, and the next
+    /// start opens in it.
+    #[test]
+    fn the_language_picked_in_settings_changes_the_window_and_is_remembered() {
+        let data = tempfile::tempdir().expect("folder");
+        let mut forge = Forge::sample();
+        forge.state = crate::state::AppState::load(Some(data.path().to_owned()));
+        forge.step = SETTINGS;
+        let mut harness = Harness::builder()
+            .with_size([1100.0, 756.0])
+            .with_accessibility_check(false)
+            .build_ui(move |ui| forge.draw(ui));
+        harness.run_steps(4);
+        harness.get_by_label("Look");
+        harness
+            .get_by_role_and_label(Role::ComboBox, "Language")
+            .click();
+        harness.run_steps(2);
+        harness.get_by_label("Română").click();
+        harness.run_steps(4);
+        harness.get_by_label("Temă");
+        harness.get_by_label("Limbă");
+        drop(harness);
+        i18n::set("en");
+        let again = crate::state::AppState::load(Some(data.path().to_owned()));
+        assert_eq!(again.language(), "ro");
+        i18n::set("en");
+    }
 
     #[test]
     fn about_shows_the_built_version_and_the_check_button() {

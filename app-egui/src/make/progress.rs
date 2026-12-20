@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::Ui;
 
+use crate::i18n::{tr, trf};
 use crate::make::format;
 use crate::make::stick_job::{DOCUMENTS, DOCUMENTS_DOWNLOAD, Progress};
 use crate::widgets;
@@ -27,12 +28,12 @@ pub struct Bar {
 
 fn label(phase: &str) -> &'static str {
     match phase {
-        "downloading" => "Downloading Keeper OS",
-        DOCUMENTS_DOWNLOAD => "Downloading contest documents",
-        "importing" => "Verifying and expanding the download",
-        "building" => "Copying the image",
-        "checking" => "Checking",
-        _ => "Writing",
+        "downloading" => tr("progress.downloading_os"),
+        DOCUMENTS_DOWNLOAD => tr("progress.downloading_documents"),
+        "importing" => tr("progress.importing"),
+        "building" => tr("progress.copying_image"),
+        "checking" => tr("progress.checking"),
+        _ => tr("progress.writing"),
     }
 }
 
@@ -47,17 +48,23 @@ fn timing(clock: Option<Clock>, done: u64, total: u64, now: Instant) -> String {
         .saturating_duration_since(clock.start)
         .as_secs();
     if clock.end.is_some() {
-        return format!("took {}", format::duration(seconds));
+        return trf("progress.took", &[("time", &format::duration(seconds))]);
     }
     let mut parts = vec![format::duration(seconds)];
     // Nothing is told about the speed until there are a few seconds to measure.
     if seconds >= 3 && done > 0 {
-        parts.push(format!("{}/s", format::bytes(done / seconds)));
+        parts.push(trf(
+            "progress.speed",
+            &[("size", &format::bytes(done / seconds))],
+        ));
     }
     if seconds >= 5 && done > 0 && done < total {
         let left = u128::from(total - done) * u128::from(seconds) / u128::from(done);
         let left = u64::try_from(left).unwrap_or(u64::MAX);
-        parts.push(format!("about {} left", format::duration(left)));
+        parts.push(trf(
+            "progress.time_left",
+            &[("time", &format::duration(left))],
+        ));
     }
     parts.join(" \u{b7} ")
 }
@@ -119,9 +126,9 @@ impl Bar {
         if self.documents > 0 {
             widgets::hint(
                 ui,
-                &format!(
-                    "Contest documents: {} per stick, checked to fit the image.",
-                    format::bytes(self.documents)
+                &trf(
+                    "progress.documents",
+                    &[("size", &format::bytes(self.documents))],
                 ),
             );
         }
@@ -135,14 +142,21 @@ impl Bar {
             let mut line = |name: &str, done: u64, clock: Option<Clock>| {
                 widgets::split_line(
                     ui,
-                    &format!("{name}: {} of {total}", format::bytes(done)),
+                    &trf(
+                        "progress.line",
+                        &[
+                            ("name", &name),
+                            ("done", &format::bytes(done)),
+                            ("total", &total),
+                        ],
+                    ),
                     &timing(clock, done, progress.total, now),
                 );
                 widgets::progress_bar(ui, format::fraction(done, progress.total));
             };
             line(label(progress.phase), progress.done, self.main);
             if matches!(progress.phase, "writing" | "checking") {
-                line("Checked", progress.checked, self.check);
+                line(tr("progress.checked"), progress.checked, self.check);
             }
         });
         // The clocks go on between reports.

@@ -5,6 +5,7 @@
 
 use eframe::egui::{self, Align, Layout, ScrollArea, Ui};
 
+use crate::i18n::{tr, trn};
 use crate::kit;
 use crate::theme::{Weight, tokens};
 use crate::widgets::{self, Btn, Input};
@@ -29,7 +30,7 @@ pub struct Spec<'a> {
     pub id: &'a str,
     /// The title of the window, and what the list is called.
     pub title: &'a str,
-    /// The word after the count: "sites".
+    /// The key of the counted line under the list, "{total} of {n} sites", counted by `cap`.
     pub noun: &'a str,
     /// The most rows the list takes; the add button waits at this many.
     pub cap: usize,
@@ -126,7 +127,7 @@ pub fn list_card(
     mut paint: impl FnMut(&mut Ui, usize),
 ) -> bool {
     let full = total >= spec.cap;
-    let count = format!("{total} of {} {}", spec.cap, spec.noun);
+    let count = trn(spec.noun, spec.cap as u64, &[("total", &total)]);
     let mut add = false;
     kit::group(ui, |ui| {
         add = add_row(ui, input, spec, full);
@@ -140,7 +141,7 @@ pub fn list_card(
             widgets::hint(ui, &count);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(8.0);
-                if Btn::new("View all\u{2026}").small().show(ui).clicked() {
+                if Btn::new(tr("lists.view_all")).small().show(ui).clicked() {
                     input.open = true;
                 }
             });
@@ -172,7 +173,7 @@ fn window(
     let shown = if input.search.trim().is_empty() {
         count.to_owned()
     } else {
-        format!("{} found", visible.len())
+        trn("lists.found", visible.len() as u64, &[])
     };
     let ((), done, closed, dismissed) = widgets::dialog_parts(
         ctx,
@@ -204,7 +205,7 @@ fn window(
         },
         |ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                Btn::new("Done").primary().show(ui).clicked()
+                Btn::new(tr("common.done")).primary().show(ui).clicked()
             })
             .inner
         },

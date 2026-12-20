@@ -4,6 +4,7 @@ use ck_admin_core::{ContestChoice, HubContest};
 use ck_protocol::Platform;
 use eframe::egui::Ui;
 
+use crate::i18n::{tr, trf};
 use crate::kit;
 use crate::state::WritePick;
 use crate::widgets::{self, Input, Tone};
@@ -17,7 +18,7 @@ fn judge_name(platform: Option<Platform>) -> &'static str {
     match platform {
         Some(Platform::Vjudge) => "VJudge",
         Some(Platform::Codeforces) => "Codeforces",
-        _ => "Other",
+        _ => tr("pick.other_platform"),
     }
 }
 
@@ -30,7 +31,7 @@ pub fn contest(
     idle: bool,
 ) -> bool {
     let before = pick.contest.clone();
-    kit::section_label(ui, "Contest");
+    kit::section_label(ui, tr("pick.contest"));
     ui.add_enabled_ui(idle, |ui| {
         kit::group(ui, |ui| match contests.filter(|list| !list.is_empty()) {
             Some(list) => from_hub(ui, &mut pick.contest, list),
@@ -49,20 +50,24 @@ fn from_hub(ui: &mut Ui, choice: &mut ContestChoice, list: &[HubContest]) {
         .map(|(at, c)| (at, c.name.as_str()))
         .collect();
     if current.is_none() {
-        options.insert(0, (NOT_CHOSEN, "Choose a contest"));
+        options.insert(0, (NOT_CHOSEN, tr("pick.choose_contest")));
     }
     let mut hint = String::new();
     if current.is_some() {
         hint = match choice.contest_id.as_str() {
-            "" => "No judge round.".to_owned(),
-            id => format!("{}, contest {id}.", judge_name(choice.platform)),
+            "" => tr("pick.no_round").to_owned(),
+            id => trf(
+                "pick.judge_round",
+                &[("judge", &judge_name(choice.platform)), ("id", &id)],
+            ),
         };
         if choice.admin_password_hash.is_some() {
             // Without this the organiser would not know the sticks have a password, or where it is.
-            hint.push_str(" Stick account: admin. Password: Hub contest page.");
+            hint.push(' ');
+            hint.push_str(tr("pick.stick_account"));
         }
     }
-    kit::form_row(ui, "Contest", &hint, |ui, id| {
+    kit::form_row(ui, tr("pick.contest"), &hint, |ui, id| {
         ui.scope(|ui| {
             ui.set_max_width(ui.available_width().min(FIELD));
             widgets::select(ui, "write-contest", &mut chosen, &options).labelled_by(id);
@@ -86,16 +91,16 @@ fn from_hub(ui: &mut Ui, choice: &mut ContestChoice, list: &[HubContest]) {
 
 fn typed(ui: &mut Ui, choice: &mut ContestChoice, signed_in: bool) {
     let hint = if signed_in {
-        "There are no contests on the Hub yet. Please add one on the Contests page of the Hub."
+        tr("pick.no_contests")
     } else {
-        "Sign in to the Hub to select one of its contests."
+        tr("pick.sign_in")
     };
     let before = (
         choice.name.clone(),
         choice.platform,
         choice.contest_id.clone(),
     );
-    kit::form_row(ui, "Contest", hint, |ui, id| {
+    kit::form_row(ui, tr("pick.contest"), hint, |ui, id| {
         Input::new(&mut choice.name)
             .width(ui.available_width().min(FIELD))
             .show(ui)
@@ -106,12 +111,12 @@ fn typed(ui: &mut Ui, choice: &mut ContestChoice, signed_in: bool) {
     let options = [
         (Platform::Codeforces, "Codeforces"),
         (Platform::Vjudge, "VJudge"),
-        (Platform::Other, "Other"),
+        (Platform::Other, tr("pick.other_platform")),
     ];
     kit::form_row(
         ui,
-        "Platform",
-        "Adds the judge as a bookmark and home page.",
+        tr("pick.platform"),
+        tr("pick.platform_hint"),
         |ui, id| {
             ui.scope(|ui| {
                 ui.set_max_width(ui.available_width().min(FIELD));
@@ -123,11 +128,11 @@ fn typed(ui: &mut Ui, choice: &mut ContestChoice, signed_in: bool) {
     if matches!(platform, Platform::Codeforces | Platform::Vjudge) {
         kit::separator(ui);
         let wrong = !choice.contest_id.chars().all(|c| c.is_ascii_digit());
-        let error = wrong.then_some("Please enter digits only, for example 1985.");
+        let error = wrong.then_some(tr("pick.digits_only"));
         kit::form_row_error(
             ui,
-            "Round",
-            "The number of the judge's contest.",
+            tr("pick.round"),
+            tr("pick.round_hint"),
             error,
             |ui, id| {
                 Input::new(&mut choice.contest_id)

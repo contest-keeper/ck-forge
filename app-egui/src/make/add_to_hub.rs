@@ -13,6 +13,7 @@ use std::thread;
 use ck_admin_core::{HUB_URL, Pushed, Registry, folder_of, push_registry_signed_in};
 use eframe::egui::{Context, Ui};
 
+use crate::i18n::{tr, trf, trn};
 use crate::kit;
 use crate::make::sticks::{hub_error, list_sticks_on_hub, saved_session};
 use crate::widgets::{self, Btn, Tone};
@@ -64,7 +65,7 @@ fn push(email: &str, registry: &Path) -> Result<Pushed, String> {
     let session = saved_session()?;
     // The sticks must only reach the organization of the account the page names.
     if session.email != email {
-        return Err("another account is signed in now".to_owned());
+        return Err(tr("add_to_hub.other_account").to_owned());
     }
     ck_admin_core::vault::forget_ended(
         &session,
@@ -82,9 +83,9 @@ fn registries(data: Option<&Path>, profile: Option<&Path>) -> (BTreeSet<PathBuf>
     if let Some(data) = data {
         folders.push(data.to_owned());
         let profiles = data.join("profiles");
-        let why = format!(
-            "Forge could not read all profile folders in {}. Some sticks may be missing from this list.",
-            profiles.display()
+        let why = trf(
+            "add_to_hub.profiles_unreadable",
+            &[("folder", &profiles.display())],
         );
         match std::fs::read_dir(&profiles) {
             Ok(entries) => {
@@ -134,9 +135,9 @@ fn read(files: &BTreeSet<PathBuf>) -> Found {
     let mut seen = BTreeSet::new();
     for file in files {
         let Ok(registry) = Registry::load(file) else {
-            found.broken.push(format!(
-                "Forge could not read the registry file {}.",
-                file.display()
+            found.broken.push(trf(
+                "add_to_hub.registry_unreadable",
+                &[("file", &file.display())],
             ));
             continue;
         };
@@ -147,7 +148,10 @@ fn read(files: &BTreeSet<PathBuf>) -> Found {
             }
             let mut name = entry.contest.clone();
             if let Some(number) = entry.machine_number {
-                name = format!("{name} \u{b7} machine {number}");
+                name = trf(
+                    "add_to_hub.machine",
+                    &[("name", &name), ("number", &number)],
+                );
             }
             if !entry.team.is_empty() {
                 name = format!("{name} \u{b7} {}", entry.team);
@@ -229,10 +233,8 @@ impl Screen {
                     match result {
                         Ok(ids) => self.known = Some(ids),
                         Err(why) => {
-                            self.failure = format!(
-                                "Forge could not check which sticks the Hub has. {}",
-                                sentence(&why)
-                            );
+                            self.failure =
+                                trf("add_to_hub.check_failed", &[("reason", &sentence(&why))]);
                         }
                     }
                 }
@@ -258,22 +260,18 @@ impl Screen {
             );
         }
         if sent.added > 0 {
-            let word = if sent.added == 1 { "stick" } else { "sticks" };
-            self.success = format!("The Hub added {} {word}.", sent.added);
+            self.success = trn("add_to_hub.added", sent.added, &[]);
         }
         // Whatever was not sent stays marked, for another try.
         if let Some(why) = sent.failure {
-            self.failure = format!(
-                "Some sticks were not added to the Hub. {} Please try again.",
-                sentence(&why)
-            );
+            self.failure = trf("add_to_hub.not_added", &[("reason", &sentence(&why))]);
         } else if !sent.conflicts.is_empty() {
-            self.failure = format!(
-                "The Hub refused these sticks, because it already holds their IDs with another key or for another organization: {}. Please check that you are signed in with the correct account.",
-                sent.conflicts.join(", ")
+            self.failure = trf(
+                "add_to_hub.conflicts",
+                &[("ids", &sent.conflicts.join(", "))],
             );
         } else if sent.added == 0 {
-            "The Hub already had these sticks.".clone_into(&mut self.success);
+            tr("add_to_hub.already_had").clone_into(&mut self.success);
         }
     }
 
@@ -348,7 +346,7 @@ impl Screen {
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     ui.add_space(12.0);
-                    widgets::hint(ui, "No written sticks were found on this computer.");
+                    widgets::hint(ui, tr("add_to_hub.none_found"));
                 });
                 ui.add_space(6.0);
             }
@@ -361,9 +359,9 @@ impl Screen {
                     .show(ui, |ui| {
                         if let Some(known) = &self.known {
                             if known.contains(&stick.id) {
-                                widgets::pill(ui, Tone::Ok, "On the Hub");
+                                widgets::pill(ui, Tone::Ok, tr("add_to_hub.on_hub"));
                             } else {
-                                widgets::pill(ui, Tone::Info, "Not on the Hub");
+                                widgets::pill(ui, Tone::Info, tr("add_to_hub.not_on_hub"));
                             }
                         }
                     });
@@ -396,20 +394,13 @@ impl Screen {
         let idle = !locked && !self.asking && !self.adding;
         let (mut add, mut again) = (false, false);
         match email {
-            None => widgets::note(
-                ui,
-                Tone::Warn,
-                "Please sign in to the Hub (bottom left) to check these sticks and add them.",
-            ),
+            None => widgets::note(ui, Tone::Warn, tr("add_to_hub.sign_in")),
             Some(email) => {
-                widgets::hint(
-                    ui,
-                    &format!("Sticks are added to the organization of {email}."),
-                );
+                widgets::hint(ui, &trf("add_to_hub.organization", &[("email", &email)]));
             }
         }
         if self.asking {
-            widgets::hint(ui, "Forge is checking which sticks the Hub already has.");
+            widgets::hint(ui, tr("add_to_hub.checking"));
         }
         if !self.failure.is_empty() {
             widgets::note(ui, Tone::Error, &self.failure);
@@ -422,20 +413,17 @@ impl Screen {
                 widgets::note(ui, Tone::Error, why);
             }
         }
-        kit::section_label(ui, "Sticks written on this computer");
+        kit::section_label(ui, tr("add_to_hub.written_here"));
         self.written_list(ui);
-        widgets::hint(
-            ui,
-            "A stick written while signed out reports once it has been added. One written that way by an earlier Keeper Forge has no Hub address: please write it again.",
-        );
+        widgets::hint(ui, tr("add_to_hub.signed_out_hint"));
         let waiting = self.missing().len();
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             let ready = idle && email.is_some() && waiting > 0;
             let label = if self.adding {
-                "Adding\u{2026}".to_owned()
+                tr("add_to_hub.adding").to_owned()
             } else {
-                format!("Add {waiting} to Hub")
+                trn("add_to_hub.add_button", waiting as u64, &[])
             };
             add = Btn::new(&label)
                 .small()
@@ -443,18 +431,13 @@ impl Screen {
                 .enabled(ready)
                 .show(ui)
                 .clicked();
-            again = Btn::new("Check again")
+            again = Btn::new(tr("add_to_hub.check_again"))
                 .small()
                 .enabled(idle)
                 .show(ui)
                 .clicked();
             if waiting > 0 && email.is_some() {
-                let noun = if waiting == 1 {
-                    "stick is"
-                } else {
-                    "sticks are"
-                };
-                widgets::hint(ui, &format!("{waiting} {noun} not on the Hub yet."));
+                widgets::hint(ui, &trn("add_to_hub.waiting", waiting as u64, &[]));
             }
         });
         if add && let Some(email) = email {

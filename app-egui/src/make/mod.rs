@@ -14,6 +14,7 @@ pub mod write;
 
 use eframe::egui::{Context, Ui};
 
+use crate::i18n::{tr, trf, trn};
 use crate::kit;
 use crate::state::AppState;
 use crate::widgets::{self, Tone};
@@ -116,10 +117,7 @@ impl Page {
         // The sticks can be chosen while the image downloads; only the write waits for it.
         let locked = self.locked() && !self.images.busy();
         if self.images.busy() {
-            widgets::hint(
-                ui,
-                "Writing starts when the Keeper OS download has finished.",
-            );
+            widgets::hint(ui, tr("make.writing_waits_download"));
         }
         self.follow(ui.ctx(), state);
         let dev = state.dev_tools();
@@ -205,9 +203,9 @@ impl Page {
         // Where the window cannot write sticks, this is the only write from the saved profile.
         if dev || !write::CAN_WRITE {
             let title = if dev {
-                "Test run: write into a file"
+                tr("make.test_run_file")
             } else {
-                "Write into an image file"
+                tr("make.write_image_file")
             };
             widgets::details(ui, title, |ui| self.write.file_ui(ui, locked));
         }
@@ -220,28 +218,28 @@ impl Page {
         };
         let base = state
             .base_path()
-            .map_or_else(|| "None chosen".to_owned(), format::file_name);
+            .map_or_else(|| tr("make.base_none").to_owned(), format::file_name);
         let wifi = profile.settings.wifi.as_ref().map_or_else(
-            || "None (wired)".to_owned(),
+            || tr("make.wifi_none").to_owned(),
             |wifi| match wifi.security {
                 Some(ck_protocol::WifiSecurity::Open) => {
-                    format!("{} (open, no password)", wifi.ssid)
+                    trf("make.wifi_open", &[("ssid", &wifi.ssid)])
                 }
                 _ => wifi.ssid.clone(),
             },
         );
         let sticks = self.write.chosen.len();
         let items = [
-            ("Profile", profile.name.clone()),
-            ("Contest", state.pick.contest.name.clone()),
-            ("Base image", base),
+            (tr("make.review_profile"), profile.name.clone()),
+            (tr("make.review_contest"), state.pick.contest.name.clone()),
+            (tr("make.review_base"), base),
             ("Wi-Fi", wifi),
             (
-                "Sticks",
+                tr("make.review_sticks"),
                 if sticks == 0 {
-                    "None selected".to_owned()
+                    tr("make.sticks_none").to_owned()
                 } else {
-                    format!("{sticks} selected")
+                    trn("make.sticks_selected", sticks as u64, &[])
                 },
             ),
         ];
@@ -250,7 +248,11 @@ impl Page {
                 if at > 0 {
                     kit::row_line(ui);
                 }
-                let shown = if value.is_empty() { "Not set" } else { value };
+                let shown = if value.is_empty() {
+                    tr("make.not_set")
+                } else {
+                    value
+                };
                 kit::form_row(ui, label, "", |ui, _| {
                     ui.with_layout(
                         eframe::egui::Layout::right_to_left(eframe::egui::Align::Center),
@@ -265,11 +267,7 @@ impl Page {
 
     fn profile_note(ui: &mut Ui, state: &AppState) {
         if state.profile_path.is_none() {
-            widgets::note(
-                ui,
-                Tone::Warn,
-                "Please save the profile first: open the Contest and profile step, choose or edit a profile and select Save.",
-            );
+            widgets::note(ui, Tone::Warn, tr("make.save_profile_first"));
         }
     }
 
@@ -318,11 +316,7 @@ impl Page {
     pub fn show_add(&mut self, ui: &mut Ui, state: &AppState) {
         // Not during a write: the files then hold sticks that are not written yet.
         if self.write.writing() {
-            widgets::note(
-                ui,
-                Tone::Warn,
-                "Sticks are being written. Please wait until the write has finished.",
-            );
+            widgets::note(ui, Tone::Warn, tr("make.add_wait_write"));
             return;
         }
         let locked = self.locked();
@@ -334,11 +328,7 @@ impl Page {
     /// The page that retires the keys of old sticks.
     pub fn show_retire(&mut self, ui: &mut Ui, state: &AppState) {
         if state.hub_email.is_none() {
-            widgets::note(
-                ui,
-                Tone::Warn,
-                "Please sign in to the Hub (bottom left) to retire old sticks.",
-            );
+            widgets::note(ui, Tone::Warn, tr("make.retire_sign_in"));
             return;
         }
         self.sticks.show(ui, self.locked());

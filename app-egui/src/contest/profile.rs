@@ -12,6 +12,7 @@ use crate::contest::forms::{self, Typed};
 use crate::contest::hub_profiles::{Outcome, Panel};
 use crate::contest::preview::{self, Asked, Picture};
 use crate::folder::Local;
+use crate::i18n::{tr, trf};
 use crate::kit;
 use crate::state::AppState;
 use crate::theme::tokens;
@@ -189,7 +190,14 @@ pub(super) fn summary(profile: &Profile) -> Vec<(&'static str, String)> {
             text.trim().to_owned()
         }
     };
-    let yes = |on: bool| if on { "Blocked" } else { "Allowed" }.to_owned();
+    let yes = |on: bool| {
+        if on {
+            tr("profile.blocked")
+        } else {
+            tr("profile.allowed")
+        }
+        .to_owned()
+    };
     let bookmarks: Vec<&str> = s
         .branding
         .bookmarks
@@ -198,31 +206,42 @@ pub(super) fn summary(profile: &Profile) -> Vec<(&'static str, String)> {
         .collect();
     vec![
         (
-            "Wi-Fi",
+            tr("profile.wifi"),
             s.wifi
                 .as_ref()
-                .map_or_else(|| "none".to_owned(), |w| w.ssid.clone()),
+                .map_or_else(|| tr("profile.wifi_none").to_owned(), |w| w.ssid.clone()),
         ),
-        ("Other Wi-Fi networks", yes(!s.allow_other_wifi)),
-        ("Screen recording", format!("{:?}", s.recording.mode)),
-        ("Allowed sites", s.network.allowed_domains.len().to_string()),
-        ("Bookmarks", or_dash(&bookmarks.join(", "))),
+        (tr("profile.other_wifi"), yes(!s.allow_other_wifi)),
         (
-            "Contestant sign-in",
+            tr("profile.screen_recording"),
+            forms::recording_label(s.recording.mode).to_owned(),
+        ),
+        (
+            tr("profile.allowed_sites"),
+            s.network.allowed_domains.len().to_string(),
+        ),
+        (tr("profile.bookmarks"), or_dash(&bookmarks.join(", "))),
+        (
+            tr("profile.contestant_sign_in"),
             match s.identity_required {
-                ck_protocol::IdentityRequired::Name => "Name",
-                ck_protocol::IdentityRequired::Team => "Team name",
-                _ => "Not asked",
+                ck_protocol::IdentityRequired::Name => tr("profile.ask_name"),
+                ck_protocol::IdentityRequired::Team => tr("profile.ask_team"),
+                _ => tr("profile.ask_nothing"),
             }
             .to_owned(),
         ),
-        ("Bluetooth", yes(s.block_bluetooth)),
-        ("Other USB storage", yes(s.block_usb_storage)),
+        (tr("profile.bluetooth"), yes(s.block_bluetooth)),
+        (tr("profile.other_usb"), yes(s.block_usb_storage)),
         (
-            "Stick key",
+            tr("profile.stick_key"),
             profile.stick_key_window.as_ref().map_or_else(
-                || "No expiry (valid until you retire it)".to_owned(),
-                |w| format!("{} to {}", w.valid_from, w.valid_until),
+                || tr("profile.key_no_expiry").to_owned(),
+                |w| {
+                    trf(
+                        "profile.key_window",
+                        &[("from", &w.valid_from), ("until", &w.valid_until)],
+                    )
+                },
             ),
         ),
     ]
@@ -245,7 +264,7 @@ pub(super) enum RowAction {
 }
 
 pub(super) fn profile_files() -> rfd::FileDialog {
-    rfd::FileDialog::new().add_filter("Contest profile", &["json"])
+    rfd::FileDialog::new().add_filter(tr("profile.file_filter"), &["json"])
 }
 
 /// Puts the Hub's notice into the profile's. Only a notice the Hub saved is ever written, never a
@@ -310,10 +329,7 @@ impl Screen {
             }
         }
         // A save now would write the file a Hub request is writing.
-        state.blocked = self
-            .hub
-            .busy()
-            .then(|| "Please wait until the Hub request has finished.".to_owned());
+        state.blocked = self.hub.busy().then(|| tr("profile.hub_busy").to_owned());
     }
 
     /// The contests of the Hub, once it has answered.
@@ -346,11 +362,11 @@ impl Screen {
             // Plain and not written: the profile keeps what it had.
             Outcome::PrivacyNotice(Err(why)) => self.failure = why,
             Outcome::Loaded(loaded) => {
-                self.status = format!("Loaded {} from the Hub", loaded.profile.name);
+                self.status = trf("profile.loaded_hub", &[("name", &loaded.profile.name)]);
                 state.use_profile(loaded.profile, Some(loaded.path));
             }
             Outcome::Saved(profile, path) => {
-                self.status = format!("Saved {} here and on the Hub", profile.name);
+                self.status = trf("profile.saved_hub", &[("name", &profile.name)]);
                 // The Hub has the password now; until then a failed save keeps it for the next try.
                 self.typed.forget_wifi_password();
                 state.use_profile(*profile, Some(path));
@@ -358,7 +374,7 @@ impl Screen {
                 self.hub.list(ctx);
             }
             Outcome::Deleted => {
-                "Deleted profile.".clone_into(&mut self.status);
+                tr("profile.deleted").clone_into(&mut self.status);
                 if self.deleting_active {
                     self.deleting_active = false;
                     state.use_profile(Profile::template(), None);
@@ -450,7 +466,7 @@ impl Screen {
                 } else if let Some(path) = entry.file {
                     match crate::folder::delete_local(state.data(), &path) {
                         Ok(()) => {
-                            "Deleted profile.".clone_into(&mut self.status);
+                            tr("profile.deleted").clone_into(&mut self.status);
                             if here {
                                 state.use_profile(Profile::template(), None);
                             }
@@ -470,18 +486,16 @@ impl Screen {
                 match (entry.hub_id, state.data(), entry.file) {
                     // The download replaces the profile being edited: the discard rule of Open applies.
                     _ if here && state.is_unsaved() => {
-                        "Please save your changes first; otherwise the Hub version would replace them."
-                            .clone_into(&mut self.failure);
+                        tr("profile.save_first").clone_into(&mut self.failure);
                     }
                     // The download goes to the Hub id's own folder; any other file would stay as a stale copy.
                     (Some(_), Some(_), Some(file))
                         if target.as_deref() != Some(folder_of(&file)) =>
                     {
-                        "The file of this profile is outside the Forge folder. Please delete it or open the copy that is only on the Hub."
-                            .clone_into(&mut self.failure);
+                        tr("profile.file_outside").clone_into(&mut self.failure);
                     }
                     (Some(id), Some(data), _) => self.hub.load(ctx, id, data.join("profiles")),
-                    _ => "The Forge folder could not be found.".clone_into(&mut self.failure),
+                    _ => tr("profile.no_forge_folder").clone_into(&mut self.failure),
                 }
             }
             RowAction::Open => {
@@ -499,8 +513,7 @@ impl Screen {
                         match state.data() {
                             Some(data) => self.hub.load(ctx, id, data.join("profiles")),
                             None => {
-                                "The Forge folder could not be found."
-                                    .clone_into(&mut self.failure);
+                                tr("profile.no_forge_folder").clone_into(&mut self.failure);
                             }
                         }
                     }
@@ -517,7 +530,7 @@ impl Screen {
         };
         let name = profile.settings.branding.wallpaper.clone();
         let mut asked = None;
-        kit::section_label(ui, "Desktop");
+        kit::section_label(ui, tr("profile.desktop"));
         kit::group(ui, |ui| {
             asked = preview::picker(ui, &self.picture, name.as_deref(), &self.wallpaper_failure);
             kit::separator(ui);
@@ -528,7 +541,7 @@ impl Screen {
             Some(Asked::Choose) => {
                 self.wallpaper_failure.clear();
                 let picked = rfd::FileDialog::new()
-                    .add_filter("Picture", &PICTURES)
+                    .add_filter(tr("profile.picture_filter"), &PICTURES)
                     .pick_file();
                 if let Some(source) = picked {
                     self.use_wallpaper(ui.ctx(), state, &source);
@@ -547,18 +560,18 @@ impl Screen {
             .is_some_and(|(path, data)| !path.starts_with(data));
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = tokens(ui.ctx()).s.gap;
-            if Btn::new("Save as\u{2026}").small().show(ui).clicked()
+            if Btn::new(tr("profile.save_as")).small().show(ui).clicked()
                 && let Some(path) = profile_files()
                     .set_file_name("contest-profile.json")
                     .save_file()
             {
                 self.save_as(state, &path);
             }
-            let copy = "Save a copy in the Forge folder";
+            let copy = tr("profile.save_copy");
             if outside && Btn::new(copy).small().show(ui).clicked() {
                 self.save_in_forge_folder(state);
             }
-            if Btn::new("Delete profile\u{2026}")
+            if Btn::new(tr("profile.delete_ellipsis"))
                 .danger()
                 .small()
                 .show(ui)
@@ -581,20 +594,20 @@ impl Screen {
     pub(super) fn create(&mut self, state: &mut AppState) {
         self.clear_messages();
         state.use_profile(Profile::template(), None);
-        "This is a new profile. Save it to build sticks.".clone_into(&mut self.status);
+        tr("profile.new_status").clone_into(&mut self.status);
     }
 
     pub(super) fn open(&mut self, state: &mut AppState, path: PathBuf) {
         self.clear_messages();
         match Profile::load(&path) {
             Ok(profile) => {
-                self.status = format!("Opened {}", path.display());
-                if profile.hub_id.is_some() {
+                let shown = path.display();
+                self.status = if profile.hub_id.is_some() {
                     // Saving sends this copy to the Hub, over any edit made there since.
-                    self.status.push_str(
-                        ". If you edited it on the Hub, please select \"Use Hub version\" first.",
-                    );
-                }
+                    trf("profile.opened_hub", &[("path", &shown)])
+                } else {
+                    trf("profile.opened", &[("path", &shown)])
+                };
                 state.use_profile(profile, Some(path));
             }
             Err(error) => self.failure = error.message(),
@@ -605,13 +618,12 @@ impl Screen {
     pub fn save(&mut self, ctx: &egui::Context, state: &mut AppState) {
         self.clear_messages();
         if self.typed.needs_wifi_password() {
-            "This Wi-Fi network has a password, but this computer did not give it to Forge. Please enter it on the Network tab, then save again."
-                .clone_into(&mut self.failure);
+            tr("profile.wifi_password_missing").clone_into(&mut self.failure);
             return;
         }
         match state.save_profile() {
             Ok(path) => {
-                self.status = format!("Saved {}", path.display());
+                self.status = trf("profile.saved", &[("path", &path.display())]);
                 self.sync_hub(ctx, state, path);
             }
             Err(why) => self.failure = why,
@@ -651,8 +663,7 @@ impl Screen {
         if let Some(source) = &wallpaper
             && holds_another_wallpaper(folder_of(path), source)
         {
-            "That folder already contains a different wallpaper. Please choose another folder."
-                .clone_into(&mut self.failure);
+            tr("profile.wallpaper_taken").clone_into(&mut self.failure);
             return;
         }
         // Files go first as well, for the same reason.
@@ -683,7 +694,7 @@ impl Screen {
             }
         }
         match state.save_profile_to(path.to_owned()) {
-            Ok(()) => self.status = format!("Saved {}", path.display()),
+            Ok(()) => self.status = trf("profile.saved", &[("path", &path.display())]),
             Err(why) => {
                 // The old file is still the one edited, so its picture keeps its name.
                 if let (Some(profile), Some(name)) = (&mut state.profile, before) {
@@ -703,7 +714,7 @@ impl Screen {
             return;
         }
         let (Some(profile), Some(data)) = (&state.profile, state.data()) else {
-            "The Forge folder could not be found.".clone_into(&mut self.failure);
+            tr("profile.no_forge_folder").clone_into(&mut self.failure);
             return;
         };
         // The wallpaper lies beside the file the profile was opened from: it goes along.
@@ -725,7 +736,7 @@ impl Screen {
                     let _ = std::fs::remove_dir_all(folder_of(&path));
                     return;
                 }
-                self.status = format!("Saved {}", path.display());
+                self.status = trf("profile.saved", &[("path", &path.display())]);
                 // The wallpaper of the copy may have another name than the one the editor had.
                 state.use_profile(saved, Some(path));
             }

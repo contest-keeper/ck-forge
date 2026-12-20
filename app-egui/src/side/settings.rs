@@ -7,6 +7,7 @@ use eframe::egui::{
     vec2,
 };
 
+use crate::i18n::{self, LANGUAGES, tr};
 use crate::state::AppState;
 use crate::theme::{Mode, Theme, Tokens, Weight, font, tokens};
 use crate::widgets::{self, Bevel, Btn};
@@ -22,11 +23,11 @@ impl Panel {
     pub fn show(&mut self, ui: &mut Ui, state: &mut AppState) {
         let t = tokens(ui.ctx());
         // Two em spaces make room for the gear, which is painted over them.
-        let button = Btn::new("\u{2003}\u{2003}Settings")
+        let button = Btn::new(&format!("\u{2003}\u{2003}{}", tr("settings.title")))
             .small()
             .full_width()
             .show(ui);
-        button.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Settings"));
+        button.widget_info(|| WidgetInfo::labeled(Role::Button, true, tr("settings.title")));
         gear(ui, pos2(button.rect.left() + 20.0, button.rect.center().y));
         let opened = button.clicked() && !self.open;
         if button.clicked() {
@@ -112,14 +113,15 @@ impl Panel {
 
 /// The title and the groups. Returns whether the X was pressed and the controls in the order
 /// Tab visits them.
-fn contents(ui: &mut Ui, t: &Tokens, state: &mut AppState) -> (bool, [Response; 8]) {
+fn contents(ui: &mut Ui, t: &Tokens, state: &mut AppState) -> (bool, [Response; 9]) {
     // As high as the X, so the title is centred beside it.
     let size = vec2(ui.available_width(), widgets::CLOSE_X);
     let done = ui
         .allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
-            let done = widgets::close_x(ui, "Close settings");
+            let done = widgets::close_x(ui, tr("settings.close"));
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                widgets::paragraph(ui, "Settings", Weight::Bold, t.rem(1.0), t.c.text, 1.35);
+                let title = tr("settings.title");
+                widgets::paragraph(ui, title, Weight::Bold, t.rem(1.0), t.c.text, 1.35);
             });
             done
         })
@@ -129,18 +131,18 @@ fn contents(ui: &mut Ui, t: &Tokens, state: &mut AppState) -> (bool, [Response; 
     let [modern, classic] = group(
         ui,
         t,
-        "Look",
+        tr("settings.look"),
         [
             Opt {
                 on: look.theme == Theme::Modern,
                 preview: Some(Theme::Modern),
-                name: "Modern",
+                name: tr("settings.modern"),
                 sub: "",
             },
             Opt {
                 on: look.theme == Theme::Classic,
                 preview: Some(Theme::Classic),
-                name: "Classic",
+                name: tr("settings.classic"),
                 sub: "",
             },
         ],
@@ -148,28 +150,29 @@ fn contents(ui: &mut Ui, t: &Tokens, state: &mut AppState) -> (bool, [Response; 
     let [light, dark, system] = group(
         ui,
         t,
-        "Theme",
+        tr("settings.theme"),
         [
             Opt {
                 on: !follow_system && look.mode == Mode::Light,
                 preview: None,
-                name: "Light",
+                name: tr("settings.light"),
                 sub: "",
             },
             Opt {
                 on: !follow_system && look.mode == Mode::Dark,
                 preview: None,
-                name: "Dark",
+                name: tr("settings.dark"),
                 sub: "",
             },
             Opt {
                 on: follow_system,
                 preview: None,
-                name: "System",
+                name: tr("settings.system"),
                 sub: "",
             },
         ],
     );
+    let language = language(ui, t, state);
     let [tools_off, tools_on] = developer_tools(ui, t, state);
     if modern.clicked() {
         state.set_theme(Theme::Modern);
@@ -192,9 +195,32 @@ fn contents(ui: &mut Ui, t: &Tokens, state: &mut AppState) -> (bool, [Response; 
     (
         done.clicked(),
         [
-            done, modern, classic, light, dark, system, tools_off, tools_on,
+            done, modern, classic, light, dark, system, language, tools_off, tools_on,
         ],
     )
+}
+
+/// A list, not side-by-side options: it holds any number of languages, each by its own name.
+fn language(ui: &mut Ui, t: &Tokens, state: &mut AppState) -> Response {
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 8.0;
+        let heading = tr("settings.language");
+        let heading = widgets::paragraph(ui, heading, Weight::Bold, t.rem(0.85), t.c.text, 1.35);
+        let options: Vec<(&str, &str)> = LANGUAGES
+            .iter()
+            .map(|language| (language.code, i18n::name(language.code)))
+            .collect();
+        let mut chosen = state.language();
+        let before = chosen;
+        let list =
+            widgets::select(ui, "settings-language", &mut chosen, &options).labelled_by(heading.id);
+        if chosen != before {
+            let chosen = chosen.to_owned();
+            state.set_language(&chosen);
+        }
+        list
+    })
+    .inner
 }
 
 /// The switch that shows the write into a file and virtual disks.
@@ -203,19 +229,19 @@ fn developer_tools(ui: &mut Ui, t: &Tokens, state: &mut AppState) -> [Response; 
     let [off, on] = group(
         ui,
         t,
-        "Developer tools",
+        tr("settings.developer_tools"),
         [
             Opt {
                 on: !dev,
                 preview: None,
-                name: "Off",
+                name: tr("common.off"),
                 sub: "",
             },
             Opt {
                 on: dev,
                 preview: None,
-                name: "On",
-                sub: "Write into a file and to virtual disks",
+                name: tr("common.on"),
+                sub: tr("settings.developer_tools_sub"),
             },
         ],
     );

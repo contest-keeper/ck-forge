@@ -8,6 +8,7 @@ use eframe::egui::{
     self, Align2, Color32, Rect, Role, Sense, Shape, TextureHandle, Ui, WidgetInfo, pos2, vec2,
 };
 
+use crate::i18n::{tr, trf};
 use crate::state::AppState;
 use crate::theme::{Weight, font, tokens};
 use crate::widgets::{self, Btn, Tone};
@@ -94,10 +95,10 @@ pub enum Asked {
 pub fn picker(ui: &mut Ui, picture: &Picture, name: Option<&str>, failure: &str) -> Option<Asked> {
     let mut asked = None;
     let hint = match name {
-        Some(name) => format!("{name}. png, jpg, webp or bmp up to 16 MB, copied next to the profile."),
-        None => "Default Keeper OS wallpaper. png, jpg, webp or bmp up to 16 MB, copied next to the profile.".to_owned(),
+        Some(name) => trf("preview.wallpaper_hint_named", &[("name", &name)]),
+        None => tr("preview.wallpaper_hint_default").to_owned(),
     };
-    crate::kit::form_row(ui, "Wallpaper", &hint, |ui, _| {
+    crate::kit::form_row(ui, tr("preview.wallpaper"), &hint, |ui, _| {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             asked = buttons(ui, name.is_some());
             thumbnail(ui, picture, name);
@@ -109,10 +110,10 @@ pub fn picker(ui: &mut Ui, picture: &Picture, name: Option<&str>, failure: &str)
 
 fn buttons(ui: &mut Ui, chosen: bool) -> Option<Asked> {
     let mut asked = None;
-    if chosen && Btn::new("Remove").small().show(ui).clicked() {
+    if chosen && Btn::new(tr("common.remove")).small().show(ui).clicked() {
         asked = Some(Asked::Remove);
     }
-    if Btn::new("Choose\u{2026}").small().show(ui).clicked() {
+    if Btn::new(tr("preview.choose")).small().show(ui).clicked() {
         asked = Some(Asked::Choose);
     }
     asked
@@ -123,15 +124,16 @@ fn thumbnail(ui: &mut Ui, picture: &Picture, name: Option<&str>) {
     let (rect, response) = ui.allocate_exact_size(vec2(96.0, 54.0), Sense::hover());
     let radius = if t.classic() { 0.0 } else { 6.0 };
     if let Some(shape) = picture.cover(rect, radius) {
-        response.widget_info(|| WidgetInfo::labeled(Role::Image, true, "The chosen wallpaper"));
+        response
+            .widget_info(|| WidgetInfo::labeled(Role::Image, true, tr("preview.chosen_wallpaper")));
         ui.painter().add(shape);
         return;
     }
     ui.painter().rect_filled(rect, radius, t.c.soft);
     let text = if name.is_some() {
-        "No preview"
+        tr("preview.no_preview")
     } else {
-        "Default"
+        tr("preview.default")
     };
     ui.painter().text(
         rect.center(),
