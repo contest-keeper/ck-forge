@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.11.0](https://github.com/contest-keeper/ck-forge/compare/v0.10.1...v0.11.0) (2026-12-20)
+
+
+### Features
+
+* add read-only stick check against reference image ([#302](https://github.com/contest-keeper/ck-forge/issues/302)) ([664ee2c](https://github.com/contest-keeper/ck-forge/commit/664ee2c09753ccfbcda12cf47ad460188e0e7263))
+
+
+### Bug Fixes
+
+* align controls on one size scale and ask before deleting a profile contests use ([#305](https://github.com/contest-keeper/ck-forge/issues/305)) ([4a9a78c](https://github.com/contest-keeper/ck-forge/commit/4a9a78cc4e5501ef5d667fcc6fcea3e358812b56))
+* apply the findings of the stick test ([#300](https://github.com/contest-keeper/ck-forge/issues/300)) ([4bf1d00](https://github.com/contest-keeper/ck-forge/commit/4bf1d0005eebca8b4cff6537f7661de7cc5bea01))
+* clean a stick with no partition table before writing it ([#292](https://github.com/contest-keeper/ck-forge/issues/292)) ([d6d53dc](https://github.com/contest-keeper/ck-forge/commit/d6d53dc26167cc408949b513776c20aa0289b032))
+* never write a secured wi-fi network without its password ([#301](https://github.com/contest-keeper/ck-forge/issues/301)) ([4b2317a](https://github.com/contest-keeper/ck-forge/commit/4b2317a63971f68a3bc60268930e29b56575bbb8))
+* read the wifi password for sticks from the hub's admin route ([#303](https://github.com/contest-keeper/ck-forge/issues/303)) ([8982f66](https://github.com/contest-keeper/ck-forge/commit/8982f66bf3d4c126e27d2a297c5ac3f69add3c9f))
+* write the partition tables of a stick last ([#294](https://github.com/contest-keeper/ck-forge/issues/294)) ([889bddf](https://github.com/contest-keeper/ck-forge/commit/889bddf92227188fde602bca76e4927a3f356571))
+
 ## [0.10.1](https://github.com/contest-keeper/ck-forge/compare/v0.10.0...v0.10.1) (2026-12-15)
 
 
