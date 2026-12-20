@@ -15,7 +15,7 @@ use ck_writer::Disk;
 use eframe::egui::{Align, Context, Layout, Ui};
 use serde::Deserialize;
 
-use crate::i18n::{tr, trf, trn};
+use crate::i18n::{tenths, tr, trf, trn};
 use crate::kit;
 use crate::make::{format, stick_job};
 use crate::widgets::{self, Btn, Tone};
@@ -302,7 +302,11 @@ impl Screen {
                     "check.disk_title",
                     &[("number", &disk.number), ("name", &name)],
                 );
-                let subtitle = format!("{} \u{b7} {}", disk.size_text(), disk.bus_type);
+                let subtitle = format!(
+                    "{} GB \u{b7} {}",
+                    tenths(disk.size / 100_000_000),
+                    disk.bus_type
+                );
                 let (_, ()) = kit::ListRow::new(&title, &subtitle)
                     .icon(kit::Icon::Usb)
                     .show(ui, |ui| {

@@ -104,7 +104,11 @@ impl Panel {
         // The mouse may take the keyboard anywhere.
         if ui.input(|input| input.pointer.any_down() || input.pointer.any_released()) {
             self.focus = None;
-        } else if let Some(left) = self.focus {
+        // An open list (the language one) keeps Tab inside it.
+        } else if let Some(left) = self
+            .focus
+            .filter(|_| !eframe::egui::Popup::is_any_open(ui.ctx()))
+        {
             let to = if left == 0 { controls.len() - 1 } else { 0 };
             controls[to].request_focus();
         }

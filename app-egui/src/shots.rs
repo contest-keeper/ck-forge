@@ -34,6 +34,10 @@ pub fn capture_then(name: &str, setup: impl Fn(&mut Forge), act: impl Fn(&mut Ha
         for (mode, mode_name) in [(Mode::Light, "light"), (Mode::Dark, "dark")] {
             let mut forge = Forge::sample();
             setup(&mut forge);
+            // The setup may load a new state, whose language would not match the text.
+            if let Some(code) = std::env::var_os("CK_SHOTS_LANG") {
+                forge.state.set_language(&code.to_string_lossy());
+            }
             // After the setup, which may load a whole new state that would drop the look.
             forge.state.set_theme(theme);
             forge.state.set_mode(mode);

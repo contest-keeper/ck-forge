@@ -17,7 +17,7 @@ use ck_admin_core::{
 use ck_writer::{Disk, list_disks};
 use eframe::egui::{self, Align, Context, Ui};
 
-use crate::i18n::{tr, trf, trn};
+use crate::i18n::{tenths, tr, trf, trn};
 use crate::kit;
 use crate::make::format::{self, stick_label};
 use crate::make::progress::Bar;
@@ -696,7 +696,10 @@ impl Screen {
                     .dim(refused);
                 let (response, _) = ui
                     .add_enabled_ui(pick, |ui| {
-                        row.show(ui, |ui| widgets::strong(ui, &disk.size_text()).clone())
+                        row.show(ui, |ui| {
+                            widgets::strong(ui, &format!("{} GB", tenths(disk.size / 100_000_000)))
+                                .clone()
+                        })
                     })
                     .inner;
                 if response.clicked() && !refused {

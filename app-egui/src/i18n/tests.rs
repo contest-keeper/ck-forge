@@ -133,6 +133,19 @@ fn every_language_has_every_text_with_the_same_placeholders() {
                     placeholders(&en[key]),
                     "{lang}: {key} has other placeholders than English"
                 );
+            } else {
+                // A plural form may leave out {n} ("scris o dată"), never another placeholder.
+                let without_n = |set: &BTreeSet<String>| {
+                    set.iter()
+                        .filter(|p| *p != "n")
+                        .cloned()
+                        .collect::<BTreeSet<_>>()
+                };
+                assert_eq!(
+                    without_n(&used),
+                    without_n(&allowed),
+                    "{lang}: {key} drops a placeholder English has"
+                );
             }
         }
         for b in bases.iter().filter(|b| !texts.contains_key(**b)) {
