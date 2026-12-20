@@ -4,6 +4,8 @@ use std::path::Path;
 
 use ck_admin_core::HubStick;
 
+use crate::i18n::{tr, trf};
+
 /// Decimal units, like the box of a USB stick: 29884416000 is "29.9 GB".
 pub fn bytes(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
@@ -18,7 +20,8 @@ pub fn bytes(bytes: u64) -> String {
     if unit == 0 {
         format!("{bytes} B")
     } else {
-        format!("{value:.1} {}", UNITS[unit])
+        let one_decimal = format!("{value:.1}").replace('.', tr("lang.decimal"));
+        format!("{one_decimal} {}", UNITS[unit])
     }
 }
 
@@ -52,13 +55,13 @@ pub fn file_name(path: &Path) -> String {
     )
 }
 
-const NAMELESS: &str = "A stick without a name";
+const NAMELESS: &str = "make.stick_nameless";
 
 /// What an admin calls a stick: its team, site and machine number.
 pub fn stick_label(stick: &HubStick) -> String {
     let machine = stick
         .machine_number
-        .map(|number| format!("machine {number}"));
+        .map(|number| trf("make.stick_machine", &[("number", &number)]));
     let parts: Vec<&str> = [Some(&stick.team), Some(&stick.site), machine.as_ref()]
         .into_iter()
         .flatten()
@@ -66,7 +69,7 @@ pub fn stick_label(stick: &HubStick) -> String {
         .filter(|part| !part.trim().is_empty())
         .collect();
     if parts.is_empty() {
-        NAMELESS.to_owned()
+        tr(NAMELESS).to_owned()
     } else {
         parts.join(" \u{b7} ")
     }
@@ -76,12 +79,15 @@ pub fn stick_label(stick: &HubStick) -> String {
 /// not tell it from the others in `all`, so the admin knows which key it is.
 pub fn stick_name<'a>(stick: &HubStick, all: impl IntoIterator<Item = &'a HubStick>) -> String {
     let label = stick_label(stick);
-    let nameless = label == NAMELESS;
+    let nameless = label == tr(NAMELESS);
     let twin = all
         .into_iter()
         .any(|other| other.stick_id != stick.stick_id && stick_label(other) == label);
     if nameless || twin {
-        format!("{label} \u{b7} id {}", stick.stick_id)
+        trf(
+            "make.stick_with_id",
+            &[("label", &label), ("id", &stick.stick_id)],
+        )
     } else {
         label
     }

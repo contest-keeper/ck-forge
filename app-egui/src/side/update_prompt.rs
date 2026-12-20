@@ -12,6 +12,7 @@ use eframe::egui::{
     StrokeKind, Ui, ViewportCommand, vec2,
 };
 
+use crate::i18n::{tr, trf};
 use crate::state::AppState;
 use crate::theme::{Weight, font, tokens};
 use crate::update::{self, Available};
@@ -224,7 +225,7 @@ impl Banner {
                 let closed = closable
                     && ui
                         .allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
-                            widgets::close_x(ui, "Close dialog").clicked()
+                            widgets::close_x(ui, tr("update.close_dialog")).clicked()
                         })
                         .inner;
                 self.contents(ui, &update, app.busy, first)
@@ -237,9 +238,9 @@ impl Banner {
                 "update",
                 460.0,
                 if update.mandatory {
-                    "Update required"
+                    tr("update.required_title")
                 } else {
-                    "Update Keeper Forge"
+                    tr("update.title")
                 },
                 true,
                 |ui| self.body(ui, &update, app.busy, first),
@@ -304,7 +305,7 @@ impl Banner {
             && let Err(why) = app.save_profile()
         {
             self.unsaved = true;
-            self.failure = format!("{why}\n\nUpdating now loses these edits.");
+            self.failure = trf("update.unsaved_lost", &[("error", &why)]);
             return false;
         }
         true
@@ -325,7 +326,7 @@ impl Banner {
         if t.classic() {
             widgets::paragraph(
                 ui,
-                &format!("Keeper Forge {} is available", update.version),
+                &trf("update.available", &[("version", &update.version)]),
                 Weight::Bold,
                 t.rem(1.05),
                 t.c.text,
@@ -342,35 +343,23 @@ impl Banner {
                     t.c.text,
                     1.3,
                 );
-                widgets::pill(ui, Tone::Info, "New");
+                widgets::pill(ui, Tone::Info, tr("update.new"));
             });
-            widgets::hint(ui, &format!("You have {}.", update::VERSION));
+            widgets::hint(ui, &trf("update.current", &[("version", &update::VERSION)]));
         }
         if matches!(self.state, State::Opened) {
-            words(
-                ui,
-                "The disk image is open. Please close Keeper Forge, then drag the new Keeper Forge to Applications and replace the old one.",
-            );
+            words(ui, tr("update.disk_image_open"));
         } else if update.mandatory {
-            words(
-                ui,
-                "This version is no longer supported. Please update to continue.",
-            );
+            words(ui, tr("update.unsupported"));
         } else if !t.classic() {
             // The title bar and the buttons already say what to do.
         } else if cfg!(target_os = "macos") {
-            words(
-                ui,
-                "A new version is available. Would you like to download it and open the disk image?",
-            );
+            words(ui, tr("update.ask_macos"));
         } else {
-            words(
-                ui,
-                "A new version is available. Would you like to relaunch with the updated version?",
-            );
+            words(ui, tr("update.ask_relaunch"));
         }
         if matches!(self.state, State::Opened) {
-            let notes = link(ui, "What's new");
+            let notes = link(ui, tr("update.whats_new"));
             if first && t.classic() {
                 notes.request_focus();
             }
@@ -380,21 +369,21 @@ impl Banner {
         }
         widgets::note(ui, Tone::Error, &self.failure);
         if busy {
-            words(
-                ui,
-                "An operation is still in progress. Please wait for it to finish.",
-            );
+            words(ui, tr("update.busy"));
         }
         if let State::Downloading(done, total) = self.state {
             const MB: u64 = 1024 * 1024;
             if total == 0 {
-                words(ui, &format!("Downloading the update: {} MB", done / MB));
+                words(ui, &trf("update.downloading_mb", &[("mb", &(done / MB))]));
                 widgets::skeleton(ui, &[(1.0, 8.0)]);
             } else {
                 widgets::split_line(
                     ui,
-                    "Downloading the update",
-                    &format!("{} of {} MB", done / MB, total / MB),
+                    tr("update.downloading"),
+                    &trf(
+                        "update.downloaded_of",
+                        &[("done", &(done / MB)), ("total", &(total / MB))],
+                    ),
                 );
                 // Only a picture of the numbers above.
                 #[allow(clippy::cast_precision_loss)]
@@ -414,7 +403,7 @@ impl Banner {
             |ui| {
                 ui.spacing_mut().item_spacing.x = 14.0;
                 if !matches!(self.state, State::Opened) {
-                    let notes = link(ui, "What's new");
+                    let notes = link(ui, tr("update.whats_new"));
                     // The modern look starts without a ring on the link; Tab still reaches it.
                     if first && t.classic() {
                         notes.request_focus();
@@ -425,7 +414,7 @@ impl Banner {
                 }
                 if matches!(self.state, State::Offer)
                     && !update.mandatory
-                    && link(ui, "Skip this version").clicked()
+                    && link(ui, tr("update.skip")).clicked()
                 {
                     act = Some(Act::Skip);
                 }
@@ -449,28 +438,28 @@ impl Banner {
             }
         };
         if matches!(self.state, State::Opened) {
-            let close = Btn::new("Close Keeper Forge").primary().enabled(!busy);
+            let close = Btn::new(tr("update.close_forge")).primary().enabled(!busy);
             button(ui, close, Act::Close);
-            button(ui, Btn::new("Open again"), Act::Reopen);
-            button(ui, Btn::new("Back"), Act::Back);
+            button(ui, Btn::new(tr("update.open_again")), Act::Reopen);
+            button(ui, Btn::new(tr("common.back")), Act::Back);
             return act;
         }
         let installing = matches!(self.state, State::Downloading(..));
         let label = if installing {
-            "Updating\u{2026}"
+            tr("update.updating")
         } else if self.unsaved {
-            "Update without saving"
+            tr("update.without_saving")
         } else if cfg!(target_os = "macos") {
-            "Download and open"
+            tr("update.download_open")
         } else {
-            "Update and restart"
+            tr("update.restart")
         };
         let ready = !installing && !busy;
         button(ui, Btn::new(label).primary().enabled(ready), Act::Install);
         if mandatory {
             button(
                 ui,
-                Btn::new("Close Keeper Forge").enabled(ready),
+                Btn::new(tr("update.close_forge")).enabled(ready),
                 Act::Close,
             );
         }
@@ -499,11 +488,7 @@ impl Banner {
             // The feed is read again: the installer's address can serve a newer build than the one
             // offered a while ago, which the signature of that offer does not match.
             let result = update::check()
-                .and_then(|found| {
-                    found.ok_or_else(|| {
-                        "This update is no longer offered. Please restart Keeper Forge.".to_owned()
-                    })
-                })
+                .and_then(|found| found.ok_or_else(|| tr("update.no_longer_offered").to_owned()))
                 .and_then(|update| {
                     update::download(&update, &folder, |done, total| {
                         let _ = sender.send(Event::Progress(done, total));

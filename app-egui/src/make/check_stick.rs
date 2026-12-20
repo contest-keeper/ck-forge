@@ -15,6 +15,7 @@ use ck_writer::Disk;
 use eframe::egui::{Align, Context, Layout, Ui};
 use serde::Deserialize;
 
+use crate::i18n::{tenths, tr, trf, trn};
 use crate::kit;
 use crate::make::{format, stick_job};
 use crate::widgets::{self, Btn, Tone};
@@ -170,13 +171,7 @@ impl Screen {
         if !self.disks_loaded && self.events.is_none() {
             self.refresh_disks(ui.ctx());
         }
-        widgets::note(
-            ui,
-            Tone::Info,
-            "Compares EFI (files only), CKROOT and CKVERITY against the original OS image. \
-             CKCONFIG, CKSTATE and the partition table are skipped. Strictly read-only: the stick \
-             is never written or mounted.",
-        );
+        widgets::note(ui, Tone::Info, tr("check.intro"));
 
         let image = self
             .image_override
@@ -187,20 +182,20 @@ impl Screen {
         kit::group(ui, |ui| {
             let label = image
                 .as_deref()
-                .map_or_else(|| "None chosen".to_owned(), format::file_name);
+                .map_or_else(|| tr("check.none_chosen").to_owned(), format::file_name);
             kit::form_row(
                 ui,
-                "Reference image",
-                "The original OS image written to the stick",
+                tr("check.reference_image"),
+                tr("check.reference_image_hint"),
                 |ui, _| {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if Btn::new("Choose\u{2026}")
+                        if Btn::new(tr("check.choose"))
                             .small()
                             .enabled(!locked)
                             .show(ui)
                             .clicked()
                             && let Some(path) = rfd::FileDialog::new()
-                                .add_filter("Disk images", &["img", "raw"])
+                                .add_filter(tr("check.disk_images"), &["img", "raw"])
                                 .pick_file()
                         {
                             self.image_override = Some(path);
@@ -213,29 +208,29 @@ impl Screen {
 
             kit::row_line(ui);
             let target_label = match &self.target {
-                Some(Target::Disk(number)) => format!("Disk {number}"),
+                Some(Target::Disk(number)) => trf("check.disk", &[("number", number)]),
                 Some(Target::File(path)) => format::file_name(path),
-                None => "None chosen".to_owned(),
+                None => tr("check.none_chosen").to_owned(),
             };
             kit::form_row(
                 ui,
-                "Stick to check",
-                "Select a USB disk below or pick an image file",
+                tr("check.stick_to_check"),
+                tr("check.stick_to_check_hint"),
                 |ui, _| {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if Btn::new("Choose file\u{2026}")
+                        if Btn::new(tr("check.choose_file"))
                             .small()
                             .enabled(!locked)
                             .show(ui)
                             .clicked()
                             && let Some(path) = rfd::FileDialog::new()
-                                .add_filter("Disk images", &["img", "raw"])
+                                .add_filter(tr("check.disk_images"), &["img", "raw"])
                                 .pick_file()
                         {
                             self.target = Some(Target::File(path));
                             self.result = None;
                         }
-                        if Btn::new("Refresh")
+                        if Btn::new(tr("check.refresh"))
                             .small()
                             .enabled(!locked)
                             .show(ui)
@@ -253,7 +248,7 @@ impl Screen {
 
         let can_start = !locked && !self.running && image.is_some() && self.target.is_some();
         if let (Some(img), Some(target)) = (image, self.target.clone()) {
-            if Btn::new("Check stick")
+            if Btn::new(tr("check.check_stick"))
                 .primary()
                 .enabled(can_start)
                 .show(ui)
@@ -262,7 +257,10 @@ impl Screen {
                 self.start(img, target, ui.ctx());
             }
         } else {
-            Btn::new("Check stick").primary().enabled(false).show(ui);
+            Btn::new(tr("check.check_stick"))
+                .primary()
+                .enabled(false)
+                .show(ui);
         }
 
         if let Some(progress) = self.progress {
@@ -283,14 +281,11 @@ impl Screen {
 
     fn show_disk_list(&mut self, ui: &mut Ui, locked: bool) {
         if let Some(error) = &self.disks_error {
-            widgets::hint(ui, &format!("Could not list disks: {error}"));
+            widgets::hint(ui, &trf("check.disks_error", &[("error", error)]));
             return;
         }
         if self.disks.is_empty() {
-            widgets::hint(
-                ui,
-                "No disks listed. You can still choose a stick image file above.",
-            );
+            widgets::hint(ui, tr("check.no_disks"));
             return;
         }
         kit::group(ui, |ui| {
@@ -299,16 +294,27 @@ impl Screen {
                     kit::row_line(ui);
                 }
                 let selected = self.target == Some(Target::Disk(disk.number));
-                let title = format!(
-                    "Disk {} \u{b7} {}",
-                    disk.number,
-                    disk.friendly_name.as_deref().unwrap_or("USB disk")
+                let name = disk
+                    .friendly_name
+                    .as_deref()
+                    .unwrap_or(tr("check.usb_disk"));
+                let title = trf(
+                    "check.disk_title",
+                    &[("number", &disk.number), ("name", &name)],
                 );
-                let subtitle = format!("{} \u{b7} {}", disk.size_text(), disk.bus_type);
+                let subtitle = format!(
+                    "{} GB \u{b7} {}",
+                    tenths(disk.size / 100_000_000),
+                    disk.bus_type
+                );
                 let (_, ()) = kit::ListRow::new(&title, &subtitle)
                     .icon(kit::Icon::Usb)
                     .show(ui, |ui| {
-                        let text = if selected { "Selected" } else { "Select" };
+                        let text = if selected {
+                            tr("check.selected")
+                        } else {
+                            tr("check.select")
+                        };
                         if Btn::new(text)
                             .small()
                             .enabled(!locked && !selected)
@@ -332,7 +338,10 @@ fn show_progress(ui: &mut Ui, progress: CheckProgress) {
     } else {
         (progress.done as f32 / progress.total as f32).clamp(0.0, 1.0)
     };
-    widgets::text(ui, &format!("Checking {}\u{2026}", progress.stage.label()));
+    widgets::text(
+        ui,
+        &trf("check.checking", &[("stage", &progress.stage.label())]),
+    );
     widgets::progress_bar(ui, fraction);
 }
 
@@ -341,13 +350,9 @@ fn show_result(ui: &mut Ui, outcome: &Result<StickCheck, String>) {
         Err(why) => widgets::note(ui, Tone::Error, why),
         Ok(report) => {
             if report.is_ok() {
-                widgets::note(ui, Tone::Ok, "This stick matches the reference image.");
+                widgets::note(ui, Tone::Ok, tr("check.matches"));
             } else {
-                widgets::note(
-                    ui,
-                    Tone::Error,
-                    "This stick does not match the reference image.",
-                );
+                widgets::note(ui, Tone::Error, tr("check.no_match"));
             }
             kit::group(ui, |ui| {
                 show_efi_row(ui, &report.efi);
@@ -366,14 +371,15 @@ fn show_efi_row(ui: &mut Ui, efi: &EfiCheck) {
     let (tone, badge, detail) = match efi {
         EfiCheck::Ok { files, ignored } => {
             let detail = if ignored.is_empty() {
-                format!("{files} file(s) match")
+                trn("check.files_match", *files as u64, &[])
             } else {
-                format!(
-                    "{files} file(s) match ({} ignored under System Volume Information)",
-                    ignored.len()
+                trn(
+                    "check.files_match_ignored",
+                    *files as u64,
+                    &[("ignored", &ignored.len())],
                 )
             };
-            (Tone::Ok, "OK", detail)
+            (Tone::Ok, tr("check.ok"), detail)
         }
         EfiCheck::Mismatch {
             added,
@@ -382,21 +388,27 @@ fn show_efi_row(ui: &mut Ui, efi: &EfiCheck) {
             ..
         } => (
             Tone::Error,
-            "Mismatch",
-            format!(
-                "{} added, {} missing, {} modified",
-                added.len(),
-                missing.len(),
-                modified.len()
+            tr("check.mismatch"),
+            trf(
+                "check.efi_changes",
+                &[
+                    ("added", &added.len()),
+                    ("missing", &missing.len()),
+                    ("modified", &modified.len()),
+                ],
             ),
         ),
-        EfiCheck::Missing => (Tone::Error, "Missing", "No EFI partition found".to_owned()),
+        EfiCheck::Missing => (
+            Tone::Error,
+            tr("check.missing"),
+            tr("check.no_efi").to_owned(),
+        ),
         EfiCheck::Duplicate { count } => (
             Tone::Error,
-            "Mismatch",
-            format!("{count} EFI partitions found; expected 1"),
+            tr("check.mismatch"),
+            trf("check.efi_duplicate", &[("count", count)]),
         ),
-        EfiCheck::Unreadable { reason } => (Tone::Error, "Unreadable", reason.clone()),
+        EfiCheck::Unreadable { reason } => (Tone::Error, tr("check.unreadable"), reason.clone()),
     };
     kit::form_row(ui, "EFI", &detail, |ui, _| {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -406,7 +418,7 @@ fn show_efi_row(ui: &mut Ui, efi: &EfiCheck) {
     match efi {
         EfiCheck::Ok { ignored, .. } => {
             for path in ignored {
-                widgets::hint(ui, &format!("  ignored Windows metadata: {path}"));
+                widgets::hint(ui, &trf("check.ignored_path", &[("path", path)]));
             }
         }
         EfiCheck::Mismatch {
@@ -416,16 +428,16 @@ fn show_efi_row(ui: &mut Ui, efi: &EfiCheck) {
             ignored,
         } => {
             for path in added {
-                widgets::hint(ui, &format!("  added: {path}"));
+                widgets::hint(ui, &trf("check.added_path", &[("path", path)]));
             }
             for path in missing {
-                widgets::hint(ui, &format!("  missing: {path}"));
+                widgets::hint(ui, &trf("check.missing_path", &[("path", path)]));
             }
             for path in modified {
-                widgets::hint(ui, &format!("  modified: {path}"));
+                widgets::hint(ui, &trf("check.modified_path", &[("path", path)]));
             }
             for path in ignored {
-                widgets::hint(ui, &format!("  ignored Windows metadata: {path}"));
+                widgets::hint(ui, &trf("check.ignored_path", &[("path", path)]));
             }
         }
         _ => {}
@@ -438,34 +450,49 @@ fn show_partition_row(ui: &mut Ui, name: &str, check: &PartitionCheck) {
             let short = sha256.get(..12).unwrap_or(sha256);
             (
                 Tone::Ok,
-                "OK",
-                format!("{bytes} bytes \u{b7} sha256 {short}\u{2026}"),
+                tr("check.ok"),
+                trf("check.partition_ok", &[("bytes", bytes), ("hash", &short)]),
             )
         }
         PartitionCheck::Mismatch {
             bytes, first_diff, ..
         } => (
             Tone::Error,
-            "Mismatch",
-            format!("{bytes} bytes \u{b7} first difference at byte {first_diff}"),
+            tr("check.mismatch"),
+            trf(
+                "check.first_difference",
+                &[("bytes", bytes), ("at", first_diff)],
+            ),
         ),
         PartitionCheck::SizeMismatch { expected, actual } => (
             Tone::Error,
-            "Mismatch",
-            format!("expected {expected} bytes, found {actual} bytes"),
+            tr("check.mismatch"),
+            trf(
+                "check.size_mismatch",
+                &[("expected", expected), ("actual", actual)],
+            ),
         ),
-        PartitionCheck::Missing => (Tone::Error, "Missing", "Partition not found".to_owned()),
+        PartitionCheck::Missing => (
+            Tone::Error,
+            tr("check.missing"),
+            tr("check.no_partition").to_owned(),
+        ),
         PartitionCheck::Duplicate { count } => (
             Tone::Error,
-            "Mismatch",
-            format!("{count} partitions named {name}; expected 1"),
+            tr("check.mismatch"),
+            trf(
+                "check.partition_duplicate",
+                &[("count", count), ("name", &name)],
+            ),
         ),
         PartitionCheck::Unexpected => (
             Tone::Error,
-            "Unexpected",
-            "Present on stick, absent from reference image".to_owned(),
+            tr("check.unexpected"),
+            tr("check.unexpected_detail").to_owned(),
         ),
-        PartitionCheck::Unreadable { reason } => (Tone::Error, "Unreadable", reason.clone()),
+        PartitionCheck::Unreadable { reason } => {
+            (Tone::Error, tr("check.unreadable"), reason.clone())
+        }
     };
     kit::form_row(ui, name, &detail, |ui, _| {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -505,7 +532,7 @@ fn run_disk_elevated(
 ) -> Result<StickCheck, String> {
     let exe = stick_job::forge_exe()?;
     stick_job::check_helper(&exe)?;
-    let work = tempfile::tempdir().map_err(|e| format!("Could not create temp folder: {e}"))?;
+    let work = tempfile::tempdir().map_err(|e| trf("check.temp_folder", &[("error", &e)]))?;
     let progress_file = work.path().join("check-progress.json");
     let quote_path = |path: &Path| {
         if cfg!(windows) {
@@ -550,10 +577,8 @@ fn run_disk_elevated(
         Some(HelperProgress {
             message: Some(why), ..
         }) => Err(stick_job::explain(why, cfg!(target_os = "macos"))),
-        _ if !status.success() => {
-            Err("Administrator permission was refused, so the stick was not checked.".to_owned())
-        }
-        _ => Err("The stick check stopped without giving a result.".to_owned()),
+        _ if !status.success() => Err(tr("check.refused").to_owned()),
+        _ => Err(tr("check.no_result").to_owned()),
     }
 }
 

@@ -11,6 +11,7 @@ use ck_protocol::{
 use eframe::egui::{self, Align, Layout, Ui, vec2};
 
 use crate::contest::lists::{self, ListInput, Spec};
+use crate::i18n::{tr, trf};
 use crate::kit::{self, Icon, ListRow};
 use crate::theme::tokens;
 use crate::widgets::{self, Btn, Input, Tone};
@@ -182,10 +183,10 @@ fn take_host_wifi(settings: &mut Settings, typed: &mut Typed, found: Result<Host
             let password = match wifi.password {
                 Ok(Some(password)) => {
                     password.expose().clone_into(&mut typed.wifi_password);
-                    "Name and password taken.".to_owned()
+                    tr("forms.wifi_name_password_taken").to_owned()
                 }
-                Ok(None) => "Name taken. This network is open: it has no password.".to_owned(),
-                Err(why) => format!("Name taken. {why}"),
+                Ok(None) => tr("forms.wifi_name_taken_open").to_owned(),
+                Err(why) => trf("forms.wifi_name_taken_why", &[("why", &why)]),
             };
             settings.wifi = Some(Wifi {
                 ssid: wifi.ssid,
@@ -194,7 +195,7 @@ fn take_host_wifi(settings: &mut Settings, typed: &mut Typed, found: Result<Host
                 hidden: wifi.hidden,
             });
             if wifi.hidden {
-                format!("{password} This network is hidden: the sticks will look for it by name.")
+                trf("forms.wifi_hidden", &[("before", &password)])
             } else {
                 password
             }
@@ -232,9 +233,9 @@ fn host_wifi_ui(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
         }
     }
     let label = if cfg!(target_os = "macos") {
-        "Copy this Mac's Wi-Fi"
+        tr("forms.copy_mac_wifi")
     } else {
-        "Copy this PC's Wi-Fi"
+        tr("forms.copy_pc_wifi")
     };
     let button = Btn::new(label).small();
     if button.enabled(typed.host.is_none()).show(ui).clicked() {
@@ -243,7 +244,7 @@ fn host_wifi_ui(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
         ask_host(ui, typed, ck_admin_core::host_wifi);
         typed.host_note.clear();
     }
-    if typed.host.is_some() && Btn::new("Cancel").small().show(ui).clicked() {
+    if typed.host.is_some() && Btn::new(tr("common.cancel")).small().show(ui).clicked() {
         cancel_wait(typed);
     }
     if cfg!(target_os = "macos") {
@@ -257,7 +258,7 @@ fn host_wifi_note(ui: &mut Ui, typed: &Typed) {
         widgets::hint(ui, &typed.host_note);
     }
     if ck_admin_core::is_location_problem(&typed.host_note)
-        && Btn::new("Open Location settings")
+        && Btn::new(tr("forms.open_location_settings"))
             .small()
             .show(ui)
             .clicked()
@@ -271,16 +272,16 @@ fn cancel_wait(typed: &mut Typed) {
     ck_admin_core::cancel_location_wait();
     typed.host = None;
     typed.listing = None;
-    "Cancelled.".clone_into(&mut typed.host_note);
+    tr("forms.cancelled").clone_into(&mut typed.host_note);
 }
 
 /// What the picker says about one network's security.
 fn security_label(security: ck_macos_wifi::Security) -> &'static str {
     match security {
-        ck_macos_wifi::Security::Open => "open",
-        ck_macos_wifi::Security::Personal => "WPA password",
-        ck_macos_wifi::Security::Other => "not supported (enterprise, WEP or WPA3 only)",
-        ck_macos_wifi::Security::Unknown => "security unknown",
+        ck_macos_wifi::Security::Open => tr("forms.security_open"),
+        ck_macos_wifi::Security::Personal => tr("forms.security_wpa"),
+        ck_macos_wifi::Security::Other => tr("forms.security_other"),
+        ck_macos_wifi::Security::Unknown => tr("forms.security_unknown"),
     }
 }
 
@@ -313,18 +314,18 @@ fn wifi_password_ui(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
     // Locked while the lookup runs: its answer would overwrite a correction typed meanwhile.
     let waiting = typed.host.is_some();
     if typed.password_saved {
-        let hint = "Saved on the Hub. It is not shown here.";
-        kit::form_row(ui, "Password", hint, |ui, _| {
+        let hint = tr("forms.password_saved_hint");
+        kit::form_row(ui, tr("forms.password"), hint, |ui, _| {
             ui.add_enabled_ui(!waiting, |ui| {
                 ui.horizontal(|ui| {
                     widgets::text(
                         ui,
                         "\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}",
                     );
-                    if Btn::new("Change").small().show(ui).clicked() {
+                    if Btn::new(tr("forms.change")).small().show(ui).clicked() {
                         typed.password_saved = false;
                     }
-                    if Btn::new("Remove").small().show(ui).clicked() {
+                    if Btn::new(tr("common.remove")).small().show(ui).clicked() {
                         // The network has no password from now on.
                         typed.password_saved = false;
                         typed.wifi_password.clear();
@@ -334,11 +335,11 @@ fn wifi_password_ui(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
         });
     } else {
         let hint = if typed.needs_wifi_password() {
-            "This network has a password. Please enter it before you save"
+            tr("forms.password_needed_hint")
         } else {
-            "Leave empty if the network has no password"
+            tr("forms.password_empty_hint")
         };
-        kit::form_row(ui, "Password", hint, |ui, id| {
+        kit::form_row(ui, tr("forms.password"), hint, |ui, id| {
             ui.add_enabled_ui(!waiting, |ui| {
                 ui.horizontal(|ui| {
                     let shown = typed.show_password;
@@ -348,17 +349,21 @@ fn wifi_password_ui(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
                         input = input.password();
                     }
                     input.show(ui).labelled_by(id);
-                    if Btn::new(if shown { "Hide" } else { "Show" })
-                        .small()
-                        .show(ui)
-                        .clicked()
+                    if Btn::new(if shown {
+                        tr("forms.hide")
+                    } else {
+                        tr("forms.show")
+                    })
+                    .small()
+                    .show(ui)
+                    .clicked()
                     {
                         typed.show_password = !shown;
                     }
                     // Taking back "Change" or "Remove": an empty field would mean open.
                     if typed.was_saved
                         && typed.wifi_password.is_empty()
-                        && Btn::new("Keep saved").small().show(ui).clicked()
+                        && Btn::new(tr("forms.keep_saved")).small().show(ui).clicked()
                     {
                         typed.password_saved = true;
                     }
@@ -394,7 +399,7 @@ fn apply_choice(settings: &mut Settings, typed: &mut Typed, network: &ck_macos_w
     settings.wifi = Some(wifi_from_choice(network));
     // A pending "current network" answer would replace the chosen network when it arrives.
     typed.host = None;
-    "Network chosen.".clone_into(&mut typed.host_note);
+    tr("forms.network_chosen").clone_into(&mut typed.host_note);
 }
 
 /// Lists this Mac's saved and nearby networks and lets the admin pick the one for the sticks
@@ -407,7 +412,7 @@ fn wifi_picker_ui(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
                 match found {
                     Ok(list) => {
                         typed.host_note = if list.is_empty() {
-                            "No Wi-Fi networks were found.".to_owned()
+                            tr("forms.no_networks").to_owned()
                         } else {
                             String::new()
                         };
@@ -420,7 +425,7 @@ fn wifi_picker_ui(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
             Err(TryRecvError::Disconnected) => typed.listing = None,
         }
     }
-    let button = Btn::new("Choose from this Mac's networks").small();
+    let button = Btn::new(tr("forms.choose_mac_network")).small();
     if button.enabled(typed.listing.is_none()).show(ui).clicked() {
         ck_admin_core::request_location_access();
         let (sender, receiver) = channel();
@@ -433,12 +438,9 @@ fn wifi_picker_ui(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
         typed.host_note.clear();
     }
     if typed.listing.is_some() {
-        widgets::hint(
-            ui,
-            "Looking for networks. macOS may ask for Location first.",
-        );
+        widgets::hint(ui, tr("forms.looking_for_networks"));
         widgets::skeleton(ui, &[(1.0, 24.0), (1.0, 24.0), (0.8, 24.0)]);
-        if Btn::new("Cancel").small().show(ui).clicked() {
+        if Btn::new(tr("common.cancel")).small().show(ui).clicked() {
             cancel_wait(typed);
         }
     }
@@ -446,9 +448,9 @@ fn wifi_picker_ui(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
     for network in &typed.choices {
         let usable = network.security != ck_macos_wifi::Security::Other;
         let place = match (network.known, network.nearby) {
-            (true, true) => "saved, in range",
-            (true, false) => "saved, not seen (out of range or hidden)",
-            _ => "nearby",
+            (true, true) => tr("forms.place_saved_in_range"),
+            (true, false) => tr("forms.place_saved_not_seen"),
+            _ => tr("forms.place_nearby"),
         };
         let label = format!(
             "{} ({}, {place})",
@@ -466,8 +468,7 @@ fn wifi_picker_ui(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
             ask_host(ui, typed, move || {
                 ck_admin_core::host_wifi_password_of(&ssid)
             });
-            "Network chosen. Reading its password; macOS may ask to allow it."
-                .clone_into(&mut typed.host_note);
+            tr("forms.network_chosen_reading").clone_into(&mut typed.host_note);
         }
     }
 }
@@ -558,16 +559,16 @@ fn number_row(ui: &mut Ui, label: &str, hint: &str, held: String, apply: impl Fn
 /// The page "General": the profile and the contestant login. The contest, team and site are not
 /// here: they are chosen on the page "Sticks to write". `stored` says where the profile is kept.
 pub fn general(ui: &mut Ui, profile: &mut Profile, stored: Option<&str>) {
-    titled(ui, "Profile", |ui| {
+    titled(ui, tr("forms.profile"), |ui| {
         text_row(
             ui,
-            "Name",
-            "Only for you. Saved with the profile.",
+            tr("forms.name"),
+            tr("forms.name_hint"),
             &mut profile.name,
         );
         if let Some(stored) = stored {
             kit::separator(ui);
-            value_row(ui, "Stored", "", stored, true);
+            value_row(ui, tr("forms.stored"), "", stored, true);
         }
     });
     computer_name(ui, &mut profile.settings);
@@ -579,7 +580,7 @@ fn language_select(ui: &mut Ui, settings: &mut Settings, note: &mut String) {
     let mut options: Vec<(Option<usize>, &str)> = (ck_admin_core::LANGUAGES.iter().enumerate())
         .map(|(at, language)| (Some(at), language.name))
         .collect();
-    options.push((None, "None"));
+    options.push((None, tr("forms.language_none")));
     let mut chosen = ck_admin_core::LANGUAGES
         .iter()
         .position(|language| Some(language.code) == settings.language.as_deref());
@@ -593,8 +594,9 @@ fn language_select(ui: &mut Ui, settings: &mut Settings, note: &mut String) {
         ck_admin_core::set_language(&mut draft, code);
         let after = draft.branding.bookmarks.len();
         if after > MAX_BOOKMARKS && after > settings.branding.bookmarks.len() {
-            *note = format!(
-                "Remove some bookmarks first: changing the language would exceed the {MAX_BOOKMARKS}-bookmark limit."
+            *note = trf(
+                "forms.language_too_many_bookmarks",
+                &[("max", &MAX_BOOKMARKS)],
             );
         } else {
             *settings = draft;
@@ -606,17 +608,15 @@ fn language_select(ui: &mut Ui, settings: &mut Settings, note: &mut String) {
 /// The pattern of the computer name, with a preview made from the default team and site.
 fn computer_name(ui: &mut Ui, settings: &mut Settings) {
     let defaults = Settings::default();
-    titled(ui, "Stick naming", |ui| {
+    titled(ui, tr("forms.stick_naming"), |ui| {
         let preview = ck_protocol::render_computer_name(
             &settings.branding.computer_name_pattern,
             &defaults.team,
             &defaults.site,
             1,
         );
-        let hint = format!(
-            "{{team}} and {{site}} are set in Advanced, under Team and site. Preview: {preview}"
-        );
-        kit::form_row(ui, "Computer name", &hint, |ui, id| {
+        let hint = trf("forms.computer_name_hint", &[("preview", &preview)]);
+        kit::form_row(ui, tr("forms.computer_name"), &hint, |ui, id| {
             Input::new(&mut settings.branding.computer_name_pattern)
                 .mono()
                 .width(ui.available_width().min(FIELD))
@@ -631,8 +631,8 @@ pub fn welcome_text(ui: &mut Ui, settings: &mut Settings) {
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         ui.add_space(12.0);
-        widgets::strong(ui, "Welcome text");
-        kit::info_icon(ui, "Shown at login");
+        widgets::strong(ui, tr("forms.welcome_text"));
+        kit::info_icon(ui, tr("forms.welcome_hint"));
     });
     ui.horizontal(|ui| {
         ui.add_space(12.0);
@@ -640,7 +640,7 @@ pub fn welcome_text(ui: &mut Ui, settings: &mut Settings) {
             .multiline(2)
             .width(ui.available_width() - 12.0)
             .show(ui);
-        name_for_readers(ui, &text, "Welcome text");
+        name_for_readers(ui, &text, tr("forms.welcome_text"));
     });
     ui.add_space(8.0);
 }
@@ -687,11 +687,12 @@ fn house(ui: &mut Ui, on: bool) -> egui::Response {
         painter.rect_stroke(body, 1.0, stroke, egui::StrokeKind::Inside);
     }
     painter.line(roof, stroke);
-    response
-        .widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, "Home page"));
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, tr("forms.home_page"))
+    });
     response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text("Home page")
+        .on_hover_text(tr("forms.home_page"))
 }
 
 /// Most bookmarks a profile takes in this editor; the protocol sets no limit, a list this long is
@@ -725,9 +726,9 @@ fn parse_bookmark(text: &str) -> Option<Bookmark> {
 /// The tag of a bookmark: where it came from, and whether the stick shows it from its own disk.
 fn bookmark_tag_text(language: Option<&str>, url: &str) -> String {
     match ck_admin_core::bookmark_tag(language, url) {
-        "Added" => "Added".to_owned(),
-        name if url.starts_with("file:") => format!("{name} \u{b7} offline"),
-        name => format!("{name} \u{b7} online"),
+        "Added" => tr("forms.tag_added").to_owned(),
+        name if url.starts_with("file:") => trf("forms.tag_offline", &[("name", &name)]),
+        name => trf("forms.tag_online", &[("name", &name)]),
     }
 }
 
@@ -735,22 +736,22 @@ fn bookmark_tag_text(language: Option<&str>, url: &str) -> String {
 pub fn bookmarks_page(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
     section_head(
         ui,
-        "Bookmarks",
-        "Shown in the browser of every stick. The house marks the start page.",
+        tr("forms.bookmarks"),
+        tr("forms.bookmarks_hint"),
         |ui| language_select(ui, settings, &mut typed.marks.note),
     );
     let language = settings.language.clone();
     let branding = &mut settings.branding;
     let spec = Spec {
         id: "all-bookmarks",
-        title: "Bookmarks",
-        noun: "bookmarks",
+        title: tr("forms.bookmarks"),
+        noun: "forms.bookmarks_count",
         cap: MAX_BOOKMARKS,
-        add_hint: "Name and address, e.g. Rules  https://example.org/rules",
-        add_label: "Add bookmark",
-        add_name: "Bookmark to add",
-        search_hint: "Search bookmarks",
-        full: "The list is full: 50 bookmarks at most.",
+        add_hint: tr("forms.bookmark_add_hint"),
+        add_label: tr("forms.bookmark_add"),
+        add_name: tr("forms.bookmark_add_name"),
+        search_hint: tr("forms.bookmark_search"),
+        full: tr("forms.bookmarks_full"),
         first: 3,
     };
     let total = branding.bookmarks.len();
@@ -777,7 +778,7 @@ pub fn bookmarks_page(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
                 let tag = bookmark_tag_text(language.as_deref(), &b.url);
                 let on = is_home(home.as_deref(), &b.url);
                 let sub = if b.url.is_empty() {
-                    "(no address)"
+                    tr("forms.no_address")
                 } else {
                     b.url.as_str()
                 };
@@ -788,7 +789,7 @@ pub fn bookmarks_page(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
                             if kit::icon_button(
                                 ui,
                                 Icon::Close,
-                                &format!("Remove bookmark {}", b.title),
+                                &trf("forms.bookmark_remove", &[("title", &b.title)]),
                             )
                             .clicked()
                             {
@@ -817,7 +818,7 @@ pub fn bookmarks_page(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
     if add {
         match parse_bookmark(&typed.marks.add) {
             Some(bookmark) if branding.bookmarks.iter().any(|b| b.url == bookmark.url) => {
-                "That address is already in the list.".clone_into(&mut typed.marks.note);
+                tr("forms.bookmark_duplicate").clone_into(&mut typed.marks.note);
             }
             Some(bookmark) => {
                 branding.bookmarks.push(bookmark);
@@ -862,7 +863,7 @@ pub fn network(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
         }
     });
     kit::group(ui, |ui| {
-        kit::form_row(ui, "Network name", "", |ui, id| {
+        kit::form_row(ui, tr("forms.network_name"), "", |ui, id| {
             let name = Input::new(&mut typed.ssid)
                 .width(ui.available_width().min(FIELD))
                 .show(ui)
@@ -882,7 +883,7 @@ pub fn network(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
         kit::separator(ui);
         switch_row(
             ui,
-            "Let contestants add other networks",
+            tr("forms.allow_other_wifi"),
             "",
             &mut settings.allow_other_wifi,
         );
@@ -890,8 +891,8 @@ pub fn network(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
     host_wifi_note(ui, typed);
     section_head(
         ui,
-        "Allowed websites",
-        "These sites and their subdomains. Everything else is blocked.",
+        tr("forms.allowed_sites"),
+        tr("forms.allowed_sites_hint"),
         |_| {},
     );
     allowed_sites(ui, settings, typed);
@@ -910,19 +911,19 @@ fn hinted_switch(ui: &mut Ui, label: &str, hint: &str, on: &mut bool) {
 
 /// The page "Devices": what a stick blocks.
 pub fn devices(ui: &mut Ui, settings: &mut Settings) {
-    section_head(ui, "Devices", "", |_| {});
+    section_head(ui, tr("forms.devices"), "", |_| {});
     kit::group(ui, |ui| {
         hinted_switch(
             ui,
-            "Block Bluetooth",
-            "Contestants cannot pair phones, headphones or keyboards",
+            tr("forms.block_bluetooth"),
+            tr("forms.block_bluetooth_hint"),
             &mut settings.block_bluetooth,
         );
         kit::separator(ui);
         hinted_switch(
             ui,
-            "Block contestant USB storage",
-            "Other USB sticks and drives do not show up on the stick",
+            tr("forms.block_usb"),
+            tr("forms.block_usb_hint"),
             &mut settings.block_usb_storage,
         );
     });
@@ -938,7 +939,7 @@ fn site_source(settings: &Settings, site: &str) -> String {
     let judge = ck_admin_core::contest_url(settings.contest.platform, "1")
         .and_then(|u| ck_admin_core::site_of(&u));
     if judge.as_deref().is_some_and(covers) {
-        return "From the contest".to_owned();
+        return tr("forms.source_contest").to_owned();
     }
     let language = ck_admin_core::LANGUAGES
         .iter()
@@ -950,7 +951,7 @@ fn site_source(settings: &Settings, site: &str) -> String {
             .filter_map(|(_, url)| ck_admin_core::site_of(url))
             .any(|s| covers(&s))
     {
-        return format!("From the {} language", language.name);
+        return trf("forms.source_language", &[("language", &language.name)]);
     }
     if settings
         .branding
@@ -959,27 +960,27 @@ fn site_source(settings: &Settings, site: &str) -> String {
         .filter_map(|b| ck_admin_core::site_of(&b.url))
         .any(|s| covers(&s))
     {
-        return "From a bookmark".to_owned();
+        return tr("forms.source_bookmark").to_owned();
     }
     if ck_admin_core::ALWAYS_ALLOWED_DOMAINS
         .iter()
         .any(|d| covers(d))
     {
-        return "Built-in".to_owned();
+        return tr("forms.source_built_in").to_owned();
     }
-    "Added by you".to_owned()
+    tr("forms.source_admin").to_owned()
 }
 
 /// Why a typed site cannot be added, or the site as the list stores it.
 fn site_to_add(settings: &Settings, text: &str) -> Result<String, String> {
     let site = normalize_site(text);
     if site.is_empty() {
-        return Err("Paste a link or a site name.".to_owned());
+        return Err(tr("forms.site_empty").to_owned());
     }
     if settings.network.allowed_domains.contains(&site)
         || ck_admin_core::added_sites(settings).contains(&site)
     {
-        return Err("That site is already in the list.".to_owned());
+        return Err(tr("forms.site_duplicate").to_owned());
     }
     ck_protocol::validate_allowed_site(&site).map_err(|error| error.to_string())?;
     Ok(site)
@@ -1003,14 +1004,14 @@ fn allowed_sites(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
         .collect();
     let spec = Spec {
         id: "all-sites",
-        title: "Allowed websites",
-        noun: "sites",
+        title: tr("forms.allowed_sites"),
+        noun: "forms.sites_count",
         cap: ck_protocol::MAX_ALLOWED_SITES,
-        add_hint: "Paste a link, e.g. https://www.kilonova.ro/problems",
-        add_label: "Add site",
-        add_name: "Site to add",
-        search_hint: "Search sites",
-        full: "The list is full: 200 sites at most.",
+        add_hint: tr("forms.site_add_hint"),
+        add_label: tr("forms.site_add"),
+        add_name: tr("forms.site_add_name"),
+        search_hint: tr("forms.site_search"),
+        full: tr("forms.sites_full"),
         first: 3,
     };
     let mut remove = None;
@@ -1028,14 +1029,16 @@ fn allowed_sites(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
                 let source = site_source(view, site);
                 let shown = site.trim_start_matches('.');
                 let sub = if *removable {
-                    format!("{source} \u{b7} saved as {site}")
+                    trf(
+                        "forms.site_saved_as",
+                        &[("source", &source), ("site", site)],
+                    )
                 } else {
-                    format!("{source} \u{b7} added for you")
+                    trf("forms.site_added_for_you", &[("source", &source)])
                 };
                 let (_, ()) = ListRow::new(shown, &sub).icon(Icon::Globe).show(ui, |ui| {
-                    if *removable
-                        && kit::icon_button(ui, Icon::Close, &format!("Remove {shown}")).clicked()
-                    {
+                    let name = trf("forms.site_remove", &[("site", &shown)]);
+                    if *removable && kit::icon_button(ui, Icon::Close, &name).clicked() {
                         remove = Some(at);
                     }
                 });
@@ -1060,12 +1063,7 @@ fn allowed_sites(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
 /// judge stay unreachable. A profile without the setting shows off.
 fn network_fallback(ui: &mut Ui, settings: &mut Settings) {
     let mut on = settings.fallback.as_ref().is_some_and(|f| f.enabled);
-    switch_row(
-        ui,
-        "Open a fallback page if the judges cannot be reached",
-        "",
-        &mut on,
-    );
+    switch_row(ui, tr("forms.fallback"), "", &mut on);
     set_fallback_enabled(settings, on);
     if on {
         kit::separator(ui);
@@ -1075,8 +1073,8 @@ fn network_fallback(ui: &mut Ui, settings: &mut Settings) {
             .map_or(DEFAULT_FALLBACK_AFTER_S, |f| f.after_s);
         number_row(
             ui,
-            "Wait before opening (seconds)",
-            "Seconds both must stay unreachable first: 60 to 600.",
+            tr("forms.fallback_wait"),
+            tr("forms.fallback_wait_hint"),
             held.to_string(),
             |text| {
                 set_fallback_delay(settings, text);
@@ -1114,17 +1112,17 @@ fn set_fallback_delay(settings: &mut Settings, text: &str) {
 
 /// What a stick asks for before the desktop appears.
 fn identity_card(ui: &mut Ui, settings: &mut Settings) {
-    titled(ui, "Contestant login", |ui| {
+    titled(ui, tr("forms.contestant_login"), |ui| {
         let options = [
-            (IdentityRequired::None, "Nothing"),
-            (IdentityRequired::Name, "Contestant name"),
-            (IdentityRequired::Team, "Team name"),
+            (IdentityRequired::None, tr("forms.ask_nothing")),
+            (IdentityRequired::Name, tr("forms.ask_name")),
+            (IdentityRequired::Team, tr("forms.ask_team")),
         ];
         // One select, so a stick can never ask for both.
         kit::form_row(
             ui,
-            "Ask contestants for",
-            "Name or team, typed before the desktop appears.",
+            tr("forms.ask_for"),
+            tr("forms.ask_for_hint"),
             |ui, id| {
                 narrow(ui, |ui| {
                     widgets::select(
@@ -1142,13 +1140,18 @@ fn identity_card(ui: &mut Ui, settings: &mut Settings) {
 
 /// The group "Stick identity": the name and the USB label.
 pub fn stick_identity(ui: &mut Ui, settings: &mut Settings) {
-    titled(ui, "Stick identity", |ui| {
-        text_row(ui, "Display name", "", &mut settings.branding.display_name);
+    titled(ui, tr("forms.stick_identity"), |ui| {
+        text_row(
+            ui,
+            tr("forms.display_name"),
+            "",
+            &mut settings.branding.display_name,
+        );
         kit::separator(ui);
         kit::form_row(
             ui,
-            "USB label",
-            "At most 11 characters, FAT rules.",
+            tr("forms.usb_label"),
+            tr("forms.usb_label_hint"),
             |ui, id| {
                 Input::new(&mut settings.branding.usb_label)
                     .mono()
@@ -1166,14 +1169,14 @@ pub fn team_and_site(ui: &mut Ui, pick: &mut crate::state::WritePick) {
     let key = ui.make_persistent_id("team-and-site-open");
     let open = ui.data(|data| data.get_temp::<bool>(key)).unwrap_or(false);
     let value = match (pick.team.trim(), pick.site.trim()) {
-        ("", "") => "Not set".to_owned(),
+        ("", "") => tr("forms.not_set").to_owned(),
         (team, "") => team.to_owned(),
         ("", site) => site.to_owned(),
         (team, site) => format!("{team} \u{b7} {site}"),
     };
-    kit::section_label(ui, "More");
+    kit::section_label(ui, tr("forms.more"));
     kit::group(ui, |ui| {
-        let (response, ()) = ListRow::new("Team and site", "").show(ui, |ui| {
+        let (response, ()) = ListRow::new(tr("forms.team_and_site"), "").show(ui, |ui| {
             let t = tokens(ui.ctx());
             let (rect, _) = ui.allocate_exact_size(vec2(14.0, 14.0), egui::Sense::hover());
             let icon = if open {
@@ -1189,19 +1192,9 @@ pub fn team_and_site(ui: &mut Ui, pick: &mut crate::state::WritePick) {
         }
         if open {
             kit::separator(ui);
-            text_row(
-                ui,
-                "Team",
-                "{team} in the computer name. Empty: default team.",
-                &mut pick.team,
-            );
+            text_row(ui, tr("forms.team"), tr("forms.team_hint"), &mut pick.team);
             kit::separator(ui);
-            text_row(
-                ui,
-                "Site",
-                "{site} in the computer name. Empty: default site.",
-                &mut pick.site,
-            );
+            text_row(ui, tr("forms.site"), tr("forms.site_hint"), &mut pick.site);
         }
     });
 }
@@ -1219,6 +1212,15 @@ fn capture_of(mode: RecordingMode) -> Capture {
         RecordingMode::Off => Capture::Off,
         RecordingMode::Snapshots => Capture::Screenshots,
         _ => Capture::Video,
+    }
+}
+
+/// What the profile summary says a recording mode is: the same words as the recording choice.
+pub fn recording_label(mode: RecordingMode) -> &'static str {
+    match capture_of(mode) {
+        Capture::Off => tr("common.off"),
+        Capture::Screenshots => tr("forms.screenshots"),
+        Capture::Video => tr("forms.video"),
     }
 }
 
@@ -1332,20 +1334,20 @@ fn pill_bar<T: Copy + PartialEq>(
 /// The page "Screen recording": what is recorded, and how it is uploaded.
 pub fn recording_page(ui: &mut Ui, settings: &mut Settings) {
     let t = tokens(ui.ctx());
-    section_head(ui, "Screen recording", "", |_| {});
+    section_head(ui, tr("forms.screen_recording"), "", |_| {});
     let recording = &mut settings.recording;
     let mut capture = capture_of(recording.mode);
     let mut mode = recording.mode;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 14.0;
         let kinds = [
-            (Capture::Off, "Off", Some(Capture::Off)),
+            (Capture::Off, tr("common.off"), Some(Capture::Off)),
             (
                 Capture::Screenshots,
-                "Screenshots",
+                tr("forms.screenshots"),
                 Some(Capture::Screenshots),
             ),
-            (Capture::Video, "Video", Some(Capture::Video)),
+            (Capture::Video, tr("forms.video"), Some(Capture::Video)),
         ];
         if pill_bar(ui, &mut capture, &kinds, 34.0) {
             mode = mode_for(capture, mode);
@@ -1354,8 +1356,8 @@ pub fn recording_page(ui: &mut Ui, settings: &mut Settings) {
             let (rect, _) = ui.allocate_exact_size(vec2(1.0, 22.0), egui::Sense::hover());
             ui.painter().rect_filled(rect, 0.0, t.c.line_strong);
             let qualities = [
-                (RecordingMode::Low, "Low", None),
-                (RecordingMode::Standard, "Standard", None),
+                (RecordingMode::Low, tr("forms.quality_low"), None),
+                (RecordingMode::Standard, tr("forms.quality_standard"), None),
             ];
             pill_bar(ui, &mut mode, &qualities, 28.0);
         }
@@ -1365,12 +1367,12 @@ pub fn recording_page(ui: &mut Ui, settings: &mut Settings) {
         return;
     }
     kit::group(ui, |ui| {
-        kit::form_row(ui, "Upload", "", |ui, _| {
+        kit::form_row(ui, tr("forms.upload"), "", |ui, _| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let options = [
-                    (UploadMode::Keep, "Don't upload"),
-                    (UploadMode::DuringContest, "While it runs"),
-                    (UploadMode::AfterContest, "After the contest"),
+                    (UploadMode::Keep, tr("forms.upload_keep")),
+                    (UploadMode::DuringContest, tr("forms.upload_during")),
+                    (UploadMode::AfterContest, tr("forms.upload_after")),
                 ];
                 kit::segmented(ui, &mut recording.upload, &options);
             });
@@ -1378,7 +1380,7 @@ pub fn recording_page(ui: &mut Ui, settings: &mut Settings) {
         kit::separator(ui);
         // A stick keeps its recordings unless the profile says when to delete them.
         let mut keep = recording.retention_days.is_none();
-        switch_row(ui, "Keep a copy on the stick", "", &mut keep);
+        switch_row(ui, tr("forms.keep_copy"), "", &mut keep);
         recording.retention_days = if keep {
             None
         } else {

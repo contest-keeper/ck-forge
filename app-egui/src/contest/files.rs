@@ -8,13 +8,14 @@ use eframe::egui::{self, Align, Layout, Ui};
 
 use super::library::{self, Library};
 use super::{forms, lists};
+use crate::i18n::{tr, trf, trn};
 use crate::kit::{self, Icon, ListRow, Pick};
 use crate::state::AppState;
 use crate::widgets::{self, Btn, Tone};
 
 const FOLDERS: [(FileTarget, &str); 2] = [
-    (FileTarget::Desktop, "Desktop"),
-    (FileTarget::Documents, "Documents"),
+    (FileTarget::Desktop, "files.folder_desktop"),
+    (FileTarget::Documents, "files.folder_documents"),
 ];
 
 pub struct Files {
@@ -73,8 +74,7 @@ const FIRST_FILES: usize = 4;
 const WINDOW_LIST: f32 = 400.0;
 
 fn megabytes(bytes: u64) -> String {
-    let tenths = bytes * 10 / (1024 * 1024);
-    format!("{}.{}", tenths / 10, tenths % 10)
+    crate::i18n::tenths(bytes * 10 / (1024 * 1024))
 }
 
 impl Files {
@@ -96,24 +96,26 @@ impl Files {
         let local = profile.files.len();
         let max_picks = MAX_DOC_PACKAGES.min(MAX_STICK_FILES.saturating_sub(local));
         let count = local + library.picked_count();
-        let sizes = format!(
-            "{count} of {MAX_STICK_FILES} files \u{b7} {} of {} MB",
-            megabytes(used),
-            MAX_STICK_FILES_TOTAL_BYTES / (1024 * 1024)
+        let sizes = trn(
+            "files.sizes",
+            MAX_STICK_FILES as u64,
+            &[
+                ("count", &count),
+                ("used", &megabytes(used)),
+                ("total", &(MAX_STICK_FILES_TOTAL_BYTES / (1024 * 1024))),
+            ],
         );
-        let desc = format!("Tick the files that go on the stick. {sizes}.");
+        let desc = trf("files.tick_hint", &[("sizes", &sizes)]);
         let full = count >= MAX_STICK_FILES;
         let mut open_add = false;
-        forms::section_head(ui, "Files for contestants", &desc, |ui| {
-            let add = Btn::new("Add file\u{2026}")
+        forms::section_head(ui, tr("files.title"), &desc, |ui| {
+            let add = Btn::new(tr("files.add_ellipsis"))
                 .primary()
                 .small()
                 .enabled(!full);
             open_add = add
                 .show(ui)
-                .on_disabled_hover_text(format!(
-                    "A stick can carry {MAX_STICK_FILES} files at most."
-                ))
+                .on_disabled_hover_text(trn("files.stick_max", MAX_STICK_FILES as u64, &[]))
                 .clicked();
         });
         let ctx = ui.ctx().clone();
@@ -125,10 +127,13 @@ impl Files {
             kit::row_line(ui);
             ui.horizontal(|ui| {
                 ui.add_space(12.0);
-                widgets::hint(ui, &format!("{count} of {MAX_STICK_FILES} files"));
+                widgets::hint(
+                    ui,
+                    &trn("files.count", MAX_STICK_FILES as u64, &[("count", &count)]),
+                );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.add_space(8.0);
-                    if Btn::new("View all\u{2026}").small().show(ui).clicked() {
+                    if Btn::new(tr("files.view_all")).small().show(ui).clicked() {
                         self.view_all = true;
                     }
                 });
@@ -177,12 +182,12 @@ impl Files {
             ctx,
             "all-files",
             640.0,
-            "Files for contestants",
+            tr("files.title"),
             false,
             |ui| {
                 kit::group(ui, |ui| {
                     ui.add_space(6.0);
-                    lists::search_row(ui, &mut search, "Search files", sizes);
+                    lists::search_row(ui, &mut search, tr("files.search"), sizes);
                     ui.add_space(6.0);
                     kit::separator(ui);
                     egui::ScrollArea::vertical()
@@ -209,7 +214,7 @@ impl Files {
             },
             |ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    Btn::new("Done").primary().show(ui).clicked()
+                    Btn::new(tr("common.done")).primary().show(ui).clicked()
                 })
                 .inner
             },
@@ -243,7 +248,7 @@ impl Files {
         if files.is_empty() || *budget == 0 {
             return;
         }
-        library::group_title(ui, "Other");
+        library::group_title(ui, tr("files.group_other"));
         for (at, file) in files.into_iter().enumerate() {
             if *budget == 0 {
                 break;
@@ -263,8 +268,8 @@ impl Files {
             let folder = FOLDERS
                 .iter()
                 .find(|(target, _)| *target == file.target)
-                .map_or("Documents", |(_, name)| name);
-            let sub = format!("From this computer \u{b7} on the {folder}");
+                .map_or("files.folder_documents", |(_, name)| name);
+            let sub = trf("files.local_sub", &[("folder", &tr(folder))]);
             let confirming = self.is_confirming(state.profile_path.as_ref(), &file.name);
             let (response, ()) = ListRow::new(&file.name, &sub)
                 .pick(Pick::Box)
@@ -272,17 +277,22 @@ impl Files {
                 .plain()
                 .show(ui, |ui| {
                     if confirming {
-                        if Btn::new("Cancel").small().show(ui).clicked() {
+                        if Btn::new(tr("common.cancel")).small().show(ui).clicked() {
                             *asked = Some(Asked::Cancel);
                         }
-                        if Btn::new("Remove").danger().small().show(ui).clicked() {
+                        if Btn::new(tr("common.remove"))
+                            .danger()
+                            .small()
+                            .show(ui)
+                            .clicked()
+                        {
                             *asked = Some(Asked::Confirm(file.name.clone()));
                         }
                     } else {
                         widgets::hint(ui, &size);
                         // Only what a viewer shows: opening a program here would run it.
                         if let Some(copy) = copy.filter(|copy| is_viewable(copy))
-                            && kit::icon_button(ui, Icon::Eye, "Open the file").clicked()
+                            && kit::icon_button(ui, Icon::Eye, tr("files.open")).clicked()
                         {
                             let _ = open::that(copy);
                         }
@@ -312,7 +322,7 @@ impl Files {
             ctx,
             "add-file",
             520.0,
-            "Add a file",
+            tr("files.add_title"),
             false,
             |ui| {
                 let mut dialog = dialog.borrow_mut();
@@ -321,8 +331,8 @@ impl Files {
                     ui,
                     &mut dialog.tab,
                     &[
-                        (AddTab::Hub, "From the Hub library"),
-                        (AddTab::Computer, "From this computer"),
+                        (AddTab::Hub, tr("files.tab_hub")),
+                        (AddTab::Computer, tr("files.tab_computer")),
                     ],
                 );
                 match dialog.tab {
@@ -349,16 +359,15 @@ impl Files {
                     let (label, ready) = match dialog.tab {
                         AddTab::Hub => {
                             let n = dialog.ticked.len();
-                            let word = if n == 1 { "file" } else { "files" };
-                            (format!("Add {n} {word}"), n > 0 && !saving)
+                            (trn("files.add_n", n as u64, &[]), n > 0 && !saving)
                         }
                         AddTab::Computer => (
-                            "Add file".to_owned(),
+                            tr("files.add").to_owned(),
                             dialog.source.is_some() && stick_room > 0,
                         ),
                     };
                     out.1 = Btn::new(&label).primary().enabled(ready).show(ui).clicked();
-                    out.0 = Btn::new("Cancel").show(ui).clicked();
+                    out.0 = Btn::new(tr("common.cancel")).show(ui).clicked();
                 });
                 out
             },
@@ -459,7 +468,7 @@ fn hub_tab(
     }
     kit::group(ui, |ui| {
         ui.add_space(6.0);
-        lists::search_row(ui, &mut dialog.search, "Search the library", "");
+        lists::search_row(ui, &mut dialog.search, tr("files.search_library"), "");
         ui.add_space(6.0);
         kit::separator(ui);
         egui::ScrollArea::vertical()
@@ -474,9 +483,9 @@ fn hub_tab(
     });
     if hub_room == 0 {
         let message = if stick_room == 0 {
-            format!("A stick can carry {MAX_STICK_FILES} files at most.")
+            trn("files.stick_max", MAX_STICK_FILES as u64, &[])
         } else {
-            format!("A contest can pick {MAX_DOC_PACKAGES} library files at most.")
+            trn("files.library_max", MAX_DOC_PACKAGES as u64, &[])
         };
         widgets::hint(ui, &message);
     }
@@ -506,16 +515,16 @@ fn computer_tab(ui: &mut Ui, source: Option<&std::path::Path>, target: &mut File
                         widgets::hint(ui, &format!("{place} \u{b7} {size}"));
                     }
                     None => {
-                        widgets::hint(ui, "No file chosen yet.");
+                        widgets::hint(ui, tr("files.none_chosen"));
                     }
                 }
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(12.0);
                 let label = if source.is_some() {
-                    "Choose another\u{2026}"
+                    tr("files.choose_another")
                 } else {
-                    "Choose a file\u{2026}"
+                    tr("files.choose")
                 };
                 choose = Btn::new(label).small().show(ui).clicked();
             });
@@ -524,8 +533,8 @@ fn computer_tab(ui: &mut Ui, source: Option<&std::path::Path>, target: &mut File
     });
     // Extension point: the Hub-library upload adds "Where should it live?" here, with "Only in this
     // profile" (what this tab does) and "In the Hub library". Not shown until that path exists.
-    widgets::strong(ui, "Put it on the stick in");
-    kit::segmented(ui, target, &FOLDERS);
+    widgets::strong(ui, tr("files.put_in"));
+    kit::segmented(ui, target, &FOLDERS.map(|(folder, key)| (folder, tr(key))));
     choose
 }
 
@@ -550,8 +559,7 @@ fn is_viewable(path: &std::path::Path) -> bool {
 fn size_text(bytes: u64) -> String {
     const MB: u64 = 1024 * 1024;
     if bytes >= MB {
-        let tenths = bytes * 10 / MB;
-        format!("{}.{} MB", tenths / 10, tenths % 10)
+        format!("{} MB", crate::i18n::tenths(bytes * 10 / MB))
     } else {
         format!("{} KB", bytes.div_ceil(1024))
     }

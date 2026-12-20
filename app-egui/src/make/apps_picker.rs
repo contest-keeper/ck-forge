@@ -9,6 +9,7 @@ use std::thread;
 use ck_admin_core::{CatalogApp, load_app_catalog, valid_package};
 use eframe::egui::{self, Context, Ui};
 
+use crate::i18n::{tr, trf};
 use crate::kit;
 use crate::widgets::{self, Btn, Input};
 
@@ -109,7 +110,7 @@ impl Picker {
         if self.catalog.is_none() && !self.loading && self.failure.is_empty() {
             self.load(ui.ctx());
         }
-        kit::section_label(ui, "Apps to add");
+        kit::section_label(ui, tr("apps.title"));
         if self.loading {
             if !self.status.is_empty() {
                 widgets::hint(ui, &format!("{}\u{2026}", self.status));
@@ -128,7 +129,7 @@ impl Picker {
         }
         if !self.failure.is_empty() {
             widgets::note(ui, widgets::Tone::Error, &self.failure.clone());
-            if Btn::new("Try again").small().show(ui).clicked() {
+            if Btn::new(tr("common.retry")).small().show(ui).clicked() {
                 self.failure.clear();
             }
             return;
@@ -137,26 +138,26 @@ impl Picker {
         let room = ui.available_width();
         ui.horizontal(|ui| {
             Input::new(&mut self.search)
-                .placeholder("Search apps, for example editor, python, ide")
+                .placeholder(tr("apps.search"))
                 .width((room - 190.0).max(120.0))
                 .show(ui);
-            let selected = format!("Selected ({})", self.selected.len());
+            let selected = trf("apps.selected", &[("count", &self.selected.len())]);
             kit::segmented(
                 ui,
                 &mut self.only_selected,
-                &[(false, "All"), (true, selected.as_str())],
+                &[(false, tr("apps.all")), (true, selected.as_str())],
             );
         });
         self.list(ui, locked);
         ui.horizontal(|ui| {
             let invalid = !self.typed.is_empty() && !valid_package(self.typed.trim());
             Input::new(&mut self.typed)
-                .placeholder("Or type an exact package name, for example htop")
+                .placeholder(tr("apps.type_package"))
                 .invalid(invalid)
                 .width((room - 140.0).max(120.0))
                 .show(ui);
             let name = self.typed.trim().to_owned();
-            if Btn::new("Add package")
+            if Btn::new(tr("apps.add_package"))
                 .small()
                 .enabled(!locked && valid_package(&name))
                 .show(ui)
@@ -197,7 +198,7 @@ impl Picker {
             Vec::new()
         };
         if rows.is_empty() && extra.is_empty() {
-            widgets::hint(ui, "No matching apps were found.");
+            widgets::hint(ui, tr("apps.none_found"));
         }
         let mut toggled = None;
         egui::ScrollArea::vertical()
@@ -226,7 +227,7 @@ impl Picker {
                             kit::row_line(ui);
                         }
                         first = false;
-                        let row = kit::ListRow::new(package, "Typed package")
+                        let row = kit::ListRow::new(package, tr("apps.typed_package"))
                             .pick(kit::Pick::Box)
                             .selected(true)
                             .dim(locked);

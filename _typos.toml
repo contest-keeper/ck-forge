@@ -3,5 +3,6 @@
 StrCpy = "StrCpy"
 
 # The changelog is generated and holds commit hashes.
+# The Romanian catalogue of the window, and the test that reads it, are in another language.
 [files]
-extend-exclude = ["CHANGELOG.md"]
+extend-exclude = ["CHANGELOG.md", "app-egui/i18n/ro.json", "app-egui/src/i18n/tests.rs"]

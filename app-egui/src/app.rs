@@ -7,6 +7,7 @@ use eframe::egui::{
 };
 
 use crate::chrome;
+use crate::i18n::{tr, trf};
 use crate::side::{hub_sign_in, settings, update_prompt};
 use crate::state::AppState;
 use crate::theme::{self, Tokens, Weight, font, tokens};
@@ -24,51 +25,51 @@ struct Step {
 
 const STEPS: [Step; 12] = [
     Step {
-        title: "Contest and profile",
-        hint: "Choose the contest and its settings",
+        title: "app.step_profile",
+        hint: "app.step_profile_hint",
     },
     Step {
-        title: "Base image",
-        hint: "The Keeper OS image to write",
+        title: "app.step_make",
+        hint: "app.step_make_hint",
     },
     Step {
-        title: "Sticks to write",
-        hint: "Find the USB sticks",
+        title: "app.step_sticks",
+        hint: "app.step_sticks_hint",
     },
     Step {
-        title: "Erase and write",
-        hint: "Review, confirm, write",
+        title: "app.step_write",
+        hint: "app.step_write_hint",
     },
     Step {
-        title: "Profiles",
-        hint: "Saved profiles",
+        title: "app.step_profiles",
+        hint: "app.step_profiles_hint",
     },
     Step {
-        title: "Images",
-        hint: "Base images",
+        title: "app.step_images",
+        hint: "app.step_images_hint",
     },
     Step {
-        title: "Files",
-        hint: "Files the Hub offers for sticks",
+        title: "app.step_files",
+        hint: "app.step_files_hint",
     },
     Step {
-        title: "Add sticks to Hub",
-        hint: "Sticks written while offline",
+        title: "app.step_add",
+        hint: "app.step_add_hint",
     },
     Step {
-        title: "Retire old sticks",
-        hint: "Old keys of rewritten sticks",
+        title: "app.step_retire",
+        hint: "app.step_retire_hint",
     },
     Step {
-        title: "Check stick",
-        hint: "Compare a stick against its image",
+        title: "app.step_check",
+        hint: "app.step_check_hint",
     },
     Step {
-        title: "Profile",
+        title: "app.step_edit",
         hint: "",
     },
     Step {
-        title: "Settings",
+        title: "app.step_settings",
         hint: "",
     },
 ];
@@ -385,7 +386,7 @@ impl Forge {
             .as_ref()
             .map(|profile| profile.name.as_str())
             .filter(|name| !name.is_empty())
-            .unwrap_or("No profile yet");
+            .unwrap_or(tr("app.no_profile"));
         widgets::paragraph(ui, name, Weight::Bold, t.rem(0.82), t.c.text, 1.35);
         self.settings.show(ui, &mut self.state);
     }
@@ -400,11 +401,7 @@ impl Forge {
     /// Why the window stayed on the profile, or else what the profile's file holds.
     fn footer_message(&self, ui: &mut Ui, t: &Tokens) {
         if self.close_refused {
-            widgets::note(
-                ui,
-                Tone::Warn,
-                "An operation is still in progress. Please wait for it to finish, or cancel it, before closing.",
-            );
+            widgets::note(ui, Tone::Warn, tr("app.close_refused"));
         } else if !self.leave_failure.is_empty() {
             ScrollArea::vertical()
                 .id_salt("leave")
@@ -414,21 +411,19 @@ impl Forge {
                 });
         } else if self.step == PROFILE && t.classic() {
             let text = match &self.state.profile_path {
-                None => "Not saved yet. Selecting Continue will save it.".to_owned(),
-                Some(_) if self.state.is_unsaved() => {
-                    "You have unsaved changes. Selecting Continue will save them.".to_owned()
-                }
+                None => tr("app.not_saved").to_owned(),
+                Some(_) if self.state.is_unsaved() => tr("app.unsaved_changes").to_owned(),
                 Some(_) => "\u{2713}".to_owned(),
             };
             let label = widgets::paragraph(ui, &text, Weight::Regular, t.s.hint, t.c.muted, 1.35);
             // The tick has no words, so the word "Saved" and the file are on hover.
             if let Some(path) = &self.state.profile_path {
-                let saved = if self.state.is_unsaved() {
-                    ""
+                let tip = if self.state.is_unsaved() {
+                    path.display().to_string()
                 } else {
-                    "Saved \u{b7} "
+                    trf("app.saved_path", &[("path", &path.display())])
                 };
-                label.on_hover_text(format!("{saved}{}", path.display()));
+                label.on_hover_text(tip);
             }
         }
     }
@@ -568,17 +563,22 @@ fn step_button(ui: &mut Ui, at: usize, step: &Step, on: bool, done: bool) -> egu
         job.wrap.max_width = wrap;
         ui.painter().layout_job(job)
     };
-    let title = galley(step.title, Weight::Semibold, t.s.step_title, title_color);
-    let hint = galley(step.hint, Weight::Regular, t.s.step_hint, hint_color);
+    let title = galley(
+        tr(step.title),
+        Weight::Semibold,
+        t.s.step_title,
+        title_color,
+    );
+    let hint = galley(tr(step.hint), Weight::Regular, t.s.step_hint, hint_color);
     let text_height = title.size().y + hint.size().y;
     let height = (text_height + 16.0).max(t.s.step_height);
     let (rect, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
     response.widget_info(|| {
         let name = if done {
-            format!("{} (done)", step.title)
+            trf("app.step_done", &[("title", &tr(step.title))])
         } else {
-            step.title.to_owned()
+            tr(step.title).to_owned()
         };
         WidgetInfo::selected(Role::Button, true, on, name)
     });
@@ -773,7 +773,7 @@ mod tests {
 
     #[test]
     fn the_steps_of_the_design_come_first_and_in_order() {
-        let titles: Vec<_> = STEPS.iter().map(|step| step.title).collect();
+        let titles: Vec<_> = STEPS.iter().map(|step| tr(step.title)).collect();
         assert_eq!(STEPS.len(), SETTINGS + 1);
         assert_eq!(
             [titles[PROFILE], titles[MAKE], titles[STICKS], titles[WRITE]],

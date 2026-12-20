@@ -7,6 +7,7 @@ mod app;
 mod chrome;
 mod contest;
 mod folder;
+mod i18n;
 mod kit;
 mod log;
 mod make;

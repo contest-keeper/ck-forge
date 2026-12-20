@@ -13,6 +13,8 @@ use ck_admin_core::{
     save_hub_profile, vault,
 };
 
+use crate::i18n::tr;
+
 /// What the profile editor has to do after a request ended.
 pub enum Outcome {
     Listed(Vec<ProfileSummary>),
@@ -55,7 +57,7 @@ impl Default for Panel {
 fn as_admin<T>(
     request: impl FnOnce(&ck_admin_core::HubSession) -> Result<T, ck_admin_core::Error>,
 ) -> Result<T, String> {
-    let session = vault::load().ok_or_else(|| "Please sign in to the Hub first.".to_owned())?;
+    let session = vault::load().ok_or_else(|| tr("hub_profiles.sign_in_first").to_owned())?;
     vault::forget_ended(&session, request(&session)).map_err(|e| e.to_string())
 }
 
@@ -132,7 +134,7 @@ impl Panel {
         // The Hub copy is replaced before the local file is checked, so a profile with problems must
         // never be sent: the same check as a local save.
         if !profile.problems().is_empty() {
-            return Err("Please correct the problems in the profile first. Settings that cannot be saved cannot be sent to the Hub.".to_owned());
+            return Err(tr("hub_profiles.fix_problems_first").to_owned());
         }
         let assigned = profile.hub_id.is_none().then(new_profile_id);
         if assigned.is_some() {
@@ -157,7 +159,7 @@ impl Panel {
     ) {
         self.start(ctx, move || {
             let session =
-                vault::load().ok_or_else(|| "Please sign in to the Hub first.".to_owned())?;
+                vault::load().ok_or_else(|| tr("hub_profiles.sign_in_first").to_owned())?;
             match vault::forget_ended(&session, delete_profile(HUB_URL, &session, &id, force)) {
                 Ok(()) => {}
                 // Nothing is deleted yet: the admin is asked whether to delete anyway.

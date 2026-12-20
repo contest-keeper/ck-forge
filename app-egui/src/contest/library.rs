@@ -10,6 +10,7 @@ use ck_admin_core::{
 use ck_protocol::MAX_DOC_PACKAGES;
 use eframe::egui::{self, Context, Ui};
 
+use crate::i18n::{tr, trf, trn};
 use crate::kit::{self, Icon, ListRow, Pick};
 use crate::make::format;
 use crate::state::AppState;
@@ -109,7 +110,7 @@ fn ask_hub<T: Send + 'static>(
     let (sender, ctx) = (sender.clone(), ctx.clone());
     thread::spawn(move || {
         let answer = vault::load()
-            .ok_or_else(|| "Please sign in to the Hub first.".to_owned())
+            .ok_or_else(|| tr("library.sign_in_first").to_owned())
             .and_then(|session| {
                 vault::forget_ended(&session, ask(&session)).map_err(|error| error.to_string())
             });
@@ -157,7 +158,7 @@ impl Library {
                 Event::Previewed(Ok(path)) => {
                     self.previewing = None;
                     if let Err(error) = open::that(&path) {
-                        self.failure = format!("The file could not be opened: {error}");
+                        self.failure = trf("library.open_failed", &[("error", &error)]);
                     }
                 }
                 Event::Previewed(Err(why)) => {
@@ -180,7 +181,7 @@ impl Library {
                     match answer {
                         Ok(()) => {
                             self.save_failure.clear();
-                            self.saved = format!("Saved the files of {contest}.");
+                            self.saved = trf("library.saved", &[("contest", &contest)]);
                             if self.picks_for.as_ref().map(|(_, c)| c) == Some(&contest) {
                                 self.picks = Picks::Known(submitted.clone());
                                 if self.draft.as_ref() == Some(&submitted) {
@@ -282,7 +283,7 @@ impl Library {
     pub fn add_from_computer(&mut self) {
         let Some(path) = rfd::FileDialog::new()
             .add_filter(
-                "Documents and pictures",
+                tr("library.filter_documents"),
                 &["md", "html", "htm", "txt", "pdf", "png", "jpg", "jpeg"],
             )
             .pick_file()
@@ -319,34 +320,34 @@ impl Library {
             ctx,
             "add-library-file",
             440.0,
-            "Add to the Hub library",
+            tr("library.add_title"),
             false,
             |ui| {
-                widgets::hint(
-                    ui,
-                    &format!("{name}. It will be shared with every contest of your organization."),
-                );
-                widgets::field(ui, "Title", None, None, |ui, id| {
+                widgets::hint(ui, &trf("library.add_shared", &[("name", &name)]));
+                widgets::field(ui, tr("library.title"), None, None, |ui, id| {
                     Input::new(&mut adding.title).show(ui).labelled_by(id);
                 });
-                widgets::strong(ui, "Languages (none means all)");
+                widgets::strong(ui, tr("library.languages"));
                 for (on, (_, label)) in adding.languages.iter_mut().zip(LANGUAGES) {
                     widgets::check(ui, on, label);
                 }
                 if too_big {
-                    widgets::note(ui, Tone::Error, "The Hub takes files up to 8 MB.");
+                    widgets::note(ui, Tone::Error, tr("library.too_big"));
                 }
                 widgets::note(ui, Tone::Error, &adding.failure);
             },
             |ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
-                    upload = Btn::new("Upload")
+                    upload = Btn::new(tr("library.upload"))
                         .primary()
                         .enabled(ready)
                         .show(ui)
                         .clicked();
-                    cancel = Btn::new("Cancel").enabled(!busy).show(ui).clicked();
+                    cancel = Btn::new(tr("common.cancel"))
+                        .enabled(!busy)
+                        .show(ui)
+                        .clicked();
                 });
             },
             true,
@@ -390,14 +391,14 @@ impl Library {
     /// The eye of a row: opens the file in the viewer; archives cannot be read here.
     fn eye(&mut self, ui: &mut Ui, doc: &LibraryDoc, ctx: &Context) {
         let label = if doc.can_preview() {
-            "Open the file"
+            tr("library.open_file")
         } else {
-            "Archives cannot be previewed"
+            tr("library.no_preview")
         };
         if self.previewing.as_deref() == Some(doc.id.as_str()) {
             let size = ui.spacing().interact_size.y;
             ui.add_sized([size, size], egui::Spinner::new().size(14.0))
-                .on_hover_text("Downloading the file");
+                .on_hover_text(tr("library.downloading"));
             return;
         }
         let eye = ui
@@ -412,11 +413,7 @@ impl Library {
 
     pub fn show(&mut self, ui: &mut Ui, state: &AppState) {
         if state.hub_email.is_none() {
-            widgets::note(
-                ui,
-                Tone::Warn,
-                "Please sign in to the Hub to see its files.",
-            );
+            widgets::note(ui, Tone::Warn, tr("library.sign_in_to_see"));
             return;
         }
         if !self.failure.is_empty() {
@@ -429,7 +426,7 @@ impl Library {
             return;
         };
         if docs.is_empty() {
-            widgets::hint(ui, "The Hub offers no files yet.");
+            widgets::hint(ui, tr("library.no_files"));
             return;
         }
         let docs = docs.clone();
@@ -458,10 +455,10 @@ impl Library {
     /// The picker of the page "Base image": the Hub's files, ticked for the contest.
     pub fn picker(&mut self, ui: &mut Ui, state: &AppState, ctx: &Context) {
         let note = match &self.picks {
-            Picks::Known(_) => format!("{} picked", self.picked_count()),
+            Picks::Known(_) => trn("library.picked", self.picked_count() as u64, &[]),
             _ => String::new(),
         };
-        kit::section_label_note(ui, "Documents", &note);
+        kit::section_label_note(ui, tr("library.documents"), &note);
         let local = state.profile.as_ref().map_or(0, |p| p.files.len());
         let max_picks = MAX_DOC_PACKAGES.min(ck_protocol::MAX_STICK_FILES.saturating_sub(local));
         kit::group(ui, |ui| {
@@ -506,7 +503,7 @@ impl Library {
             .or_else(|| match &self.picks {
                 Picks::Known(_) => None,
                 Picks::Failed(why) => Some(why.clone()),
-                _ => Some("Asking the Hub\u{2026}".to_owned()),
+                _ => Some(tr("library.asking").to_owned()),
             })
     }
 
@@ -529,7 +526,7 @@ impl Library {
             .filter(|doc| !picked.contains(&doc.id) && found(search, doc))
             .collect();
         if docs.is_empty() {
-            row_text(ui, "Nothing more to add.");
+            row_text(ui, tr("library.nothing_more"));
             return;
         }
         for (language, members) in by_language(&docs) {
@@ -623,13 +620,8 @@ impl Library {
         }
         let Some(contest) = contest else { return };
         match &self.picks {
-            Picks::Waiting => row_text(ui, "Asking the Hub\u{2026}"),
-            Picks::NotOnHub => row_text(
-                ui,
-                &format!(
-                    "The Hub has no contest named \"{contest}\", so files cannot be picked for it."
-                ),
-            ),
+            Picks::Waiting => row_text(ui, tr("library.asking")),
+            Picks::NotOnHub => row_text(ui, &trf("library.no_contest", &[("contest", &contest)])),
             Picks::Failed(why) => {
                 let why = why.clone();
                 ui.horizontal(|ui| {
@@ -638,7 +630,7 @@ impl Library {
                 });
                 ui.horizontal(|ui| {
                     ui.add_space(12.0);
-                    if Btn::new("Try again").small().show(ui).clicked() {
+                    if Btn::new(tr("common.retry")).small().show(ui).clicked() {
                         self.ask_picks(ctx);
                     }
                 });
@@ -673,22 +665,19 @@ impl Library {
     /// Why files cannot be picked now, in words, or none.
     fn cannot_pick(&self, state: &AppState, contest: Option<&str>) -> Option<String> {
         if state.hub_email.is_none() {
-            return Some("Sign in to the Hub to pick documents.".to_owned());
+            return Some(tr("library.sign_in_to_pick").to_owned());
         }
         if contest.is_none() {
-            return Some(
-                "Choose a contest in the first step. Documents are picked for a contest."
-                    .to_owned(),
-            );
+            return Some(tr("library.choose_contest").to_owned());
         }
         match &self.docs {
-            None if self.loading => Some("Asking the Hub\u{2026}".to_owned()),
+            None if self.loading => Some(tr("library.asking").to_owned()),
             None => Some(if self.failure.is_empty() {
-                "The Hub has not listed its files yet.".to_owned()
+                tr("library.not_listed").to_owned()
             } else {
                 self.failure.clone()
             }),
-            Some(docs) if docs.is_empty() => Some("The Hub offers no files yet.".to_owned()),
+            Some(docs) if docs.is_empty() => Some(tr("library.no_files").to_owned()),
             Some(_) => None,
         }
     }
@@ -818,7 +807,7 @@ impl Library {
         ui.horizontal(|ui| {
             ui.add_space(12.0);
             let dirty = self.draft.is_some();
-            let save = Btn::new("Save picks")
+            let save = Btn::new(tr("library.save_picks"))
                 .small()
                 .primary()
                 .enabled(dirty && !self.saving)
@@ -826,10 +815,7 @@ impl Library {
             if save.clicked() {
                 self.save_draft(ctx, contest);
             }
-            widgets::hint(
-                ui,
-                &format!("For the contest {contest}. The stick gets them when it is written."),
-            );
+            widgets::hint(ui, &trf("library.for_contest", &[("contest", &contest)]));
         });
         ui.add_space(4.0);
     }
@@ -857,7 +843,7 @@ fn by_language(docs: &[LibraryDoc]) -> Vec<(String, Vec<usize>)> {
         let language = doc
             .languages
             .first()
-            .map_or("All languages", String::as_str);
+            .map_or(tr("library.all_languages"), String::as_str);
         match groups.iter_mut().find(|(name, _)| name == language) {
             Some((_, members)) => members.push(at),
             None => groups.push((language.to_owned(), vec![at])),

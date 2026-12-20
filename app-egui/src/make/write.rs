@@ -17,6 +17,7 @@ use ck_admin_core::{
 use ck_writer::{Disk, list_disks};
 use eframe::egui::{self, Align, Context, Ui};
 
+use crate::i18n::{tenths, tr, trf, trn};
 use crate::kit;
 use crate::make::format::{self, stick_label};
 use crate::make::progress::Bar;
@@ -57,7 +58,7 @@ enum Lookup {
 
 /// Asks the Hub for its sticks.
 fn hub_sticks() -> Result<Vec<HubStick>, String> {
-    let session = vault::load().ok_or_else(|| "Please sign in to the Hub first.".to_owned())?;
+    let session = vault::load().ok_or_else(|| tr("write.sign_in_first").to_owned())?;
     vault::forget_ended(&session, list_sticks(HUB_URL, &session)).map_err(|e| e.to_string())
 }
 
@@ -188,7 +189,7 @@ impl Default for Screen {
 /// Whether the window writes the sticks itself, through the permission prompt of the system.
 pub(super) const CAN_WRITE: bool = cfg!(any(windows, target_os = "macos"));
 
-const UNSUPPORTED_WRITE_MESSAGE: &str = "Writing directly to a USB stick is supported only on Windows and macOS. Use \"Write into an image file\" below to save a stick image, then write it to a stick with your system's disk writer.";
+const UNSUPPORTED_WRITE_MESSAGE: &str = "write.unsupported";
 
 /// The disks that held a stick the Hub still knows as working.
 fn matched(disks: &[Disk], sticks: &[HubStick]) -> BTreeMap<u32, HubStick> {
@@ -209,10 +210,6 @@ fn matched(disks: &[Disk], sticks: &[HubStick]) -> BTreeMap<u32, HubStick> {
         }
     }
     known
-}
-
-fn disk_word(count: usize) -> &'static str {
-    if count == 1 { "disk" } else { "disks" }
 }
 
 impl Screen {
@@ -409,12 +406,10 @@ impl Screen {
         let took = format::duration(job.started.elapsed().as_secs());
         match &result {
             Ok(_) => {
-                let what = match job.disks {
-                    0 => "into the test file (no stick was written)".to_owned(),
-                    1 => "on the stick".to_owned(),
-                    count => format!("on {count} sticks"),
+                self.success = match job.disks {
+                    0 => trf("write.success_file", &[("took", &took)]),
+                    count => trn("write.success_sticks", count as u64, &[("took", &took)]),
                 };
-                self.success = format!("Written and read back {what} in {took}.");
             }
             Err(why) => self.failure.clone_from(why),
         }
@@ -539,7 +534,7 @@ impl Screen {
     /// Starts the write on its own thread.
     fn start(&mut self, target: Target, before: Vec<HubStick>, retire: bool, ctx: &Context) {
         let Some(request) = self.request(target) else {
-            "Please choose a base image and save the profile first.".clone_into(&mut self.failure);
+            tr("write.choose_base_and_profile").clone_into(&mut self.failure);
             return;
         };
         let disks = request.disks.len();
@@ -573,46 +568,44 @@ impl Screen {
         // Switched off again, the developer tools must not go on allowing what they allowed.
         self.allow_virtual &= dev;
         if self.listing {
-            widgets::hint(ui, "Looking for disks\u{2026}");
+            widgets::hint(ui, tr("write.looking_for_disks"));
         } else if !self.has_listed && idle && (self.ready() || !CAN_WRITE) {
             // The list is there on arriving; "Find sticks" asks again.
             self.list(ui.ctx().clone());
         }
         if !self.ready() {
-            widgets::hint(
-                ui,
-                "Please choose a base image first, so that Forge can check that the sticks are large enough.",
-            );
+            widgets::hint(ui, tr("write.choose_base_first"));
         }
         self.disks_ui(ui, idle && CAN_WRITE);
         let can_find = idle && (self.ready() || !CAN_WRITE) && !self.listing;
-        if Btn::new("Find sticks").enabled(can_find).show(ui).clicked() {
+        if Btn::new(tr("write.find_sticks"))
+            .enabled(can_find)
+            .show(ui)
+            .clicked()
+        {
             self.list(ui.ctx().clone());
         }
-        kit::section_label(ui, "Write options");
+        kit::section_label(ui, tr("write.options"));
         kit::group(ui, |ui| {
             kit::form_row(
                 ui,
-                "Write without contest documents",
-                "If the Hub has no document list for this contest.",
+                tr("write.no_docs"),
+                tr("write.no_docs_hint"),
                 |ui, _| {
                     ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                         ui.add_enabled_ui(idle, |ui| {
-                            kit::switch(
-                                ui,
-                                &mut self.allow_no_docs,
-                                "Write without contest documents",
-                            );
+                            kit::switch(ui, &mut self.allow_no_docs, tr("write.no_docs"));
                         });
                     });
                 },
             );
             if dev {
                 kit::separator(ui);
-                kit::form_row(ui, "Also show virtual disks", "For testing.", |ui, _| {
+                let (label, hint) = (tr("write.virtual_disks"), tr("write.virtual_disks_hint"));
+                kit::form_row(ui, label, hint, |ui, _| {
                     ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                         ui.add_enabled_ui(idle, |ui| {
-                            kit::switch(ui, &mut self.allow_virtual, "Also show virtual disks");
+                            kit::switch(ui, &mut self.allow_virtual, label);
                         });
                     });
                 });
@@ -631,21 +624,16 @@ impl Screen {
         match &self.lookup {
             Lookup::Settled => {}
             Lookup::Pending => {
-                widgets::hint(
-                    ui,
-                    "Checking which sticks these disks held before. Writing waits for the Hub.",
-                );
+                widgets::hint(ui, tr("write.lookup_pending"));
             }
             Lookup::Failed(why) => {
-                let text = format!(
-                    "Forge could not check which sticks these disks previously held: {why}"
-                );
+                let text = trf("write.lookup_failed", &[("error", why)]);
                 widgets::note(ui, Tone::Error, &text);
                 ui.horizontal(|ui| {
-                    if Btn::new("Check again").small().show(ui).clicked() {
+                    if Btn::new(tr("write.check_again")).small().show(ui).clicked() {
                         self.look_up_earlier(ui.ctx().clone());
                     }
-                    let without = Btn::new("Continue without the check").small();
+                    let without = Btn::new(tr("write.continue_without_check")).small();
                     if without.show(ui).clicked() {
                         self.lookup = Lookup::Settled;
                     }
@@ -657,19 +645,11 @@ impl Screen {
     /// Key handling notes for the selected base image and sign-in state.
     pub(super) fn key_ui(&self, ui: &mut Ui) {
         if self.must_sign_in() {
-            widgets::note(
-                ui,
-                Tone::Error,
-                "Please sign in to the Hub (bottom left). Sticks are enrolled with the Hub when they first start.",
-            );
+            widgets::note(ui, Tone::Error, tr("write.must_sign_in"));
         } else if let Some(why) = &self.support.refusal {
             widgets::note(ui, Tone::Error, why);
         } else if self.enrolment_missing() && self.base.is_some() {
-            widgets::note(
-                ui,
-                Tone::Error,
-                "This image cannot be enrolled with the Hub. Please choose a newer Keeper OS image.",
-            );
+            widgets::note(ui, Tone::Error, tr("write.image_cannot_enrol"));
         }
     }
 
@@ -692,17 +672,22 @@ impl Screen {
                 first = false;
                 let before = self.earlier.get(&disk.number);
                 let state = match (&refusal, before) {
-                    (Some(_), _) => "Too small for this image".to_owned(),
-                    (None, Some(stick)) => format!("Written before as {}", stick_label(stick)),
-                    (None, None) => "Safe to write".to_owned(),
+                    (Some(_), _) => tr("write.too_small").to_owned(),
+                    (None, Some(stick)) => {
+                        trf("write.written_before", &[("stick", &stick_label(stick))])
+                    }
+                    (None, None) => tr("write.safe").to_owned(),
                 };
                 let sub = format!("{} \u{b7} {state}", disk.bus_type);
                 let name = disk
                     .friendly_name
                     .as_deref()
                     .filter(|n| !n.is_empty())
-                    .unwrap_or("unnamed");
-                let name = format!("Disk {} \u{b7} {name}", disk.number);
+                    .unwrap_or(tr("write.unnamed"));
+                let name = trf(
+                    "write.disk_name",
+                    &[("number", &disk.number), ("name", &name)],
+                );
                 let ticked = self.chosen.contains(&disk.number);
                 let refused = refusal.is_some();
                 let row = kit::ListRow::new(&name, &sub)
@@ -711,7 +696,10 @@ impl Screen {
                     .dim(refused);
                 let (response, _) = ui
                     .add_enabled_ui(pick, |ui| {
-                        row.show(ui, |ui| widgets::strong(ui, &disk.size_text()).clone())
+                        row.show(ui, |ui| {
+                            widgets::strong(ui, &format!("{} GB", tenths(disk.size / 100_000_000)))
+                                .clone()
+                        })
                     })
                     .inner;
                 if response.clicked() && !refused {
@@ -724,7 +712,7 @@ impl Screen {
             }
         });
         if shown == 0 && self.has_listed && !self.listing {
-            widgets::hint(ui, "No removable USB sticks were found.");
+            widgets::hint(ui, tr("write.no_sticks_found"));
         }
     }
 
@@ -734,10 +722,7 @@ impl Screen {
         if !CAN_WRITE {
             Self::unsupported_ui(ui);
         } else if self.chosen.is_empty() {
-            widgets::hint(
-                ui,
-                "Please select at least one stick on the Sticks to write step.",
-            );
+            widgets::hint(ui, tr("write.select_a_stick"));
         } else {
             self.summary_ui(ui, profile);
             self.danger_ui(ui, locked);
@@ -755,22 +740,23 @@ impl Screen {
     /// What will be written.
     fn summary_ui(&self, ui: &mut Ui, profile: &str) {
         let count = self.chosen.len();
-        let sticks = format!("{count} ({} {})", disk_word(count), self.names());
+        let names = self.names();
+        let sticks = trn("write.summary_sticks", count as u64, &[("disks", &names)]);
         let base = self
             .base
             .as_deref()
-            .map_or_else(|| "none chosen".to_owned(), format::file_name);
+            .map_or_else(|| tr("write.none_chosen").to_owned(), format::file_name);
         let profile = if profile.is_empty() {
-            "unnamed"
+            tr("write.unnamed")
         } else {
             profile
         };
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
             let rows = [
-                ("Sticks", sticks.as_str()),
-                ("Base image", base.as_str()),
-                ("Profile", profile),
+                (tr("write.row_sticks"), sticks.as_str()),
+                (tr("write.row_base_image"), base.as_str()),
+                (tr("write.row_profile"), profile),
             ];
             widgets::summary(ui, &rows);
         });
@@ -780,9 +766,8 @@ impl Screen {
     fn danger_ui(&mut self, ui: &mut Ui, locked: bool) {
         let count = self.chosen.len();
         let text = match (&self.job, count) {
-            (Some(_), _) => "Writing\u{2026}".to_owned(),
-            (None, 1) => "Erase and write\u{2026}".to_owned(),
-            (None, count) => format!("Erase and write {count} sticks\u{2026}"),
+            (Some(_), _) => tr("write.writing").to_owned(),
+            (None, count) => trn("write.erase_and_write_count", count as u64, &[]),
         };
         let idle = !locked && self.job.is_none();
         let enabled = idle && self.can_write(locked) && matches!(self.lookup, Lookup::Settled);
@@ -827,22 +812,27 @@ impl Screen {
             .iter()
             .filter(|disk| self.chosen.contains(&disk.number))
             .map(|disk| {
-                format!(
-                    "Disk {} \u{b7} {} ({})",
-                    disk.number,
-                    disk.friendly_name.as_deref().unwrap_or("unnamed"),
-                    format::bytes(disk.size)
+                trf(
+                    "write.erase_disk_name",
+                    &[
+                        ("number", &disk.number),
+                        (
+                            "name",
+                            &disk.friendly_name.as_deref().unwrap_or(tr("write.unnamed")),
+                        ),
+                        ("size", &format::bytes(disk.size)),
+                    ],
                 )
             })
             .collect();
         let title = match names.as_slice() {
-            [one] => format!("Erase {one}?"),
-            _ => format!("Erase {} sticks?", names.len()),
+            [one] => trf("write.erase_one", &[("disk", one)]),
+            _ => trn("write.erase_many", names.len() as u64, &[]),
         };
         let image = self
             .base
             .as_deref()
-            .map_or_else(|| "the base image".to_owned(), format::file_name);
+            .map_or_else(|| tr("write.the_base_image").to_owned(), format::file_name);
         let before: Vec<String> = self
             .chosen
             .iter()
@@ -850,7 +840,7 @@ impl Screen {
             .map(stick_label)
             .collect();
         let profile = if profile.is_empty() {
-            "the profile"
+            tr("write.the_profile")
         } else {
             profile
         };
@@ -865,9 +855,10 @@ impl Screen {
                 let t = tokens(ui.ctx());
                 widgets::paragraph(
                     ui,
-                    &format!(
-                        "Everything on {} erased and {image} is written with the profile {profile}. This cannot be undone.",
-                        if names.len() == 1 { "it is" } else { "them is" }
+                    &trn(
+                        "write.erase_warning",
+                        names.len() as u64,
+                        &[("image", &image), ("profile", &profile)],
                     ),
                     Weight::Regular,
                     t.s.rem,
@@ -878,21 +869,17 @@ impl Screen {
                     widgets::note(
                         ui,
                         Tone::Warn,
-                        &format!(
-                            "Written before as {}. The old key can be retired after the write (Retire old sticks).",
-                            before.join(", ")
+                        &trf(
+                            "write.written_before_note",
+                            &[("sticks", &before.join(", "))],
                         ),
                     );
                 }
-                widgets::check(
-                    ui,
-                    understood,
-                    "I understand everything on this disk will be erased.",
-                );
+                widgets::check(ui, understood, tr("write.understand_erase"));
             },
             |ui| {
                 let mut answer = None;
-                if Btn::new("Erase and write")
+                if Btn::new(tr("write.erase_and_write"))
                     .danger()
                     .enabled(can_erase)
                     .show(ui)
@@ -900,7 +887,7 @@ impl Screen {
                 {
                     answer = Some(true);
                 }
-                if Btn::new("Cancel").show(ui).clicked() {
+                if Btn::new(tr("common.cancel")).show(ui).clicked() {
                     answer = Some(false);
                 }
                 answer
@@ -928,20 +915,13 @@ impl Screen {
         let Some(job) = &self.job else {
             return;
         };
-        widgets::note(
-            ui,
-            Tone::Error,
-            "Please do not unplug the sticks or close this window until the write has finished.",
-        );
+        widgets::note(ui, Tone::Error, tr("write.do_not_unplug"));
         job.bar.show(ui);
         let cancelling = job.cancel.load(Ordering::Relaxed);
         if cancelling {
-            widgets::hint(
-                ui,
-                "Cancelling. The stick will be only partly written and must be written again.",
-            );
+            widgets::hint(ui, tr("write.cancelling"));
         }
-        let cancel = Btn::new("Cancel").small().enabled(!cancelling);
+        let cancel = Btn::new(tr("common.cancel")).small().enabled(!cancelling);
         if cancel.show(ui).clicked() {
             job.cancel.store(true, Ordering::Relaxed);
         }
@@ -949,7 +929,7 @@ impl Screen {
 
     /// Where the window cannot write sticks directly, explain the file workflow instead.
     fn unsupported_ui(ui: &mut Ui) {
-        widgets::hint(ui, UNSUPPORTED_WRITE_MESSAGE);
+        widgets::hint(ui, tr(UNSUPPORTED_WRITE_MESSAGE));
     }
 
     /// The question about old keys, while a write waits for its answer.
@@ -967,27 +947,24 @@ impl Screen {
 
     /// The same write and check into a file, with no permission prompt.
     pub fn file_ui(&mut self, ui: &mut Ui, locked: bool) {
-        widgets::hint(
-            ui,
-            "A dry run: the same write and the same check into a file, with no permission prompt.",
-        );
+        widgets::hint(ui, tr("write.dry_run_hint"));
         let name = self
             .to_file
             .as_deref()
-            .map_or_else(|| "none chosen".to_owned(), format::file_name);
+            .map_or_else(|| tr("write.none_chosen").to_owned(), format::file_name);
         let full = self.to_file.as_ref().map(|path| path.display().to_string());
         let below: Vec<&str> = full.iter().map(String::as_str).collect();
         let idle = !locked && self.job.is_none();
         let ready = self.can_write(locked) && self.to_file.is_some();
         let (write, choose) = widgets::path_row(ui, &name, &below, |ui| {
-            let write = Btn::new("Write the file").small().enabled(ready);
+            let write = Btn::new(tr("write.write_file")).small().enabled(ready);
             let write = write.show(ui).clicked();
-            let choose = Btn::new("Target file\u{2026}").small().enabled(idle);
+            let choose = Btn::new(tr("write.target_file")).small().enabled(idle);
             (write, choose.show(ui).clicked())
         });
         if choose
             && let Some(path) = rfd::FileDialog::new()
-                .add_filter("Disk image", &["img"])
+                .add_filter(tr("write.filter_disk_image"), &["img"])
                 .set_file_name("stick.img")
                 .save_file()
         {
@@ -1305,8 +1282,8 @@ pub(super) mod tests {
 
     #[test]
     fn the_unsupported_write_message_does_not_suggest_sudo_stick_write() {
-        assert!(!UNSUPPORTED_WRITE_MESSAGE.contains("sudo"));
-        assert!(!UNSUPPORTED_WRITE_MESSAGE.contains("ck-forge stick write"));
-        assert!(UNSUPPORTED_WRITE_MESSAGE.contains("Write into an image file"));
+        assert!(!tr(UNSUPPORTED_WRITE_MESSAGE).contains("sudo"));
+        assert!(!tr(UNSUPPORTED_WRITE_MESSAGE).contains("ck-forge stick write"));
+        assert!(tr(UNSUPPORTED_WRITE_MESSAGE).contains("Write into an image file"));
     }
 }

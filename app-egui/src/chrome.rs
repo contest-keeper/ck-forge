@@ -7,6 +7,7 @@ use eframe::egui::{
     Ui, ViewportBuilder, ViewportCommand, pos2, vec2,
 };
 
+use crate::i18n::tr;
 use crate::theme::Tokens;
 
 /// Height of the strip on Windows and of the space above the sidebar on macOS.
@@ -145,13 +146,13 @@ pub fn strip(ui: &mut Ui, t: &Tokens, side_width: f32) {
                     pos2(full.right() - 46.0 * from_right, full.top()),
                     vec2(46.0, STRIP),
                 );
-                let (label, hint) = match button {
-                    Button::Minimize => ("Minimize", "Minimize"),
-                    Button::Maximize if maximized => ("Restore", "Restore"),
-                    Button::Maximize => ("Maximize", "Maximize"),
-                    Button::Close => ("Close", "Close"),
+                let (id, label) = match button {
+                    Button::Minimize => ("Minimize", tr("chrome.minimize")),
+                    Button::Maximize if maximized => ("Restore", tr("chrome.restore")),
+                    Button::Maximize => ("Maximize", tr("chrome.maximize")),
+                    Button::Close => ("Close", tr("common.close")),
                 };
-                let response = ui.interact(rect, ui.scope_id().with(label), Sense::click());
+                let response = ui.interact(rect, ui.scope_id().with(id), Sense::click());
                 response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
                 let red = matches!(button, Button::Close) && response.hovered();
                 if red {
@@ -162,7 +163,7 @@ pub fn strip(ui: &mut Ui, t: &Tokens, side_width: f32) {
                 }
                 let ink = if red { Color32::WHITE } else { t.c.text };
                 glyph(ui, rect.center(), button, maximized, ink);
-                if response.on_hover_text(hint).clicked() {
+                if response.on_hover_text(label).clicked() {
                     let ctx = ui.ctx();
                     match button {
                         Button::Minimize => ctx.send_viewport_cmd(ViewportCommand::Minimized(true)),
