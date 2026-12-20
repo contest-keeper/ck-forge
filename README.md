@@ -50,7 +50,7 @@ administrator rights once.
 open **System Settings > Privacy & Security** and choose **Open Anyway**.
 
 **What you need.** A USB stick you can erase, a Keeper OS image (the window downloads one from the
-Hub after you sign in) and a Keeper Hub account. Keep about 10 GB free for the image (30 GB to build your own).
+Hub after you sign in) and a Keeper Hub account. Keep enough free space for both the download and the unpacked image: about 12 GB (30 GB to build your own).
 
 Once installed, Keeper Forge offers new versions itself. Want to check a download first? See
 [docs/releasing.md](docs/releasing.md).

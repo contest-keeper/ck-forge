@@ -1,7 +1,8 @@
 # The window: screens and what is still to test
 
 **In short:** every screen of the window (`app-egui/`) calls a function in `ck-admin-core` that the
-`ck-forge` command line also uses, so the two always do the same work. The screens are built. Some of them
+`ck-forge` command line also uses, so both rest on the same engine. The workflows are not always identical: for
+example, saving a profile in the window also sends its typed Wi-Fi password to the Hub, which `hub push` does not. The screens are built. Some of them
 have not yet been tried on a real Windows PC or with a real stick.
 
 | Screen | Engine function | Command line | Tried on Windows |
@@ -27,5 +28,5 @@ The Wi-Fi password is typed when sticks are written. It is never saved in the pr
    then let an older build find, check and install a newer one.
 4. macOS: open the disk image, run the app, write a real stick ([testing-the-writer.md](testing-the-writer.md)),
    and let an older build offer a newer one.
-5. A base image made with `image create`, booted with `ck-vmtest` (it must PASS) and enrolled against the
+5. A base image made with `image create --patch ck-os-patch.tar.gz` (without the patch it is a plain desktop), booted with `ck-vmtest` (it must PASS) and enrolled against the
    develop Hub.
