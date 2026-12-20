@@ -8,8 +8,8 @@ Four levels, from safest to most real. Only the last one touches a real stick, a
 3. **A virtual disk**: `tools/test-writer-vhd.ps1` makes a VHD, attaches it, and writes it with
    `--disk N --allow-virtual`. This exercises the real path: listing, the safety checks, taking the
    disk offline and writing `\\.\PhysicalDriveN`. Run it in an administrator PowerShell. It needs free
-   space equal to the image (about 30 GB).
-4. **A real stick** (A.9): `ck-forge stick list`, pick the number of your stick, then
+   space equal to the image (8 GiB for a Keeper OS image).
+4. **A real stick**: `ck-forge stick list`, pick the number of your stick, then
    `ck-forge stick write stick.img --disk N` in an administrator terminal. You type `erase N` to confirm.
 
 Cancel: the admin window cannot reach the process it starts with administrator rights, so `ck-forge stick write --cancel-file F` stops when the file `F` exists (checked before each 4 MiB block). The progress file then says `"state": "cancelled"`, the command fails, and the stick is only partly written and must be written again. Tested with the in-memory disk backend, never a real disk.
@@ -60,5 +60,6 @@ Use a stick you can erase, at least as large as the image, plugged in directly.
 6. Try `--disk` with the number of your internal disk: refused, nothing is written.
 7. Boot a laptop from the stick (the Keeper OS part, see ck-os).
 
-A "32 GB" stick holds about 32,000,000,000 bytes or less. The image is 29,884,416,000 bytes, so use
-sticks of at least 32 GB; the writer says "use a larger stick" when one is too small.
+The stick must be at least as large as the image. A Keeper OS image is 8 GiB (8,589,934,592 bytes), so a
+16 GB stick is enough. The old contest image is 29,884,416,000 bytes and needs a 32 GB stick. The writer says
+"use a larger stick" when one is too small.

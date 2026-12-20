@@ -1,6 +1,10 @@
 # Stick identity on macOS
 
-Status: decision record, 2026-12-06. Part of the ck-forge review (finding M5).
+**In short:** on macOS, Forge cannot yet read a USB stick's serial number. If you swap the chosen stick for
+an identical one (same model and size) between confirming and writing, Forge may write the other stick.
+Plug in only the sticks you mean to write. This page explains the gap and how to close it.
+
+Status: open, recorded 2026-12-06.
 
 ## The gap
 

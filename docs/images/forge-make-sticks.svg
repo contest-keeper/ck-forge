@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 230" width="900" height="230" role="img" aria-label="How Keeper Forge makes sticks: a base image and a contest profile become one image per stick, which is written to USB and read back to compare. When the organizer is signed in, Forge also registers each stick with Keeper Hub and has its settings signed.">
+<title>How Keeper Forge makes sticks: a base image and a contest profile become one image per stick, which is written to USB and read back to compare. When the organizer is signed in, Forge also registers each stick with Keeper Hub and has its settings signed.</title>
+<style>
+text{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Inter',system-ui,sans-serif;fill:#0F1F2E}
+.t{font-size:14px;font-weight:600}.s{font-size:12px;fill:#56656F}.l{font-size:12px;fill:#3D4B55}
+.h{font-size:12px;font-weight:600;fill:#56656F}
+.box{fill:#F5F9F9;stroke:#9FB3B8;stroke-width:1.2}.key{fill:#E1F1F0;stroke:#0B7C7A;stroke-width:1.6}
+.note{fill:#FFF7E0;stroke:#D6B656;stroke-width:1}.ln{stroke:#3D4B55;stroke-width:1.4;fill:none}
+.dash{stroke-dasharray:5 4}.life{stroke:#9FB3B8;stroke-width:1.2;stroke-dasharray:3 4}
+.bad{stroke:#C0392B}.ah{fill:#3D4B55}.ahb{fill:#C0392B}.x{fill:#C0392B;font-size:14px;font-weight:700}
+@media (prefers-color-scheme:dark){text{fill:#F2F6F8}.s,.h{fill:#9AA8B2}.l{fill:#C4CFD6}
+.box{fill:#131B21;stroke:#3A4C57}.key{fill:#12302F;stroke:#6FD6D2}.note{fill:#2E2812;stroke:#8A7330}
+.ln{stroke:#C4CFD6}.ah{fill:#C4CFD6}.life{stroke:#3A4C57}.bad{stroke:#F07167}.ahb{fill:#F07167}.x{fill:#F07167}}
+</style>
+<rect class="box" x="20" y="40" width="185" height="64" rx="10"/>
+<text class="t" x="112.5" y="68.0" text-anchor="middle">Base image</text>
+<text class="s" x="112.5" y="86.0" text-anchor="middle">+ contest profile</text>
+<rect class="key" x="245" y="40" width="185" height="64" rx="10"/>
+<text class="t" x="337.5" y="68.0" text-anchor="middle">One image</text>
+<text class="s" x="337.5" y="86.0" text-anchor="middle">per stick</text>
+<rect class="box" x="470" y="40" width="185" height="64" rx="10"/>
+<text class="t" x="562.5" y="77.0" text-anchor="middle">Write to USB</text>
+<rect class="box" x="695" y="40" width="185" height="64" rx="10"/>
+<text class="t" x="787.5" y="68.0" text-anchor="middle">Read back</text>
+<text class="s" x="787.5" y="86.0" text-anchor="middle">and compare</text>
+<polyline class="ln" points="205,72 245,72"/>
+<polygon class="ah" points="245,72 236.0,67.5 236.0,76.5"/>
+<polyline class="ln" points="430,72 470,72"/>
+<polygon class="ah" points="470,72 461.0,67.5 461.0,76.5"/>
+<polyline class="ln" points="655,72 695,72"/>
+<polygon class="ah" points="695,72 686.0,67.5 686.0,76.5"/>
+<rect class="box" x="245" y="150" width="185" height="64" rx="10"/>
+<text class="t" x="337.5" y="187.0" text-anchor="middle">Keeper Hub</text>
+<polyline class="ln dash" points="337,104 337,150"/>
+<polygon class="ah" points="337,150 341.5,141.0 332.5,141.0"/>
+<text class="l" x="350" y="125" text-anchor="start">if signed in: registers the stick,</text>
+<text class="l" x="350" y="140" text-anchor="start">signs its settings</text>
+</svg>

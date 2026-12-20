@@ -1,36 +1,31 @@
-# The window: screens and Windows tests
+# The window: screens and what is still to test
 
-The window is `app-egui/`. It replaced the earlier web-based window; that code is in the git history.
-Every screen calls a `ck-admin-core` function that also has a `ck-forge` command.
+**In short:** every screen of the window (`app-egui/`) calls a function in `ck-admin-core` that the
+`ck-forge` command line also uses, so the two always do the same work. The screens are built. Some of them
+have not yet been tried on a real Windows PC or with a real stick.
 
-| Screen | Engine function | CLI | Window |
+| Screen | Engine function | Command line | Tried on Windows |
 | --- | --- | --- | --- |
-| Hub sign-in | `sign_in_url`, `sign_in_with_code`, `sign_out`, `vault` | `hub sign-in`, `hub sign-out`, `hub status` | [x] |
-| Profile editor | `Profile` | `profile new`, `profile check` | [x] (fields: name, contest, team, site, computer name, USB label, server, sites, home page, welcome text, bookmarks, Bluetooth, contest end, Wi-Fi name, recording: built, Windows test pending; the Wi-Fi password is typed when sticks are written, never saved in the profile) |
-| Profile editor | `Profile::save` into the app data folder | none needed | [x] built, Windows test pending |
-| Profile editor | `add_wallpaper` | `profile wallpaper` | [x] |
-| Profile editor | `wallpaper_data_url` | none needed | [x] built, Windows test pending |
-| Profile editor | `list_profiles`, `load_hub_profile`, `save_hub_profile` | `hub profiles`, `hub pull`, `hub push` | [x] built, Windows test pending |
-| Image picker | `catalog`, `create_base_image`, `import_image` | `image catalog`, `image create`, `image import` | [x] built, Windows test pending |
-| Image picker | `list_hub_images`, `download_hub_image` | `hub images`, `hub download` | [x] |
-| Image picker | `requires_signed_settings`, `supports_enrolment` | `image support` | [x] |
-| Write sticks | `ck_writer::list_disks`, the elevated `ck-forge stick write` with its JSON progress file | `stick list`, `stick write` | [x] built, Windows test pending (UAC prompt, progress and cancel need a real run) |
-| Retire and re-key | `list_sticks`, `retire_stick_credential` | `hub sticks`, `hub retire` | [x] |
+| Hub sign-in | `sign_in_url`, `sign_in_with_code`, `sign_out`, `vault` | `hub sign-in`, `hub sign-out`, `hub status` | yes |
+| Profile: fields, Wi-Fi, recording | `Profile`, `Profile::save` | `profile new`, `profile check` | not yet |
+| Profile: wallpaper | `add_wallpaper`, `wallpaper_data_url` | `profile wallpaper` | partly |
+| Profiles on the Hub | `list_profiles`, `load_hub_profile`, `save_hub_profile` | `hub profiles`, `hub pull`, `hub push` | not yet |
+| Base image: make or import | `catalog`, `create_base_image`, `import_image` | `image catalog`, `image create`, `image import` | not yet |
+| Base image: from the Hub | `list_hub_images`, `download_hub_image` | `hub images`, `hub download` | yes |
+| Base image: what it supports | `requires_signed_settings`, `supports_enrolment` | `image support` | yes |
+| Write sticks | `ck_writer::list_disks`, then the elevated `ck-forge stick write` with its JSON progress file | `stick list`, `stick write` | not yet: the permission prompt, progress and cancel need a real run |
+| Retire sticks | `list_sticks`, `retire_stick_credential` | `hub sticks`, `hub retire` | yes |
 
-## Still to be tested on real machines
+The Wi-Fi password is typed when sticks are written. It is never saved in the profile.
 
-"Built, Windows test pending" above means no one has run that screen on a Windows PC yet.
+## Still to test on real machines
 
-1. On Windows against the dev Hub: sign in, edit and save a profile (including Wi-Fi and recording),
-   download a base image, write and verify two sticks, retire a key.
-2. The elevated write: permission prompt, progress and cancel; boot a written stick.
-3. Installer and updates on Windows: install over an older Keeper Forge (the old one is gone, profiles
-   and sign-in are kept), then let an older build find, verify and install a newer one.
-4. macOS: open the disk image, run the app, let an older build offer and open a newer image.
-
-## Known gaps
-
-- Paths are typed: there are no file pickers.
-- No light or dark setting, and the base image path is not remembered.
-- Updates are looked for only when the window opens.
-- Hub sign-in has no Cancel and does not re-check a saved session.
+1. On Windows, against the develop Hub: sign in, edit and save a profile (with Wi-Fi and recording),
+   download a base image, write and check two sticks, retire one.
+2. The elevated write: the permission prompt, progress and cancel. Then boot a written stick.
+3. Installer and updates on Windows: install over an older Keeper Forge (profiles and sign-in are kept),
+   then let an older build find, check and install a newer one.
+4. macOS: open the disk image, run the app, write a real stick ([testing-the-writer.md](testing-the-writer.md)),
+   and let an older build offer a newer one.
+5. A base image made with `image create`, booted with `ck-vmtest` (it must PASS) and enrolled against the
+   develop Hub.

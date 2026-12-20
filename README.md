@@ -37,7 +37,7 @@
 | Your computer | Download |
 |---|---|
 | Windows 10 or newer (64-bit) | [**keeper-forge-setup-x64.exe**](https://github.com/contest-keeper/ck-forge/releases/latest/download/keeper-forge-setup-x64.exe) (about 6 MB) |
-| macOS (Intel and Apple silicon) | [**keeper-forge-macos-universal.dmg**](https://github.com/contest-keeper/ck-forge/releases/latest/download/keeper-forge-macos-universal.dmg) (about 17 MB) |
+| macOS (Intel and Apple silicon) | [**keeper-forge-macos-universal.dmg**](https://github.com/contest-keeper/ck-forge/releases/latest/download/keeper-forge-macos-universal.dmg) (about 19 MB) |
 
 These links always give the newest release. All files and the checksums are on the
 [releases page](https://github.com/contest-keeper/ck-forge/releases/latest).
@@ -50,7 +50,7 @@ administrator rights once.
 open **System Settings > Privacy & Security** and choose **Open Anyway**.
 
 **What you need.** A USB stick you can erase, a Keeper OS image (the window downloads one from the
-Hub after you sign in) and a Keeper Hub account. Keep about 30 GB free for the image.
+Hub after you sign in) and a Keeper Hub account. Keep about 10 GB free for the image (30 GB to build your own).
 
 Once installed, Keeper Forge offers new versions itself. Want to check a download first? See
 [docs/releasing.md](docs/releasing.md).
@@ -63,20 +63,12 @@ checked, and registered with the Hub, so you can see it when the contest starts.
 
 The window is written in Rust with [egui](https://github.com/emilk/egui) (the `app-egui/` folder). Its
 sidebar has three groups: **Make a stick** (profile, base image, sticks to write, erase and write),
-**Library** (profiles, images, files) and **Other** (add sticks to the Hub, retire old sticks). Your
+**Library** (profiles, images, files) and **Other** (add sticks to the Hub, retire old sticks, check a stick). Your
 account and Settings are at the bottom left.
 
 ## How it fits
 
-```mermaid
-flowchart LR
-    Forge["Keeper Forge"] -->|writes| Stick["USB stick<br/>Keeper OS + ck-agent"]
-    Forge -->|registers sticks| Hub["Keeper Hub"]
-    Stick -->|signed reports| Hub
-    Hub -->|commands| Stick
-    Stick -->|submissions| Judge["Judge<br/>Codeforces, vJudge"]
-    Judge -->|submission list| Hub
-```
+<p align="center"><img src="docs/images/how-it-fits.svg" width="100%" alt="Keeper Forge writes the USB sticks and registers them with Keeper Hub. Each stick sends signed reports to the Hub and gets commands back. Contestants submit to the judge, and the Hub reads the judge's submission list to compare."></p>
 
 [Keeper Forge](https://github.com/contest-keeper/ck-forge) prepares the sticks,
 [Keeper OS](https://github.com/contest-keeper/ck-os) runs on them,
@@ -86,13 +78,7 @@ deployed with [ck-infra](https://github.com/contest-keeper/ck-infra).
 
 ## Forging a stick
 
-```mermaid
-flowchart LR
-    Input["Base image<br/>+ contest profile"] --> Build["One image<br/>per stick"]
-    Build --> Write["Write to USB"]
-    Write --> Check["Read back<br/>and compare"]
-    Build -.->|if signed in:<br/>register, sign settings| Hub["Keeper Hub"]
-```
+<p align="center"><img src="docs/images/forge-make-sticks.svg" width="100%" alt="A base image and a contest profile become one image per stick, which is written to USB and read back to compare. When signed in, Forge also registers each stick with Keeper Hub and has its settings signed."></p>
 
 Each stick gets its own identity. Sticks made while signed out reach the Hub later with
 **Add sticks to Hub**.
