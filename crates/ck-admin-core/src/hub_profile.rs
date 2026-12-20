@@ -16,7 +16,7 @@ use ck_protocol::WifiPassword;
 /// production Hub when it compiles.
 pub const HUB_URL: &str = match option_env!("CK_HUB_URL") {
     Some(url) => url,
-    None => "https://hub.dev.contestkeeper.com",
+    None => "https://hub-dev.contestkeeper.com",
 };
 
 const PROFILE_FILE: &str = "contest-profile.json";
