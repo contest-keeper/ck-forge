@@ -388,7 +388,7 @@ jobs:
       contents: write
       id-token: write
       attestations: write
-    uses: contest-keeper/.github/.github/workflows/release-assets.yml@6e087c5b22990246442d5d36efa2358b93024de5 # develop
+    uses: contest-keeper/.github/.github/workflows/release-assets.yml@b271b751ca9a48b0c4593482ffa33f35c2356c59 # develop
     with:
       tag_name: dev
       artifact_name: forge-release
@@ -400,7 +400,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: contest-keeper/ck-infra/.github/workflows/publish-download.yml@8787d295a4ce6a2d671a5a1cbd51fdae2cef11c6 # develop
+    uses: contest-keeper/ck-infra/.github/workflows/publish-download.yml@44eedd5a5ae49e53b0516fecb014a0cbf6dd2efd # develop
     with:
       environment: develop
       artifact: forge-release
