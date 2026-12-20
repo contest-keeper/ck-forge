@@ -42,12 +42,26 @@
 These links always give the newest release. All files and the checksums are on the
 [releases page](https://github.com/contest-keeper/ck-forge/releases/latest).
 
-**Windows.** Open the installer. Windows may say it "protected your PC", because the file is not
-code-signed yet. Choose **More info**, then **Run anyway**. It installs for all users and asks for
-administrator rights once.
+**Install from a terminal.** The files are not code-signed yet, so Windows and macOS warn about them.
+These commands download the latest release, check it against `SHA256SUMS.txt` and install it, without
+that warning (a file a terminal downloads is not marked as coming from the internet):
 
-**macOS.** Open the disk image and drag Keeper Forge to Applications. If macOS will not open it,
-open **System Settings > Privacy & Security** and choose **Open Anyway**.
+```powershell
+irm https://contestkeeper.com/install.ps1 | iex
+```
+
+```sh
+curl -fsSL https://contestkeeper.com/install-macos.sh | sh
+```
+
+The first runs in PowerShell on Windows, the second in Terminal on macOS. Read a script before you run
+it: open the address in a browser.
+
+**Windows, from the download.** Open the installer. Windows may say it "protected your PC". Choose
+**More info**, then **Run anyway**. It installs for all users and asks for administrator rights once.
+
+**macOS, from the download.** Open the disk image and drag Keeper Forge to Applications. If macOS will
+not open it, open **System Settings > Privacy & Security** and choose **Open Anyway**.
 
 **What you need.** A USB stick you can erase, a Keeper OS image (the window downloads one from the
 Hub after you sign in) and a Keeper Hub account. Keep enough free space for both the download and the unpacked image: about 12 GB (30 GB to build your own).
@@ -138,19 +152,38 @@ computer runs from. Making a base image and writing several sticks at once are i
   never the disk the computer runs from.
 - Sticks record the screen and report logins and submissions: see
   [ck-os](https://github.com/contest-keeper/ck-os/blob/develop/README.md#security-and-privacy) before using them with contestants.
+- What Keeper Forge sends over the network: at start it reads the release feed on GitHub (`update.json`)
+  to offer new versions. It talks to a Keeper Hub only after you sign in to that Hub, to download images
+  and add sticks. It sends no usage statistics or crash reports.
+
+## Code signing policy
+
+The Windows installer is to be signed through the [SignPath Foundation](https://signpath.org) programme
+for open-source projects. Until it accepts this project, releases are not code-signed; use the terminal
+install in [Download](#download).
+
+- Only files built by this repository's release workflow from a release tag are signed. No file built on
+  a person's computer is signed.
+- Committers and reviewers: the members of the
+  [maintainers team](https://github.com/orgs/contest-keeper/teams/maintainers). Every change reaches
+  `develop` through a pull request with the required checks passing.
+- Approver: [@robbertpopa](https://github.com/robbertpopa) approves each signing request, after checking
+  that it comes from a release run of this repository.
+- Every account in these roles uses two-factor authentication.
 
 ## Troubleshooting
 
 | Problem | Check |
 |---|---|
-| Windows or macOS refuses to start it | The Windows installer is not code-signed yet, and the macOS one may need **Open Anyway**: see [Download](#download). |
+| Windows or macOS refuses to start it | The files are not code-signed yet: install from a terminal, or use **Run anyway** / **Open Anyway**. See [Download](#download). |
 | A disk is not offered | Only external USB disks are listed. `ck-forge stick list` says which may be written. |
 | A stick is missing in the Hub | Sign in and use **Add sticks to Hub**, or `ck-forge registry push --hub <address> --user <you>` (add `--registry <file>` for another registry file). |
 | Added files do not show on the stick | They need a recent Keeper OS image. |
 
 ## Known limits
 
-- No Windows code signing. macOS signing and notarization need the Apple credentials in the pipeline.
+- No code signing yet: Windows waits for SignPath Foundation (see [Code signing policy](#code-signing-policy));
+  macOS signing and notarization need the Apple credentials in the pipeline.
 - The `dev` pre-release is a preview of `develop` for testers; it signs in to the develop Hub.
 - Not tested end to end on a real stick and contest computer.
 
