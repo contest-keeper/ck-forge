@@ -5,6 +5,7 @@ use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use crate::i18n::tr;
 use ck_admin_core::{Error, Profile};
 use serde::{Deserialize, Serialize};
 
@@ -19,6 +20,8 @@ struct Remembered {
     images: Vec<PathBuf>,
     theme: Option<Theme>,
     mode: Option<Mode>,
+    /// The language of the window, by its code; none is English.
+    language: Option<String>,
     /// The developer tools switch of the settings, once it was used: shows virtual disks and the
     /// write into a file. Until then a build from develop has them on and any other has them off.
     developer_tools: Option<bool>,
@@ -64,6 +67,7 @@ pub struct AppState {
     /// Goes up when a wallpaper file is replaced; replacing keeps the name, so previews watch this.
     pub wallpaper_revision: u64,
     look: Look,
+    language: Option<String>,
     /// Light or dark was chosen; until then the window follows the system.
     mode_chosen: bool,
     /// The Forge folder, or none to remember and save nothing (tests and screenshots).
@@ -121,6 +125,10 @@ impl AppState {
             .and_then(|folder| std::fs::read(folder.join(REMEMBERED)).ok())
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
+        // Only a window with a Forge folder sets it: tests and screenshots share the process.
+        if let Some(code) = &remembered.language {
+            crate::i18n::set(code);
+        }
         Self {
             profile: Some(normalised(Profile::template())),
             profile_path: None,
@@ -140,6 +148,7 @@ impl AppState {
                 mode: remembered.mode.unwrap_or_default(),
             },
             mode_chosen: remembered.mode.is_some(),
+            language: remembered.language,
             data,
             developer_tools: remembered
                 .developer_tools
@@ -158,6 +167,17 @@ impl AppState {
 
     pub fn set_dev_tools(&mut self, on: bool) {
         self.developer_tools = Some(on);
+        self.remember();
+    }
+
+    /// The language code of the window: English until another is chosen.
+    pub fn language(&self) -> &str {
+        self.language.as_deref().unwrap_or("en")
+    }
+
+    pub fn set_language(&mut self, code: &str) {
+        crate::i18n::set(code);
+        self.language = Some(code.to_owned());
         self.remember();
     }
 
@@ -221,10 +241,12 @@ impl AppState {
         self.remember();
     }
 
-    /// Forgets what the window keeps between runs: the look, the mode, the developer tools and the
-    /// base image. Profiles and the files beside them are not touched.
+    /// Forgets what the window keeps between runs: the look, the mode, the language, the developer
+    /// tools and the base image. Profiles and the files beside them are not touched.
     pub fn reset_window(&mut self) {
         self.look.theme = Theme::default();
+        self.language = None;
+        crate::i18n::set("en");
         self.mode_chosen = false;
         self.developer_tools = None;
         self.base_path = None;
@@ -241,6 +263,7 @@ impl AppState {
             images: self.images.clone(),
             theme: Some(self.look.theme),
             mode: self.mode_chosen.then_some(self.look.mode),
+            language: self.language.clone(),
             developer_tools: self.developer_tools,
             dev_tools: false,
         };
@@ -288,7 +311,7 @@ impl AppState {
         let data = self
             .data
             .as_ref()
-            .ok_or_else(|| "The Forge folder could not be found.".to_owned())?;
+            .ok_or_else(|| tr("state.no_forge_folder").to_owned())?;
         let (path, saved) = crate::folder::save_in(data, profile, None)?;
         self.saved = text_of(&saved);
         self.profile = Some(saved);
@@ -314,7 +337,7 @@ impl AppState {
         let profile = self
             .profile
             .as_ref()
-            .ok_or_else(|| "There is no profile to save.".to_owned())?;
+            .ok_or_else(|| tr("state.no_profile").to_owned())?;
         let problems = profile.problems();
         if problems.is_empty() {
             Ok(profile)

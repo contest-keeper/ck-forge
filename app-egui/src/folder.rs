@@ -7,6 +7,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use ck_admin_core::{Profile, add_wallpaper};
 
+use crate::i18n::trf;
+
 const IDENTIFIER: &str = "org.contest-keeper.forge";
 
 /// The application data folder of Forge, which is where the Svelte window keeps its files too.
@@ -49,9 +51,9 @@ fn folder_name(name: &str, unique: u128) -> String {
 fn new_folder(data: &Path, name: &str) -> Result<PathBuf, String> {
     let profiles = data.join("profiles");
     std::fs::create_dir_all(&profiles).map_err(|e| {
-        format!(
-            "The folder {} could not be created: {e}",
-            profiles.display()
+        trf(
+            "folder.create_failed",
+            &[("path", &profiles.display()), ("error", &e)],
         )
     })?;
     let nanos = SystemTime::now()
@@ -63,16 +65,16 @@ fn new_folder(data: &Path, name: &str) -> Result<PathBuf, String> {
             Ok(()) => return Ok(folder),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(e) => {
-                return Err(format!(
-                    "The folder {} could not be created: {e}",
-                    folder.display()
+                return Err(trf(
+                    "folder.create_failed",
+                    &[("path", &folder.display()), ("error", &e)],
                 ));
             }
         }
     }
-    Err(format!(
-        "No free folder could be found in {}.",
-        profiles.display()
+    Err(trf(
+        "folder.no_free_folder",
+        &[("path", &profiles.display())],
     ))
 }
 
@@ -153,7 +155,7 @@ pub fn delete_local(data: Option<&Path>, path: &Path) -> Result<(), String> {
     match std::fs::remove_file(path) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(format!("The profile could not be deleted: {e}")),
+        Err(e) => return Err(trf("folder.delete_failed", &[("error", &e)])),
     }
     if let (Some(folder), Some(name)) = (path.parent(), wallpaper) {
         let _ = std::fs::remove_file(folder.join(name));

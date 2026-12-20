@@ -1,5 +1,5 @@
 //! Pictures of the window, drawn without a screen, to compare with the earlier web window:
-//! `CK_SHOTS_DIR=<folder> cargo test shots -- --ignored`
+//! `CK_SHOTS_DIR=<folder> cargo test shots -- --ignored`; `CK_SHOTS_LANG=ro` draws them in Romanian.
 //!
 //! Each page's own file has an ignored test, with `shots` in its name, that prepares sample states
 //! and calls [`capture`]. Nothing here reads the Forge folder or the credential vault.
@@ -27,10 +27,17 @@ pub fn capture_then(name: &str, setup: impl Fn(&mut Forge), act: impl Fn(&mut Ha
         return;
     };
     std::fs::create_dir_all(&folder).expect("folder for the pictures");
+    if let Some(code) = std::env::var_os("CK_SHOTS_LANG") {
+        crate::i18n::set(&code.to_string_lossy());
+    }
     for (theme, theme_name) in [(Theme::Modern, "modern"), (Theme::Classic, "classic")] {
         for (mode, mode_name) in [(Mode::Light, "light"), (Mode::Dark, "dark")] {
             let mut forge = Forge::sample();
             setup(&mut forge);
+            // The setup may load a new state, whose language would not match the text.
+            if let Some(code) = std::env::var_os("CK_SHOTS_LANG") {
+                forge.state.set_language(&code.to_string_lossy());
+            }
             // After the setup, which may load a whole new state that would drop the look.
             forge.state.set_theme(theme);
             forge.state.set_mode(mode);
@@ -257,7 +264,10 @@ fn shots_of_the_pages() {
                 }
             } else {
                 harness
-                    .get_by_role_and_label(Role::Button, "Account: admin@example.org")
+                    .get_by_role_and_label(
+                        Role::Button,
+                        &crate::i18n::trf("shell.account", &[("name", &"admin@example.org")]),
+                    )
                     .click();
             }
             harness.run_steps(3);

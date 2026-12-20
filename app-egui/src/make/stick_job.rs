@@ -21,6 +21,7 @@ use ck_admin_core::{
 use ck_protocol::{StickId, WifiPassword};
 use serde::Deserialize;
 
+use crate::i18n::{tr, trf};
 use crate::log::step;
 
 /// What the job tells the window.
@@ -125,7 +126,7 @@ fn write_all(
     report: &dyn Fn(Progress),
 ) -> Result<String, String> {
     if request.to_file.is_none() && request.disks.is_empty() {
-        return Err("Please choose a disk or a file to write to.".to_owned());
+        return Err(tr("job.choose_target").to_owned());
     }
     let session = vault::load();
     step(&format!(
@@ -168,10 +169,7 @@ fn write_all(
             }
         });
         if !failed.is_empty() {
-            problems.push(format!(
-                "These sticks could not be retired on the Hub. Please retire them there: {}",
-                failed.join(", ")
-            ));
+            problems.push(trf("job.retire_failed", &[("sticks", &failed.join(", "))]));
         }
     }
     if problems.is_empty() {
@@ -197,7 +195,7 @@ fn work_folder() -> Result<tempfile::TempDir, String> {
     }
     builder
         .tempdir()
-        .map_err(|e| format!("The work folder could not be created: {e}"))
+        .map_err(|e| trf("job.work_folder_failed", &[("error", &e)]))
 }
 
 /// Takes each stick out of the registry file. A failure does not stop the others; each one that could
@@ -214,9 +212,9 @@ fn unregister(
     if failed.is_empty() {
         Vec::new()
     } else {
-        vec![format!(
-            "These sticks could not be removed from the registry file. Please delete them from it before the next push: {}",
-            failed.join(", ")
+        vec![trf(
+            "job.unregister_failed",
+            &[("sticks", &failed.join(", "))],
         )]
     }
 }
@@ -247,17 +245,17 @@ fn make_and_write(
     made: &mut Vec<MadeStick>,
 ) -> Result<String, String> {
     if cancel.load(Ordering::Relaxed) {
-        return Err(CANCELLED_BEFORE_WRITING.to_owned());
+        return Err(tr(CANCELLED_BEFORE_WRITING).to_owned());
     }
     // Without a session the stick would get no organisation key (or a stale one): never build it.
     if session.is_none() {
-        return Err(NOT_SIGNED_IN.to_owned());
+        return Err(tr(NOT_SIGNED_IN).to_owned());
     }
     let images = build_images(request, session, cancel, work, report, made)?;
     step(&format!("write: {} image(s) built", images.len()));
     // A cancel during the last image must not start the write either.
     if cancel.load(Ordering::Relaxed) {
-        return Err(CANCELLED_BEFORE_WRITING.to_owned());
+        return Err(tr(CANCELLED_BEFORE_WRITING).to_owned());
     }
     // A file needs no administrator rights, so it is written here: a test without a stick.
     if let Some(file) = &request.to_file {
@@ -379,9 +377,7 @@ fn take_hub_password(
             Ok(())
         }
         // Writing on would make sticks for an open network that never connects.
-        Err(e) => Err(format!(
-            "The Wi-Fi password could not be read from the Hub: {e}"
-        )),
+        Err(e) => Err(trf("job.wifi_read_failed", &[("error", &e)])),
     }
 }
 
@@ -393,10 +389,7 @@ fn check_wifi_password(profile: &Profile) -> Result<(), String> {
             if wifi.password.is_none()
                 && wifi.security != Some(ck_protocol::WifiSecurity::Open) =>
         {
-            Err(format!(
-                "No Wi-Fi password is saved for \u{201c}{}\u{201d}. Sign in to the Hub, then on the Network tab select Change, enter the password and save the profile.",
-                wifi.ssid
-            ))
+            Err(trf("job.wifi_missing", &[("network", &wifi.ssid)]))
         }
         _ => Ok(()),
     }
@@ -425,7 +418,7 @@ fn each_image(
     let mut images = Vec::new();
     for index in 0..request.disks.len().max(1) {
         if cancel.load(Ordering::Relaxed) {
-            return Err(CANCELLED_BEFORE_WRITING.to_owned());
+            return Err(tr(CANCELLED_BEFORE_WRITING).to_owned());
         }
         if snapshot.is_none() {
             let profile = Profile::load(&request.profile).map_err(|e| e.to_string())?;
@@ -524,9 +517,8 @@ fn each_image(
 /// Download progress is reported once per this many bytes.
 const DOWNLOAD_STEP: u64 = 1024 * 1024;
 
-const NOT_SIGNED_IN: &str =
-    "Please sign in to the Hub so the stick gets the organisation's encryption key.";
-const CANCELLED_BEFORE_WRITING: &str = "The write was cancelled. Nothing was written.";
+const NOT_SIGNED_IN: &str = "job.not_signed_in";
+const CANCELLED_BEFORE_WRITING: &str = "job.cancelled_before_writing";
 
 /// Has the Hub sign the settings of an image, when signed in, and logs how that went.
 fn sign_logged(session: Option<&HubSession>, bytes: &[u8]) -> Result<String, AdminError> {
@@ -640,8 +632,9 @@ fn retire_minted_stick(
             step(&format!(
                 "image: could not retire unactivated stick {id} after image build failure: {retire_err}"
             ));
-            format!(
-                "{message}\nStick {id} could not be retired on the Hub. Please retire it there: {retire_err}"
+            trf(
+                "job.minted_retire_failed",
+                &[("message", &message), ("id", &id), ("error", &retire_err)],
             )
         }
     }
@@ -722,9 +715,7 @@ fn build_stick_image(
     // A stick whose settings file holds its secret would let anyone with the stick read it, so
     // Forge only writes sticks that get their credential from the Hub at first boot.
     let Some(session) = session else {
-        return Err(
-            "Please sign in to the Hub: sticks are enrolled with it at first boot.".to_owned(),
-        );
+        return Err(tr("job.sign_in_to_enrol").to_owned());
     };
     step("image: first-boot enrolment");
     let options = EnrolmentBuild {
@@ -791,9 +782,7 @@ fn write_to_file(
         });
     })
     .map_err(|e| match e {
-        ck_writer::Error::Cancelled => {
-            "The write was cancelled. The file is only partly written.".to_owned()
-        }
+        ck_writer::Error::Cancelled => tr("job.file_cancelled").to_owned(),
         other => other.to_string(),
     })
 }
@@ -841,11 +830,7 @@ fn progress_of(state: &HelperState) -> Option<Progress> {
 /// "Full Disk Access", so the helper stops with "Operation not permitted" (os error 1).
 pub(super) fn explain(why: String, macos: bool) -> String {
     if macos && (why.contains("Operation not permitted") || why.contains("(os error 1)")) {
-        return format!(
-            "{why}\n\nmacOS blocked the write to the stick, although the password was accepted. \
-             Open System Settings > Privacy & Security > Full Disk Access, switch on Keeper Forge \
-             (add it with + when it is not listed), quit Keeper Forge, open it again and write again."
-        );
+        return trf("job.macos_full_disk_access", &[("error", &why)]);
     }
     why
 }
@@ -857,20 +842,14 @@ fn outcome(finished: Option<HelperState>, permission_given: bool) -> Result<Stri
             sha256: Some(hash),
             ..
         }) if state == "done" => Ok(hash),
-        Some(HelperState { state, .. }) if state == "cancelled" => Err(
-            "The write was cancelled. The stick is only partly written and must be written again."
-                .to_owned(),
-        ),
+        Some(HelperState { state, .. }) if state == "cancelled" => {
+            Err(tr("job.stick_cancelled").to_owned())
+        }
         Some(HelperState {
             message: Some(why), ..
         }) => Err(explain(why, cfg!(target_os = "macos"))),
-        _ if !permission_given => {
-            Err("Administrator permission was refused, so nothing was written.".to_owned())
-        }
-        _ => Err(
-            "The writer stopped without giving a reason. Nothing on the stick can be relied upon."
-                .to_owned(),
-        ),
+        _ if !permission_given => Err(tr("job.permission_refused").to_owned()),
+        _ => Err(tr("job.no_reason").to_owned()),
     }
 }
 
@@ -879,7 +858,7 @@ fn outcome(finished: Option<HelperState>, permission_given: bool) -> Result<Stri
 pub(super) fn quote(path: &Path) -> Result<String, String> {
     let text = path.display().to_string();
     if text.contains('"') || text.ends_with('\\') {
-        return Err(format!("{text} cannot be used as a file name here."));
+        return Err(trf("job.bad_file_name", &[("path", &text)]));
     }
     Ok(format!("\"{text}\""))
 }
@@ -969,7 +948,7 @@ pub(super) fn forge_exe() -> Result<PathBuf, String> {
     helper_places(&here, cfg!(debug_assertions))
         .into_iter()
         .find(|path| path.is_file())
-        .ok_or_else(|| format!("The program {HELPER} was not found next to this program."))
+        .ok_or_else(|| trf("job.helper_missing", &[("program", &HELPER)]))
 }
 
 /// The team that signed a program, from the report `codesign -d --verbose=2` prints. None for a
@@ -1003,11 +982,7 @@ pub(super) fn check_helper(exe: &Path) -> Result<(), String> {
     if cfg!(debug_assertions) {
         return Ok(());
     }
-    let refused = || {
-        format!(
-            "The program {HELPER} next to this program is not signed correctly, so it was not started with administrator rights. Please install Keeper Forge again."
-        )
-    };
+    let refused = || trf("job.helper_unsigned", &[("program", &HELPER)]);
     // `codesign` prints its report on the error output.
     let here = std::env::current_exe().map_err(|e| e.to_string())?;
     let own_team = Command::new("/usr/bin/codesign")
@@ -1027,10 +1002,12 @@ pub(super) fn check_helper(exe: &Path) -> Result<(), String> {
         // helper's own report would prove nothing.
         verify.arg(format!("-R={}", requirement(team).ok_or_else(refused)?));
     }
-    let valid = verify
-        .arg(exe)
-        .output()
-        .map_err(|e| format!("The signature of {HELPER} could not be checked: {e}"))?;
+    let valid = verify.arg(exe).output().map_err(|e| {
+        trf(
+            "job.signature_check_failed",
+            &[("program", &HELPER), ("error", &e)],
+        )
+    })?;
     if valid.status.success() {
         Ok(())
     } else {
@@ -1081,7 +1058,7 @@ pub(super) fn start_elevated(
     // The elevated helper starts hidden, but PowerShell itself would still show a console.
     ck_writer::without_console_window(&mut powershell)
         .spawn()
-        .map_err(|e| format!("The writer could not be started: {e}"))
+        .map_err(|e| trf("job.writer_start_failed", &[("error", &e)]))
 }
 
 /// On macOS: the system's own password dialog, through `/usr/bin/osascript`. The command line is
@@ -1103,7 +1080,7 @@ pub(super) fn start_elevated(
         ])
         .arg(shell_line(exe, arguments))
         .spawn()
-        .map_err(|e| format!("The writer could not be started: {e}"))
+        .map_err(|e| trf("job.writer_start_failed", &[("error", &e)]))
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
@@ -1111,7 +1088,7 @@ pub(super) fn start_elevated(
     _exe: &Path,
     _arguments: &[String],
 ) -> Result<std::process::Child, String> {
-    Err("Writing sticks directly is not supported on this system.".to_owned())
+    Err(tr("job.unsupported").to_owned())
 }
 
 /// Writes `images` to the disks with `ck-forge stick write`, started through the permission prompt
@@ -1608,7 +1585,7 @@ mod tests {
             &|_| {},
             &mut Vec::new(),
         );
-        assert_eq!(result, Err(CANCELLED_BEFORE_WRITING.to_owned()));
+        assert_eq!(result, Err(tr(CANCELLED_BEFORE_WRITING).to_owned()));
     }
 
     #[test]
@@ -1632,7 +1609,7 @@ mod tests {
             &|_| {},
             &mut Vec::new(),
         );
-        assert_eq!(result, Err(NOT_SIGNED_IN.to_owned()));
+        assert_eq!(result, Err(tr(NOT_SIGNED_IN).to_owned()));
     }
 
     #[test]

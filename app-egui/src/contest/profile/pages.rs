@@ -7,6 +7,7 @@ use super::{
     Click, Entry, PendingDiscard, RowAction, Screen, checked, is_open, merged, scope_of, summary,
 };
 use crate::contest::{Ask, Library, Tab, forms};
+use crate::i18n::{tr, trf, trn};
 use crate::kit::{self, Icon, ListRow, Pick};
 use crate::state::AppState;
 use crate::theme::{Weight, font, tokens};
@@ -19,22 +20,26 @@ const SUMMARY: usize = 5;
 const SUMMARY_WIDTH: f32 = 250.0;
 
 const TABS: [(Tab, &str, Icon); 6] = [
-    (Tab::General, "General", Icon::Document),
-    (Tab::Network, "Network", Icon::External),
-    (Tab::Bookmarks, "Bookmarks", Icon::Document),
-    (Tab::Recording, "Screen recording", Icon::Disc),
-    (Tab::Devices, "Devices", Icon::Usb),
-    (Tab::Advanced, "Advanced", Icon::Gear),
+    (Tab::General, "profile.tab_general", Icon::Document),
+    (Tab::Network, "profile.tab_network", Icon::External),
+    (Tab::Bookmarks, "profile.bookmarks", Icon::Document),
+    (Tab::Recording, "profile.screen_recording", Icon::Disc),
+    (Tab::Devices, "profile.tab_devices", Icon::Usb),
+    (Tab::Advanced, "profile.tab_advanced", Icon::Gear),
 ];
 
 /// The lines of the summary that come first, in this order; the rest follow under "+n more".
-const FIRST: [&str; 3] = ["Wi-Fi", "Screen recording", "Allowed sites"];
+const FIRST: [&str; 3] = [
+    "profile.wifi",
+    "profile.screen_recording",
+    "profile.allowed_sites",
+];
 
 fn kept_text(entry: &Entry) -> &'static str {
     match (&entry.file, &entry.hub_id) {
-        (Some(_), Some(_)) => "On this computer & Hub",
-        (Some(_), None) => "On this computer only",
-        (None, _) => "On the Hub only",
+        (Some(_), Some(_)) => tr("profile.kept_both"),
+        (Some(_), None) => tr("profile.kept_local"),
+        (None, _) => tr("profile.kept_hub"),
     }
 }
 
@@ -149,9 +154,9 @@ impl Screen {
         let mut picked = None;
         if entries.is_empty() {
             let text = if state.hub_email.is_some() {
-                "There are no saved profiles yet. Select + to make one."
+                tr("profile.empty")
             } else {
-                "There are no saved profiles yet. Select + to make one, or sign in to see those on the Hub."
+                tr("profile.empty_signed_out")
             };
             kit::group(ui, |ui| {
                 ui.add_space(6.0);
@@ -185,10 +190,10 @@ impl Screen {
                 let (response, ()) = row.show(ui, |ui| {
                     // The library page's actions, from the right edge in.
                     if library {
-                        if kit::icon_button(ui, Icon::Trash, "Delete profile").clicked() {
+                        if kit::icon_button(ui, Icon::Trash, tr("profile.delete")).clicked() {
                             picked = Some((at, Click::Delete));
                         }
-                        if Btn::new("Edit").small().show(ui).clicked() {
+                        if Btn::new(tr("common.edit")).small().show(ui).clicked() {
                             picked = Some((at, Click::Edit));
                         }
                     }
@@ -196,10 +201,10 @@ impl Screen {
                     if entry.hub_id.is_some()
                         && entry.hub_id == state.pick.contest.default_profile_id
                     {
-                        widgets::pill(ui, Tone::Info, "Suggested");
+                        widgets::pill(ui, Tone::Info, tr("profile.suggested"));
                     }
                     if !entry.default_for.is_empty() {
-                        widgets::pill(ui, Tone::Info, "Default");
+                        widgets::pill(ui, Tone::Info, tr("profile.default"));
                     }
                 });
                 if response.clicked() && !here {
@@ -209,7 +214,7 @@ impl Screen {
             if entries.len() > limit {
                 ui.horizontal(|ui| {
                     ui.add_space(12.0);
-                    let more = format!("+{} more", entries.len() - limit);
+                    let more = trf("profile.more", &[("count", &(entries.len() - limit))]);
                     if link(ui, &more).clicked() {
                         self.show_all = true;
                     }
@@ -228,7 +233,7 @@ impl Screen {
         };
         let saved = state.profile_path.is_some();
         let name = if profile.name.trim().is_empty() {
-            "New profile".to_owned()
+            tr("profile.new_name").to_owned()
         } else {
             profile.name.clone()
         };
@@ -242,15 +247,15 @@ impl Screen {
         let pattern = profile.settings.branding.computer_name_pattern.clone();
         let mut rows: Vec<(String, String)> = Vec::new();
         for first in FIRST {
-            if let Some((label, value)) = lines.iter().find(|(label, _)| *label == first) {
+            if let Some((label, value)) = lines.iter().find(|(label, _)| *label == tr(first)) {
                 rows.push(((*label).to_owned(), value.clone()));
                 if first == "Contest" {
-                    rows.push(("Computer name".to_owned(), pattern.clone()));
+                    rows.push((tr("profile.computer_name").to_owned(), pattern.clone()));
                 }
             }
         }
         for (label, value) in &lines {
-            if !FIRST.contains(label) {
+            if !FIRST.iter().any(|first| tr(first) == *label) {
                 rows.push(((*label).to_owned(), value.clone()));
             }
         }
@@ -270,7 +275,8 @@ impl Screen {
                 widgets::paragraph(ui, value, Weight::Semibold, t.s.rem, t.c.text, 1.25);
             });
         }
-        if rows.len() > limit && link(ui, &format!("+{} more", rows.len() - limit)).clicked() {
+        let more = trf("profile.more", &[("count", &(rows.len() - limit))]);
+        if rows.len() > limit && link(ui, &more).clicked() {
             self.show_all_lines = true;
         }
         ui.add_space(10.0);
@@ -280,19 +286,19 @@ impl Screen {
             .into_iter()
             .find(|entry| is_open(state, entry) && entry.file.is_some() && entry.hub_id.is_some());
         if let Some(entry) = hub_copy
-            && Btn::new("Use Hub version").small().show(ui).clicked()
+            && Btn::new(tr("profile.use_hub")).small().show(ui).clicked()
         {
             self.apply(ui.ctx(), state, entry, true, RowAction::UseHub);
         }
         ui.horizontal(|ui| {
-            let edit = Btn::new("Edit")
+            let edit = Btn::new(tr("common.edit"))
                 .small()
                 .enabled(saved || state.has_edits())
                 .show(ui);
             if edit.clicked() {
                 ask = Some(Ask::Edit);
             }
-            if kit::icon_button(ui, Icon::External, "Open a profile file\u{2026}").clicked()
+            if kit::icon_button(ui, Icon::External, tr("profile.open_file")).clicked()
                 && let Some(path) = super::profile_files().pick_file()
             {
                 if state.has_edits() || self.typed.has_wifi_password() {
@@ -312,9 +318,9 @@ impl Screen {
             ctx,
             "discard",
             420.0,
-            "Unsaved changes will be lost",
-            "The profile you are editing has changes that were not saved.",
-            "Discard changes",
+            tr("profile.discard_title"),
+            tr("profile.discard_text"),
+            tr("profile.discard"),
         );
         match choice {
             Some(true) => {
@@ -355,7 +361,7 @@ impl Screen {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             for (at, (candidate, label, _)) in TABS.into_iter().enumerate() {
-                if step_chip(ui, at + 1, label, *tab == candidate).clicked() {
+                if step_chip(ui, at + 1, tr(label), *tab == candidate).clicked() {
                     *tab = candidate;
                 }
             }
@@ -417,11 +423,15 @@ impl Screen {
     fn stored_text(&self, state: &AppState) -> String {
         let entries = merged(&self.local, self.hub_profiles.as_deref());
         let Some(entry) = entries.into_iter().find(|entry| is_open(state, entry)) else {
-            return "Not saved yet".to_owned();
+            return tr("profile.not_saved").to_owned();
         };
         let mut text = kept_text(&entry).to_owned();
         if !entry.default_for.is_empty() {
-            text = format!("{text} \u{b7} default for {}", entry.default_for.join(", "));
+            let contests = entry.default_for.join(", ");
+            text = trf(
+                "profile.kept_default_for",
+                &[("kept", &text), ("contests", &contests)],
+            );
         }
         text
     }
@@ -429,7 +439,7 @@ impl Screen {
     /// Check profile, Save and the file actions, from the right edge in.
     pub fn editor_tools(&mut self, ui: &mut Ui, state: &mut AppState) {
         let has = state.profile.is_some();
-        if Btn::new("Save")
+        if Btn::new(tr("common.save"))
             .primary()
             .enabled(has && !self.typed.is_reading_wifi())
             .show(ui)
@@ -438,17 +448,20 @@ impl Screen {
             self.pending_discard = None;
             self.save(ui.ctx(), state);
         }
-        if Btn::new("Check profile").enabled(has).show(ui).clicked() {
+        if Btn::new(tr("profile.check"))
+            .enabled(has)
+            .show(ui)
+            .clicked()
+        {
             self.clear_messages();
             let ready = state
                 .profile
                 .as_ref()
                 .is_some_and(|p| checked(p).0.is_empty());
             if ready {
-                "The profile is complete and ready to be written.".clone_into(&mut self.status);
+                tr("profile.ready").clone_into(&mut self.status);
             } else {
-                "The profile needs attention. Please review the problems listed on this page."
-                    .clone_into(&mut self.failure);
+                tr("profile.needs_attention").clone_into(&mut self.failure);
             }
         }
         let outside = state
@@ -457,9 +470,9 @@ impl Screen {
             .zip(state.data())
             .is_some_and(|(path, data)| !path.starts_with(data));
         let items = [
-            (Icon::Copy, "Save a copy in the Forge folder", outside),
-            (Icon::External, "Save as\u{2026}", has),
-            (Icon::Folder, "Open a profile file\u{2026}", true),
+            (Icon::Copy, tr("profile.save_copy"), outside),
+            (Icon::External, tr("profile.save_as"), has),
+            (Icon::Folder, tr("profile.open_file"), true),
         ];
         match kit::icon_group(ui, &items) {
             Some(0) => self.save_in_forge_folder(state),
@@ -494,9 +507,9 @@ impl Screen {
             ctx,
             "delete-profile",
             420.0,
-            "Delete this profile?",
-            "It is removed from this computer and from the Hub.",
-            "Delete profile",
+            tr("profile.delete_title"),
+            tr("profile.delete_text"),
+            tr("profile.delete"),
         );
         match choice {
             Some(true) => {
@@ -535,18 +548,19 @@ impl Screen {
         let Some(((file, id), contests)) = self.confirm_force.clone() else {
             return;
         };
-        let text = format!(
-            "{} contest(s) start from this profile: {}. If you delete it anyway, they start from no profile; sticks already written keep working.",
-            contests.len(),
-            contests.join(", ")
+        let names = contests.join(", ");
+        let text = trn(
+            "profile.in_use",
+            contests.len() as u64,
+            &[("contests", &names)],
         );
         match widgets::confirm(
             ctx,
             "delete-profile-force",
             420.0,
-            "Delete this profile anyway?",
+            tr("profile.force_title"),
             &text,
-            "Delete anyway",
+            tr("profile.force_delete"),
         ) {
             Some(true) => {
                 self.confirm_force = None;

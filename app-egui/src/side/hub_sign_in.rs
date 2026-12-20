@@ -16,6 +16,7 @@ use eframe::egui::{
     text::LayoutJob, vec2,
 };
 
+use crate::i18n::{tr, trf};
 use crate::kit;
 use crate::state::AppState;
 use crate::theme::{Tokens, Weight, font, tokens};
@@ -56,11 +57,9 @@ impl Ended {
 
     fn text(self) -> &'static str {
         match self {
-            Self::Expired => "This code has expired. Please request a new code to try again.",
-            Self::Denied => {
-                "The request was declined on the Hub page, so Forge is not connected. Please request a new code to try again."
-            }
-            Self::Cancelled => "The sign-in was cancelled. Forge is not connected.",
+            Self::Expired => tr("hub.code_expired"),
+            Self::Denied => tr("hub.declined"),
+            Self::Cancelled => tr("hub.cancelled"),
         }
     }
 }
@@ -293,31 +292,40 @@ impl Screen {
                     let ask = ui.scope_id().with("confirm-sign-out");
                     let asking = ui.data(|d| d.get_temp::<bool>(ask)).unwrap_or(false);
                     if asking {
-                        small(ui, "Sign out of the Hub?");
+                        small(ui, tr("hub.sign_out_confirm"));
                         ui.horizontal(|ui| {
-                            if Btn::new("Sign out").small().danger().show(ui).clicked() {
+                            if Btn::new(tr("hub.sign_out"))
+                                .small()
+                                .danger()
+                                .show(ui)
+                                .clicked()
+                            {
                                 ui.data_mut(|d| d.insert_temp(ask, false));
                                 self.sign_out();
                             }
-                            if Btn::new("Cancel").small().show(ui).clicked() {
+                            if Btn::new(tr("common.cancel")).small().show(ui).clicked() {
                                 ui.data_mut(|d| d.insert_temp(ask, false));
                             }
                         });
-                    } else if Btn::new("Sign out").small().show(ui).clicked() {
+                    } else if Btn::new(tr("hub.sign_out")).small().show(ui).clicked() {
                         ui.data_mut(|d| d.insert_temp(ask, true));
                     }
                     if let Some(registry) = &self.registry {
-                        status(ui, &format!("Registry: {registry}"), false);
+                        status(
+                            ui,
+                            &trf("hub.registry_status", &[("result", registry)]),
+                            false,
+                        );
                     }
                 }
                 State::SigningIn => self.waiting(ui),
                 state => {
-                    small(ui, "Hub: not signed in.");
+                    small(ui, tr("hub.not_signed_in_status"));
                     let again = matches!(state, State::Ended(_));
                     let label = if again {
-                        "Get a new code"
+                        tr("hub.new_code")
                     } else {
-                        "Sign in with browser"
+                        tr("hub.sign_in_browser")
                     };
                     if Btn::new(label).small().show(ui).clicked() {
                         self.start_sign_in(ui.ctx().clone(), app.profile_path.clone());
@@ -350,8 +358,8 @@ impl Screen {
             },
             _ => Account {
                 initials: "?".to_owned(),
-                title: "Not signed in".to_owned(),
-                subtitle: "Sign in to the Hub".to_owned(),
+                title: tr("hub.not_signed_in").to_owned(),
+                subtitle: tr("hub.sign_in_title").to_owned(),
                 organization: None,
                 signed_in: false,
                 can_switch: false,
@@ -388,27 +396,21 @@ impl Screen {
             ctx,
             "hub-sign-in",
             440.0,
-            "Sign in to the Hub",
+            tr("hub.sign_in_title"),
             false,
             |ui| match &code {
                 None => {
-                    widgets::hint(ui, "Asking the Hub for a code\u{2026}");
+                    widgets::hint(ui, tr("hub.asking_code"));
                 }
                 Some((code, url, since)) => {
-                    widgets::hint(
-                        ui,
-                        "A page opened in your browser. Check that it shows this code, then confirm there.",
-                    );
+                    widgets::hint(ui, tr("hub.page_opened"));
                     code_card(ui, code);
                     address_line(ui, &plain_address(url));
                     // Rounded up, so the countdown starts at 10:00.
                     let left = SIGN_IN_WAIT.saturating_sub(since.elapsed());
                     let left = left.as_millis().div_ceil(1000);
-                    let waiting = format!(
-                        "Waiting for you to confirm on the Hub page \u{b7} {}:{:02}",
-                        left / 60,
-                        left % 60
-                    );
+                    let time = format!("{}:{:02}", left / 60, left % 60);
+                    let waiting = trf("hub.waiting_confirm", &[("time", &time)]);
                     widgets::hint(ui, &waiting);
                     ui.ctx().request_repaint_after(Duration::from_secs(1));
                 }
@@ -417,11 +419,17 @@ impl Screen {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
                     if let Some((code, url, _)) = &code
-                        && Btn::new("Open the page").primary().show(ui).clicked()
+                        && Btn::new(tr("hub.open_the_page"))
+                            .primary()
+                            .show(ui)
+                            .clicked()
                     {
                         let _ = open::that(prefilled(url, code));
                     }
-                    cancel |= Btn::new("Cancel").enabled(!asked).show(ui).clicked();
+                    cancel |= Btn::new(tr("common.cancel"))
+                        .enabled(!asked)
+                        .show(ui)
+                        .clicked();
                 });
             },
             true,
@@ -444,13 +452,10 @@ impl Screen {
             ctx,
             "hub-organization",
             460.0,
-            "Choose an organization",
+            tr("hub.choose_org"),
             false,
             |ui| {
-                widgets::hint(
-                    ui,
-                    "This account belongs to several organizations. Forge works in one at a time.",
-                );
+                widgets::hint(ui, tr("hub.several_orgs"));
                 for found in &self.organizations {
                     let sub = if found.name.is_empty() {
                         ""
@@ -468,12 +473,15 @@ impl Screen {
             |ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
-                    let go = Btn::new("Continue")
+                    let go = Btn::new(tr("common.continue"))
                         .primary()
                         .enabled(on.is_some())
                         .show(ui)
                         .clicked();
-                    (closable && Btn::new("Cancel").show(ui).clicked(), go)
+                    (
+                        closable && Btn::new(tr("common.cancel")).show(ui).clicked(),
+                        go,
+                    )
                 })
                 .inner
             },
@@ -503,7 +511,11 @@ impl Screen {
             // Whether the registry reached the Hub stays visible after the sign-in, as in Classic.
             State::SignedIn(_) => {
                 if let Some(registry) = &self.registry {
-                    status(ui, &format!("Registry: {registry}"), false);
+                    status(
+                        ui,
+                        &trf("hub.registry_status", &[("result", registry)]),
+                        false,
+                    );
                 }
             }
             State::SignedOut => {}
@@ -513,30 +525,31 @@ impl Screen {
     fn waiting(&mut self, ui: &mut Ui) {
         match &self.code {
             None => {
-                small(ui, "Asking the Hub for a code\u{2026}");
+                small(ui, tr("hub.asking_code"));
             }
             Some((code, url, since)) => {
                 small(ui, &instructions(url));
                 code_box(ui, code);
                 ui.horizontal(|ui| {
-                    if Btn::new("Open page").small().show(ui).clicked() {
+                    if Btn::new(tr("hub.open_page")).small().show(ui).clicked() {
                         let _ = open::that(prefilled(url, code));
                     }
-                    if Btn::new("Copy code").small().show(ui).clicked() {
+                    if Btn::new(tr("hub.copy_code")).small().show(ui).clicked() {
                         ui.ctx().copy_text(code.clone());
                     }
                 });
                 // Rounded up, so the countdown starts at 10:00.
                 let left = SIGN_IN_WAIT.saturating_sub(since.elapsed());
                 let left = left.as_millis().div_ceil(1000);
-                small(ui, &format!("Time left: {}:{:02}", left / 60, left % 60));
+                let time = format!("{}:{:02}", left / 60, left % 60);
+                small(ui, &trf("hub.time_left", &[("time", &time)]));
                 ui.ctx().request_repaint_after(Duration::from_secs(1));
             }
         }
         // Only asks the worker to stop: the screen changes when it has answered, so no second
         // sign-in can start while this one may still get a session.
         let asked = self.cancel.load(Ordering::Relaxed);
-        if Btn::new("Cancel")
+        if Btn::new(tr("common.cancel"))
             .small()
             .enabled(!asked)
             .show(ui)
@@ -544,11 +557,7 @@ impl Screen {
         {
             self.cancel.store(true, Ordering::Relaxed);
         }
-        status(
-            ui,
-            "Waiting for you to enter the code and give your consent on the Hub page\u{2026}",
-            false,
-        );
+        status(ui, tr("hub.waiting_consent"), false);
     }
 
     fn start_sign_in(&mut self, ctx: Context, profile: Option<PathBuf>) {
@@ -671,7 +680,7 @@ fn sign_in(
                 .map(|registry| {
                     ck_admin_core::push_registry_signed_in(HUB_URL, &session, &registry)
                         .map_or_else(
-                            |why| format!("The registry was not sent: {why}"),
+                            |why| trf("hub.registry_not_sent", &[("error", &why)]),
                             |pushed| describe(&pushed),
                         )
                 });
@@ -691,25 +700,25 @@ fn sign_in(
 }
 
 fn describe(pushed: &Pushed) -> String {
-    let mut text = format!(
-        "{} added, {} already known",
-        pushed.added, pushed.already_known
-    );
-    if !pushed.conflicts.is_empty() {
-        text = format!(
-            "{text}. The Hub has a different secret for {}; they were left unchanged.",
-            pushed.conflicts.join(", ")
-        );
+    let (added, known) = (&pushed.added, &pushed.already_known);
+    if pushed.conflicts.is_empty() {
+        return trf("hub.registry_pushed", &[("added", added), ("known", known)]);
     }
-    text
+    let conflicts = pushed.conflicts.join(", ");
+    trf(
+        "hub.registry_pushed_conflicts",
+        &[
+            ("added", added),
+            ("known", known),
+            ("conflicts", &conflicts),
+        ],
+    )
 }
 
 /// What to do with the code: the page is `<hub>/code`, shown without the scheme.
 fn instructions(url: &str) -> String {
     let page = url.strip_prefix("https://").unwrap_or(url);
-    format!(
-        "Your browser will open {page} with this code filled in. Please check that it matches the code shown here, then select Yes. If nothing opens, go to {page} yourself, enter the code below and select Yes."
-    )
+    trf("hub.instructions", &[("page", &page)])
 }
 
 /// The Hub page for the code, with the code already in it, so the admin only has to confirm it.
@@ -734,7 +743,7 @@ fn code_card(ui: &mut Ui, code: &str) {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     widgets::paragraph(
                         ui,
-                        "Enter this code",
+                        tr("hub.enter_code"),
                         Weight::Semibold,
                         t.s.hint,
                         t.c.selected_text,
@@ -750,11 +759,11 @@ fn code_card(ui: &mut Ui, code: &str) {
                     let label = ui.label(LayoutJob::single_section(code.to_owned(), format));
                     // Read letter by letter.
                     let spelled: Vec<String> = code.chars().map(String::from).collect();
-                    let name = format!("Your code is {}", spelled.join(" "));
+                    let name = trf("hub.code_spoken", &[("code", &spelled.join(" "))]);
                     label.widget_info(|| WidgetInfo::labeled(Role::Label, true, &name));
                 });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if Btn::new("Copy").show(ui).clicked() {
+                    if Btn::new(tr("common.copy")).show(ui).clicked() {
                         ui.ctx().copy_text(code.to_owned());
                     }
                 });
@@ -767,10 +776,10 @@ fn address_line(ui: &mut Ui, address: &str) {
     let t = tokens(ui.ctx());
     ui.horizontal(|ui| {
         ui.add_space(4.0);
-        widgets::hint(ui, "Nothing opened? Go to");
+        widgets::hint(ui, tr("hub.nothing_opened"));
         widgets::paragraph(ui, address, Weight::Mono, t.rem(0.9), t.c.text, 1.3);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if Btn::new("Copy").small().show(ui).clicked() {
+            if Btn::new(tr("common.copy")).small().show(ui).clicked() {
                 ui.ctx().copy_text(address.to_owned());
             }
         });
@@ -835,7 +844,7 @@ fn code_box(ui: &mut Ui, code: &str) {
             let label = ui.label(job);
             // Read letter by letter.
             let spelled: Vec<String> = code.chars().map(String::from).collect();
-            let name = format!("Your code is {}", spelled.join(" "));
+            let name = trf("hub.code_spoken", &[("code", &spelled.join(" "))]);
             label.widget_info(|| WidgetInfo::labeled(Role::Label, true, &name));
         });
 }

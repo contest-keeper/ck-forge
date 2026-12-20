@@ -21,6 +21,8 @@ use minisign_verify::{PublicKey, Signature};
 use semver::Version;
 use serde::Deserialize;
 
+use crate::i18n::{tr, trf};
+
 /// The public key the installers are signed with: the text of the minisign `.pub` file, in base64,
 /// as Tauri keeps it. Set when the release is built.
 const PUBKEY: Option<&str> = option_env!("CK_UPDATE_PUBKEY");
@@ -114,12 +116,12 @@ pub fn enabled() -> bool {
 /// feed has no build for it. An unreadable feed is an error and is never mistaken for "up to date"
 /// by the caller, which only shows it.
 pub fn newer_in(feed: &str, current: &str, os: &str) -> Result<Option<Available>, String> {
-    let feed: Feed = serde_json::from_str(feed)
-        .map_err(|e| format!("The update feed could not be read: {e}"))?;
-    let current = Version::parse(current)
-        .map_err(|e| format!("The version number could not be read: {e}"))?;
+    let feed: Feed =
+        serde_json::from_str(feed).map_err(|e| trf("update.feed_unreadable", &[("error", &e)]))?;
+    let current =
+        Version::parse(current).map_err(|e| trf("update.version_unreadable", &[("error", &e)]))?;
     let newest = Version::parse(&feed.version)
-        .map_err(|e| format!("The update feed could not be read: {e}"))?;
+        .map_err(|e| trf("update.feed_unreadable", &[("error", &e)]))?;
     if newest <= current {
         return Ok(None);
     }
@@ -132,9 +134,7 @@ pub fn newer_in(feed: &str, current: &str, os: &str) -> Result<Option<Available>
     // Only a secure address, so the installer cannot be swapped on the way. The signature is
     // checked as well, but nothing is downloaded over an open connection.
     if !platform.url.starts_with("https://") {
-        return Err(
-            "The update feed refers to an installer that is not at an HTTPS address.".to_owned(),
-        );
+        return Err(tr("update.not_https").to_owned());
     }
     Ok(Some(Available {
         version: feed.version,
@@ -168,13 +168,13 @@ pub fn check() -> Result<Option<Available>, String> {
     let mut answer = agent()
         .get(FEED)
         .call()
-        .map_err(|e| format!("The update feed could not be reached: {e}"))?;
+        .map_err(|e| trf("update.feed_unreachable", &[("error", &e)]))?;
     let text = answer
         .body_mut()
         .with_config()
         .limit(MAX_FEED_BYTES)
         .read_to_string()
-        .map_err(|e| format!("The update feed could not be read: {e}"))?;
+        .map_err(|e| trf("update.feed_unreadable", &[("error", &e)]))?;
     newer_in(&text, VERSION, std::env::consts::OS)
 }
 
@@ -207,18 +207,18 @@ fn verify(
     };
     let key = decode(pubkey_b64)
         .and_then(|text| PublicKey::decode(&text).ok())
-        .ok_or("The update key built into this program could not be read.")?;
+        .ok_or(tr("update.key_unreadable"))?;
     let signature = decode(signature_b64)
         .and_then(|text| Signature::decode(&text).ok())
-        .ok_or("The signature of the update could not be read.")?;
+        .ok_or(tr("update.signature_unreadable"))?;
     let mut verifier = key
         .verify_stream(&signature)
-        .map_err(|_| "The update was not signed by Contest Keeper.".to_owned())?;
+        .map_err(|_| tr("update.not_signed").to_owned())?;
     let mut buffer = vec![0_u8; 1024 * 1024];
     loop {
         let count = data
             .read(&mut buffer)
-            .map_err(|e| format!("The download could not be read: {e}"))?;
+            .map_err(|e| trf("update.download_unreadable", &[("error", &e)]))?;
         if count == 0 {
             break;
         }
@@ -226,11 +226,11 @@ fn verify(
     }
     verifier
         .finalize()
-        .map_err(|_| "The download does not match its signature.".to_owned())?;
+        .map_err(|_| tr("update.signature_mismatch").to_owned())?;
     if signed_for(signature.trusted_comment(), version, platform) {
         Ok(())
     } else {
-        Err("The signature of the update is not for this version.".to_owned())
+        Err(tr("update.wrong_version").to_owned())
     }
 }
 
@@ -240,7 +240,7 @@ fn create_installer_file(
     folder: &Path,
     name: &str,
 ) -> Result<(tempfile::TempDir, PathBuf, File), String> {
-    std::fs::create_dir_all(folder).map_err(|e| format!("The folder could not be created: {e}"))?;
+    std::fs::create_dir_all(folder).map_err(|e| trf("update.folder_failed", &[("error", &e)]))?;
     let mut builder = tempfile::Builder::new();
     builder.prefix("ck-update-");
     #[cfg(unix)]
@@ -250,13 +250,13 @@ fn create_installer_file(
     }
     let staging = builder
         .tempdir_in(folder)
-        .map_err(|e| format!("The folder could not be created: {e}"))?;
+        .map_err(|e| trf("update.folder_failed", &[("error", &e)]))?;
     let setup = staging.path().join(name);
     let file = OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&setup)
-        .map_err(|e| format!("The update could not be saved: {e}"))?;
+        .map_err(|e| trf("update.save_failed", &[("error", &e)]))?;
     Ok((staging, setup, file))
 }
 
@@ -268,17 +268,16 @@ pub fn download(
     folder: &Path,
     mut progress: impl FnMut(u64, u64),
 ) -> Result<PathBuf, String> {
-    let pubkey = PUBKEY.ok_or("This build does not include an update key.")?;
+    let pubkey = PUBKEY.ok_or(tr("update.no_key"))?;
     let answer = agent()
         .get(&update.url)
         .call()
-        .map_err(|e| format!("The update could not be downloaded: {e}"))?;
+        .map_err(|e| trf("update.download_failed", &[("error", &e)]))?;
     let total = answer.body().content_length().unwrap_or(0);
     if total > MAX_INSTALLER_BYTES {
-        return Err("The update is larger than any installer should be.".to_owned());
+        return Err(tr("update.too_large").to_owned());
     }
-    let (_, name) =
-        target(std::env::consts::OS).ok_or("Updates are not available for this system.")?;
+    let (_, name) = target(std::env::consts::OS).ok_or(tr("update.no_updates_here"))?;
     let (staging, setup, mut file) = create_installer_file(folder, name)?;
     let mut reader = answer
         .into_body()
@@ -289,21 +288,21 @@ pub fn download(
     loop {
         let count = reader
             .read(&mut buffer)
-            .map_err(|e| format!("The download was interrupted: {e}"))?;
+            .map_err(|e| trf("update.interrupted", &[("error", &e)]))?;
         if count == 0 {
             break;
         }
         done += count as u64;
         if done > MAX_INSTALLER_BYTES {
-            return Err("The update is larger than any installer should be.".to_owned());
+            return Err(tr("update.too_large").to_owned());
         }
         file.write_all(&buffer[..count])
-            .map_err(|e| format!("The update could not be saved: {e}"))?;
+            .map_err(|e| trf("update.save_failed", &[("error", &e)]))?;
         progress(done, total);
     }
     drop(file);
     let checked = File::open(&setup)
-        .map_err(|e| format!("The update could not be read: {e}"))
+        .map_err(|e| trf("update.read_failed", &[("error", &e)]))
         .and_then(|mut file| {
             verify(
                 &mut file,
@@ -334,11 +333,11 @@ fn open_image(image: &Path) -> Result<(), String> {
     let status = Command::new("/usr/bin/open")
         .arg(image)
         .status()
-        .map_err(|e| format!("The disk image could not be opened: {e}"))?;
+        .map_err(|e| trf("update.open_image_failed", &[("error", &e)]))?;
     if status.success() {
         Ok(())
     } else {
-        Err(format!("The disk image could not be opened: {status}"))
+        Err(trf("update.open_image_failed", &[("error", &status)]))
     }
 }
 
@@ -365,7 +364,7 @@ fn install_and_restart(setup: &Path) -> Result<(), String> {
         .env("CK_APP", app);
     ck_writer::without_console_window(&mut powershell)
         .spawn()
-        .map_err(|e| format!("The installer could not be started: {e}"))?;
+        .map_err(|e| trf("update.installer_failed", &[("error", &e)]))?;
     Ok(())
 }
 

@@ -12,6 +12,7 @@ use eframe::egui::{
     text::LayoutJob, vec2,
 };
 
+use crate::i18n::{tr, trf, trn};
 use crate::theme::{Tokens, Weight, font, space, tokens};
 
 // ---------------------------------------------------------------------------------------------
@@ -65,7 +66,13 @@ pub fn info(ui: &mut Ui, text: &str) -> Response {
     let t = tokens(ui.ctx());
     let (rect, response) =
         ui.allocate_exact_size(vec2(16.0, 16.0), Sense::focusable_noninteractive());
-    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("Information: {text}")));
+    response.widget_info(|| {
+        WidgetInfo::labeled(
+            Role::Label,
+            true,
+            trf("widgets.information", &[("text", &text)]),
+        )
+    });
     let ink = if response.hovered() || response.has_focus() {
         t.c.accent
     } else {
@@ -116,7 +123,7 @@ pub fn dialog_title(ui: &mut Ui, text: &str) -> bool {
                 ui.set_width(room);
                 paragraph(ui, text, Weight::Bold, t.s.h2, t.c.text, 1.35);
             });
-            close_x(ui, "Close dialog").clicked()
+            close_x(ui, tr("widgets.close_dialog")).clicked()
         })
         .inner;
     underline(ui, &t);
@@ -962,10 +969,7 @@ pub fn messages(ui: &mut Ui, problems: &[String], warnings: &[String]) {
     if !problems.is_empty() {
         // The count first, so a long list says how much there is to fix.
         let count = problems.len();
-        let mut lines = vec![format!(
-            "{count} {} to fix:",
-            if count == 1 { "problem" } else { "problems" }
-        )];
+        let mut lines = vec![trn("widgets.problems_to_fix", count as u64, &[])];
         lines.extend(problems.iter().map(|p| format!("  \u{2022}  {p}")));
         note(ui, Tone::Error, &lines.join("\n"));
     }
@@ -1054,7 +1058,7 @@ pub fn skeleton(ui: &mut Ui, bars: &[(f32, f32)]) {
         ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     response.widget_info(|| {
         let mut info = WidgetInfo::new(Role::ProgressIndicator);
-        info.label = Some("Loading".to_owned());
+        info.label = Some(tr("common.loading").to_owned());
         info
     });
     let animated = ui.style().animation_time > 0.0;
@@ -1460,7 +1464,7 @@ pub fn dialog_parts<A, B>(
                                     if !closable {
                                         return;
                                     }
-                                    closed = close_x(ui, "Close dialog").clicked();
+                                    closed = close_x(ui, tr("widgets.close_dialog")).clicked();
                                 });
                             });
                         });
@@ -1612,7 +1616,7 @@ pub fn confirm(
             if Btn::new(action).danger().show(ui).clicked() {
                 choice = Some(true);
             }
-            if Btn::new("Cancel").show(ui).clicked() {
+            if Btn::new(tr("common.cancel")).show(ui).clicked() {
                 choice = Some(false);
             }
             choice
