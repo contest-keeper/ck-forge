@@ -537,8 +537,9 @@ fn write_target(
     out.seek(SeekFrom::Start(0)).map_err(write_error)?;
     out.write_all(&start.bytes).map_err(write_error)?;
     flush(&out).map_err(flush_error)?;
-    let _ = signals.start_written.send(());
+    // Told before the checker is let go, so the end of the checking is never reported before the writing's.
     let _ = events.send((index, Phase::Writing, total));
+    let _ = signals.start_written.send(());
     let written = Written {
         sha256: hex(&hash.finalize()),
         unchanged: put.unchanged,
