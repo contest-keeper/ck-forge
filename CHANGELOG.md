@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.12.0](https://github.com/contest-keeper/ck-forge/compare/v0.11.0...v0.12.0) (2026-12-20)
+
+
+### Features
+
+* translate the window into romanian with a language list in settings ([#315](https://github.com/contest-keeper/ck-forge/issues/315)) ([8f912fc](https://github.com/contest-keeper/ck-forge/commit/8f912fc4d87cf74c6f32e881297ab347f43f684f))
+
+
+### Bug Fixes
+
+* report the end of the writing before the checking ends ([#313](https://github.com/contest-keeper/ck-forge/issues/313)) ([c8e9bbb](https://github.com/contest-keeper/ck-forge/commit/c8e9bbb308f04bafd267ddbc37aa87a3279edd63))
+
 ## [0.11.0](https://github.com/contest-keeper/ck-forge/compare/v0.10.1...v0.11.0) (2026-12-20)
 
 
