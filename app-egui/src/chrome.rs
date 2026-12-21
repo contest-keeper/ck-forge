@@ -121,7 +121,7 @@ enum Button {
 }
 
 /// The strip of Windows: empty and draggable, with the three buttons at the right.
-pub fn strip(ui: &mut Ui, t: &Tokens, side_width: f32) {
+pub fn strip(ui: &mut Ui, t: &Tokens) {
     Panel::top("window-strip")
         .exact_size(STRIP)
         .resizable(false)
@@ -129,11 +129,6 @@ pub fn strip(ui: &mut Ui, t: &Tokens, side_width: f32) {
         .frame(Frame::new().fill(t.c.bg).inner_margin(Margin::ZERO))
         .show(ui, |ui| {
             let full = ui.max_rect();
-            ui.painter().rect_filled(
-                Rect::from_min_size(full.min, vec2(side_width, STRIP)),
-                0.0,
-                t.c.side_bg,
-            );
             let drag = ui.interact(full, ui.scope_id().with("drag"), Sense::click_and_drag());
             drag_area(ui, &drag);
             let maximized = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
