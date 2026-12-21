@@ -344,6 +344,40 @@ fn choosing_a_platform_and_contest_adds_its_page_as_the_first_bookmark_and_the_h
 }
 
 #[test]
+fn the_judge_of_the_contest_comes_first_in_the_sites_and_its_round_first_in_the_bookmarks() {
+    let mut profile = Profile::template();
+    profile.settings.network.allowed_domains =
+        vec![".cppreference.com".to_owned(), ".vjudge.net".to_owned()];
+    // An older round of the judge sits further down: the new one replaces it and moves to the top.
+    profile
+        .settings
+        .branding
+        .bookmarks
+        .push(ck_protocol::Bookmark {
+            title: "VJudge".to_owned(),
+            url: "https://vjudge.net/contest/1".to_owned(),
+        });
+    choose(&mut profile, Platform::Vjudge, "871412");
+    assert_eq!(
+        profile.settings.network.allowed_domains,
+        [".vjudge.net", ".cppreference.com"]
+    );
+    let urls: Vec<&str> = profile
+        .settings
+        .branding
+        .bookmarks
+        .iter()
+        .map(|b| b.url.as_str())
+        .collect();
+    assert_eq!(urls[0], "https://vjudge.net/contest/871412", "{urls:?}");
+    assert_eq!(
+        urls.iter().filter(|u| u.contains("vjudge.net")).count(),
+        1,
+        "{urls:?}"
+    );
+}
+
+#[test]
 fn what_the_admin_changed_is_not_touched_again() {
     let mut profile = Profile::template();
     choose(&mut profile, Platform::Vjudge, "871412");

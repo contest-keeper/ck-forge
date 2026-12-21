@@ -197,17 +197,28 @@ pub fn follow_contest(profile: &mut Profile, was_platform: Platform, was_id: &st
             branding.home_page = Some(url.clone());
         }
     }
-    if now.is_some() {
+    if let Some(url) = &now {
+        // The round is the first bookmark, pinned there while the form keeps it.
+        if state.managed.as_ref() == Some(url)
+            && let Some(at) = settings
+                .branding
+                .bookmarks
+                .iter()
+                .position(|b| &b.url == url)
+        {
+            let round = settings.branding.bookmarks.remove(at);
+            settings.branding.bookmarks.insert(0, round);
+        }
         allow_platform_site(settings);
     }
 }
 
-/// Lets contestants reach the site of the platform the contest is on, when it is not allowed yet.
+/// Lets contestants reach the site of the platform the contest is on, first in the allowed sites.
 fn allow_platform_site(settings: &mut Settings) {
-    if let Some(domain) = platform_domain(settings.contest.platform)
-        && !settings.network.allowed_domains.iter().any(|d| d == domain)
-    {
-        settings.network.allowed_domains.push(domain.to_owned());
+    if let Some(domain) = platform_domain(settings.contest.platform) {
+        let sites = &mut settings.network.allowed_domains;
+        sites.retain(|d| d != domain);
+        sites.insert(0, domain.to_owned());
     }
 }
 

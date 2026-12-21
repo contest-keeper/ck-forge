@@ -264,6 +264,7 @@
   "forms.tag_added": "Adăugat",
   "forms.tag_offline": "{name} · offline",
   "forms.tag_online": "{name} · online",
+  "forms.tag_pinned": "Fixat: runda concursului",
   "forms.team": "Echipă",
   "forms.team_and_site": "Echipă și sală",
   "forms.team_hint": "{team} în numele calculatorului. Gol: echipa implicită.",
