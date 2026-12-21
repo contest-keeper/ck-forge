@@ -1511,7 +1511,13 @@ pub fn forge_icon(ui: &mut Ui, size: f32) {
     // Pixel art at a whole number of screen pixels per grid square, centred: at another scale some
     // squares round to one pixel and others to two, and the light background shows between them.
     let ppp = ui.pixels_per_point();
-    let unit = (size * ppp / 32.0).floor().max(1.0) / ppp;
+    let pixels = size * ppp;
+    // Smaller than the grid (a small size, or zoomed out): fit the box, a little uneven but inside it.
+    let unit = if pixels >= 32.0 {
+        (pixels / 32.0).floor() / ppp
+    } else {
+        size / 32.0
+    };
     let corner = rect.center() - vec2(16.0, 16.0) * unit;
     let corner = pos2(
         (corner.x * ppp).round() / ppp,
