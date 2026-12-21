@@ -375,6 +375,15 @@ fn the_judge_of_the_contest_comes_first_in_the_sites_and_its_round_first_in_the_
         1,
         "{urls:?}"
     );
+    // A saved profile with the round already in it: choosing the same contest again still orders it.
+    profile.settings.network.allowed_domains.reverse();
+    profile.settings.branding.bookmarks.reverse();
+    choose(&mut profile, Platform::Vjudge, "871412");
+    assert_eq!(profile.settings.network.allowed_domains[0], ".vjudge.net");
+    assert_eq!(
+        profile.settings.branding.bookmarks[0].url,
+        "https://vjudge.net/contest/871412"
+    );
 }
 
 #[test]

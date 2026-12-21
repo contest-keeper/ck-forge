@@ -252,7 +252,6 @@
   "forms.tag_added": "Added",
   "forms.tag_offline": "{name} · offline",
   "forms.tag_online": "{name} · online",
-  "forms.tag_pinned": "Pinned: contest round",
   "forms.team": "Team",
   "forms.team_and_site": "Team and site",
   "forms.team_hint": "{team} in the computer name. Empty: default team.",

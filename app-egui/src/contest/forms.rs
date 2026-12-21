@@ -741,8 +741,6 @@ pub fn bookmarks_page(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
         |ui| language_select(ui, settings, &mut typed.marks.note),
     );
     let language = settings.language.clone();
-    // The contest's round: first in the list (follow_contest keeps it there), so marked as pinned.
-    let round = ck_admin_core::contest_url(settings.contest.platform, &settings.contest.contest_id);
     let branding = &mut settings.branding;
     let spec = Spec {
         id: "all-bookmarks",
@@ -777,12 +775,7 @@ pub fn bookmarks_page(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
             &visible,
             |ui, at| {
                 let b = &bookmarks[at];
-                let pinned = round.as_ref() == Some(&b.url);
-                let tag = if pinned {
-                    tr("forms.tag_pinned").to_owned()
-                } else {
-                    bookmark_tag_text(language.as_deref(), &b.url)
-                };
+                let tag = bookmark_tag_text(language.as_deref(), &b.url);
                 let on = is_home(home.as_deref(), &b.url);
                 let sub = if b.url.is_empty() {
                     tr("forms.no_address")
@@ -802,7 +795,7 @@ pub fn bookmarks_page(ui: &mut Ui, settings: &mut Settings, typed: &mut Typed) {
                             {
                                 remove = Some(at);
                             }
-                            widgets::pill(ui, if pinned { Tone::Ok } else { Tone::Off }, &tag);
+                            widgets::pill(ui, Tone::Off, &tag);
                             if house(ui, on).clicked() {
                                 toggle = Some(at);
                             }

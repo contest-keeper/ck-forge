@@ -155,6 +155,8 @@ pub fn follow_contest(profile: &mut Profile, was_platform: Platform, was_id: &st
     let before = contest_url(was_platform, was_id);
     let now = contest_url(settings.contest.platform, &settings.contest.contest_id);
     if before == now {
+        // A saved profile that already holds the round still gets it, and its judge, first.
+        put_contest_first(settings, state.managed.as_deref(), now.as_deref());
         return;
     }
     let branding = &mut settings.branding;
@@ -197,20 +199,23 @@ pub fn follow_contest(profile: &mut Profile, was_platform: Platform, was_id: &st
             branding.home_page = Some(url.clone());
         }
     }
-    if let Some(url) = &now {
-        // The round is the first bookmark, pinned there while the form keeps it.
-        if state.managed.as_ref() == Some(url)
-            && let Some(at) = settings
-                .branding
-                .bookmarks
-                .iter()
-                .position(|b| &b.url == url)
-        {
-            let round = settings.branding.bookmarks.remove(at);
-            settings.branding.bookmarks.insert(0, round);
-        }
-        allow_platform_site(settings);
+    put_contest_first(settings, state.managed.as_deref(), now.as_deref());
+}
+
+/// The round is the first bookmark, kept there while the form manages it, and its judge the first allowed site.
+fn put_contest_first(settings: &mut Settings, managed: Option<&str>, round: Option<&str>) {
+    let Some(url) = round else { return };
+    if managed == Some(url)
+        && let Some(at) = settings
+            .branding
+            .bookmarks
+            .iter()
+            .position(|b| b.url == url)
+    {
+        let bookmark = settings.branding.bookmarks.remove(at);
+        settings.branding.bookmarks.insert(0, bookmark);
     }
+    allow_platform_site(settings);
 }
 
 /// Lets contestants reach the site of the platform the contest is on, first in the allowed sites.
