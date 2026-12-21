@@ -184,7 +184,7 @@
   "forms.change": "Change",
   "forms.choose_mac_network": "Choose from this Mac's networks",
   "forms.computer_name": "Computer name",
-  "forms.computer_name_hint": "{team} and {site} are set in Advanced, under Team and site. Preview: {preview}",
+  "forms.computer_name_hint": "Leave it empty to use the team or person name typed when the stick first starts. {team} and {site} are set in Advanced, under Team and site. Preview: {preview}",
   "forms.contestant_login": "Contestant login",
   "forms.copy_mac_wifi": "Copy this Mac's Wi-Fi",
   "forms.copy_pc_wifi": "Copy this PC's Wi-Fi",

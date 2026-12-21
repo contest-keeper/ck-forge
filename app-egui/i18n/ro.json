@@ -195,7 +195,7 @@
   "forms.change": "Schimbă",
   "forms.choose_mac_network": "Alege dintre rețelele acestui Mac",
   "forms.computer_name": "Numele calculatorului",
-  "forms.computer_name_hint": "{team} și {site} se setează în Avansat, la Echipă și sală. Previzualizare: {preview}",
+  "forms.computer_name_hint": "Lăsați-l gol pentru a folosi numele echipei sau al persoanei scris la prima pornire a stick-ului. {team} și {site} se setează în Avansat, la Echipă și sală. Previzualizare: {preview}",
   "forms.contestant_login": "Autentificarea concurentului",
   "forms.copy_mac_wifi": "Copiază Wi-Fi-ul acestui Mac",
   "forms.copy_pc_wifi": "Copiază Wi-Fi-ul acestui PC",
