@@ -339,7 +339,8 @@ fn a_thin_image_is_refused_when_its_base_changed() {
 fn a_failed_thin_build_leaves_no_image_or_manifest_behind() {
     let fixture = Fixture::new();
     let mut bad = profile("Team A");
-    bad.settings.branding.computer_name_pattern = String::new();
+    // An underscore cannot be in a host name, so the settings are refused.
+    bad.settings.branding.computer_name_pattern = "pc_{n}".to_owned();
     assert!(fixture.build_thin("thin.img", &bad).is_err());
     assert!(!fixture.path("thin.img").exists());
     assert!(!ck_writer::thin::manifest_path(&fixture.path("thin.img")).exists());
