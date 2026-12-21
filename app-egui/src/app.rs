@@ -281,22 +281,15 @@ impl Forge {
         let t = tokens(&ctx);
         ui.painter().rect_filled(ui.max_rect(), 0.0, t.c.bg);
         let window = ui.available_rect_before_wrap();
-        if chrome::controls() == chrome::Controls::Strip {
-            chrome::strip(
-                ui,
-                &t,
-                if t.classic() {
-                    SIDEBAR
-                } else {
-                    shell::SIDEBAR_MODERN
-                },
-            );
-            chrome::edge_resize(&ctx);
-        }
+        // The sidebar first, so it runs to the top of the window and the strip is over the page only.
         if t.classic() {
             self.sidebar(ui, &t);
         } else {
             self.sidebar_modern(ui, &t);
+        }
+        if chrome::controls() == chrome::Controls::Strip {
+            chrome::strip(ui, &t);
+            chrome::edge_resize(&ctx);
         }
         if self.step <= WRITE || (self.step == EDIT && self.edit_from == PROFILE) {
             self.foot_modern(ui, &t);

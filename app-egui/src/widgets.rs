@@ -1456,7 +1456,7 @@ pub fn dialog_parts<A, B>(
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 if icon {
-                                    forge_icon(ui, 28.0);
+                                    forge_icon(ui, 32.0);
                                 }
                                 ui.label(rich(title, Weight::Semibold, 14.0, t.c.text));
                                 // Omitted when the caller cannot honour a click on it.
@@ -1508,14 +1508,30 @@ const FORGE_ICON: &str = include_str!("../assets/keeper-forge-icon.svg");
 /// stays sharp at any size and needs no texture.
 pub fn forge_icon(ui: &mut Ui, size: f32) {
     let (rect, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
-    let unit = size / 32.0;
+    // Pixel art at a whole number of screen pixels per grid square, centred: at another scale some
+    // squares round to one pixel and others to two, and the light background shows between them.
+    let ppp = ui.pixels_per_point();
+    let pixels = size * ppp;
+    // Smaller than the grid (a small size, or zoomed out): fit the box, a little uneven but inside it.
+    let unit = if pixels >= 32.0 {
+        (pixels / 32.0).floor() / ppp
+    } else {
+        size / 32.0
+    };
+    let corner = rect.center() - vec2(16.0, 16.0) * unit;
+    let corner = pos2(
+        (corner.x * ppp).round() / ppp,
+        (corner.y * ppp).round() / ppp,
+    );
+    // A plain mesh, without the soft edge a filled rectangle gets: that edge fades a one-pixel square away.
+    let mut mesh = egui::Mesh::default();
     for (color, paths) in icon_paths(FORGE_ICON) {
         for [x, y, w, h] in icon_rects(&paths) {
-            let min = rect.min + vec2(x, y) * unit;
-            ui.painter()
-                .rect_filled(Rect::from_min_size(min, vec2(w, h) * unit), 0.0, color);
+            let min = corner + vec2(x, y) * unit;
+            mesh.add_colored_rect(Rect::from_min_size(min, vec2(w, h) * unit), color);
         }
     }
+    ui.painter().add(mesh);
 }
 
 /// The fill and the path data of each `<path>` of the icon.
