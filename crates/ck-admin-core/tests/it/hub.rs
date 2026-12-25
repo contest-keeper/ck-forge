@@ -680,7 +680,7 @@ mod hub_images {
 
 mod enrolment {
     use ck_admin_core::{
-        CredentialScope, Error, HardwareId, HubSession, fetch_data_recipient, mint_enrolment_code,
+        Error, HardwareId, HubSession, fetch_data_recipient, mint_enrolment_code,
         push_registry_signed_in, record_config_hash, sign_settings,
     };
     use ck_protocol::{EnrolmentCode, EnrolmentConfig, Settings};
@@ -873,7 +873,7 @@ mod enrolment {
     }
 
     #[test]
-    fn mints_one_code_with_the_allocated_machine_and_contest_scope() {
+    fn mints_one_code_with_the_allocated_machine() {
         let fixture_code = "ABCD-EFGH-JKLM-NPQR-STUV";
         let (hub, requests) = fake_hub(vec![
             me(),
@@ -892,28 +892,14 @@ mod enrolment {
             },
             ..Settings::default()
         };
-        let scope = CredentialScope {
-            contest_id: "regional-2026".to_owned(),
-            valid_from: utc("2026-11-19T22:00:00Z"),
-            valid_until: utc("2026-11-20T04:00:00Z"),
-        };
-
         let disk = HardwareId {
             fingerprint: "ab".repeat(32),
             serial_hint: "1234".to_owned(),
         };
         let stick_id =
             ck_protocol::StickId::parse("11111111-2222-4333-8444-555555555555").expect("stick id");
-        let minted = mint_enrolment_code(
-            &hub,
-            &session(),
-            &stick_id,
-            &settings,
-            4,
-            Some(&scope),
-            Some(&disk),
-        )
-        .expect("mint enrolment code");
+        let minted = mint_enrolment_code(&hub, &session(), &stick_id, &settings, 4, Some(&disk))
+            .expect("mint enrolment code");
         assert_eq!(minted.code.expose(), fixture_code);
         assert_eq!(minted.expires_at, utc("2026-11-19T23:00:00Z"));
         assert!(!format!("{minted:?}").contains(fixture_code));
@@ -929,7 +915,7 @@ mod enrolment {
             serde_json::from_str::<Value>(body).expect("mint request"),
             json!({"stick_id": stick_id, "team": "Team A", "site": "Lab B",
                 "contest": "Regional Finals", "machine_number": 4,
-                "credential_scope": scope, "lifetime_minutes": 30 * 24 * 60,
+                "lifetime_minutes": 30 * 24 * 60,
                 "hardware": {"fingerprint": "ab".repeat(32), "serial_hint": "1234"}}),
         );
     }
@@ -952,16 +938,9 @@ mod enrolment {
             let (hub, _) = fake_hub(vec![response]);
             let stick_id = ck_protocol::StickId::parse("11111111-2222-4333-8444-555555555555")
                 .expect("stick id");
-            let error = mint_enrolment_code(
-                &hub,
-                &session(),
-                &stick_id,
-                &Settings::default(),
-                1,
-                None,
-                None,
-            )
-            .unwrap_err();
+            let error =
+                mint_enrolment_code(&hub, &session(), &stick_id, &Settings::default(), 1, None)
+                    .unwrap_err();
             assert!(!error.to_string().contains(fixture));
         }
     }
@@ -1251,6 +1230,7 @@ mod profiles {
     #[test]
     fn lists_loads_and_saves_profiles_as_the_signed_in_admin() {
         let mut settings = serde_json::to_value(&Profile::template().settings).expect("json");
+        // An older Forge saved this limit of the stick key; a profile with it still loads.
         settings["stick_key_window"] = serde_json::json!({
             "valid_from": "2026-11-19T08:00:00Z", "valid_until": "2026-11-19T13:00:00Z"
         });
@@ -1279,14 +1259,6 @@ mod profiles {
 
         let mut loaded = fetch_profile(&hub, &session, "p1").expect("fetch");
         assert_eq!(loaded.name, "Round");
-        assert_eq!(
-            loaded
-                .stick_key_window
-                .as_ref()
-                .expect("key window")
-                .valid_from,
-            "2026-11-19T08:00:00Z"
-        );
         let wallpaper = loaded.wallpaper.as_ref().expect("wallpaper");
         assert_eq!(
             (wallpaper.name.as_str(), wallpaper.bytes.as_slice()),
@@ -1309,7 +1281,7 @@ mod profiles {
             seen[6]
         );
         assert!(seen[6].contains("venue"), "the network name is shared");
-        assert!(seen[6].contains("2026-11-19T13:00:00Z"));
+        assert!(!seen[6].contains("stick_key_window"));
         assert!(
             seen[6].contains("hunter2-hunter2"),
             "the Hub keeps the Wi-Fi password encrypted, so it is sent to this PC's Hub"
