@@ -78,10 +78,7 @@ pub(super) fn checked(profile: &Profile) -> (Vec<String>, Vec<String>) {
     let mut profile = profile.clone();
     // The server address is not set in the window: a stick gets it when the admin is signed in.
     HUB_URL.clone_into(&mut profile.settings.api.url);
-    let mut problems: Vec<String> = profile.problems().iter().map(ToString::to_string).collect();
-    if let Err(error) = profile.credential_scope() {
-        problems.push(error.to_string());
-    }
+    let problems = profile.problems().iter().map(ToString::to_string).collect();
     (problems, profile.warnings())
 }
 
@@ -232,18 +229,6 @@ pub(super) fn summary(profile: &Profile) -> Vec<(&'static str, String)> {
         ),
         (tr("profile.bluetooth"), yes(s.block_bluetooth)),
         (tr("profile.other_usb"), yes(s.block_usb_storage)),
-        (
-            tr("profile.stick_key"),
-            profile.stick_key_window.as_ref().map_or_else(
-                || tr("profile.key_no_expiry").to_owned(),
-                |w| {
-                    trf(
-                        "profile.key_window",
-                        &[("from", &w.valid_from), ("until", &w.valid_until)],
-                    )
-                },
-            ),
-        ),
     ]
 }
 
@@ -1047,13 +1032,8 @@ mod tests {
     }
 
     #[test]
-    fn the_check_does_not_ask_for_a_server_address_and_reports_the_key_window() {
-        let mut profile = Profile::template();
+    fn the_check_does_not_ask_for_a_server_address() {
+        let profile = Profile::template();
         assert_eq!(checked(&profile), (Vec::new(), Vec::new()));
-        profile.stick_key_window = Some(ck_admin_core::StickKeyWindow {
-            valid_from: String::new(),
-            valid_until: String::new(),
-        });
-        assert_eq!(checked(&profile).0.len(), 1);
     }
 }

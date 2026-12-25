@@ -94,11 +94,9 @@ fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// How often a stick tells the Hub it is alive. Not a setting: every profile gets this.
 const HEARTBEAT_S: u64 = 20;
 
-/// A profile as this window keeps it: the fixed heartbeat, and no limit on when the stick key works
-/// (the window has no way to set one, so an older limit would be a hidden rule).
+/// A profile as this window keeps it: with the fixed heartbeat.
 fn normalised(mut profile: Profile) -> Profile {
     profile.settings.api.heartbeat_s = HEARTBEAT_S;
-    profile.stick_key_window = None;
     // A profile has no contest, team or site; an older one that still holds them loses them here,
     // and they leave the file when it is next saved. The sticks page chooses them for each write.
     profile.without_contest();
@@ -366,18 +364,13 @@ mod tests {
     }
 
     #[test]
-    fn a_profile_taken_in_has_the_fixed_heartbeat_and_no_key_limit() {
+    fn a_profile_taken_in_has_the_fixed_heartbeat() {
         let mut state = AppState::load(None);
         let mut profile = Profile::template();
         profile.settings.api.heartbeat_s = 3;
-        profile.stick_key_window = Some(ck_admin_core::StickKeyWindow {
-            valid_from: String::new(),
-            valid_until: String::new(),
-        });
         state.use_profile(profile, None);
         let profile = state.profile.as_ref().expect("profile");
         assert_eq!(profile.settings.api.heartbeat_s, 20);
-        assert!(profile.stick_key_window.is_none());
     }
 
     #[test]
