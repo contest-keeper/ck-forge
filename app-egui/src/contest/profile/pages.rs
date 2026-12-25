@@ -378,7 +378,7 @@ impl Screen {
         let Some(profile) = &state.profile else {
             return;
         };
-        let (problems, warnings) = checked(profile);
+        let (problems, warnings) = checked(profile, state.pick.contest.window);
         widgets::messages(ui, &problems, &warnings);
         match tab {
             Tab::General => {
@@ -457,7 +457,7 @@ impl Screen {
             let ready = state
                 .profile
                 .as_ref()
-                .is_some_and(|p| checked(p).0.is_empty());
+                .is_some_and(|p| checked(p, state.pick.contest.window).0.is_empty());
             if ready {
                 tr("profile.ready").clone_into(&mut self.status);
             } else {

@@ -73,9 +73,14 @@ pub struct Screen {
     show_all_lines: bool,
 }
 
-/// What is wrong with a profile and what is odd about it.
-pub(super) fn checked(profile: &Profile) -> (Vec<String>, Vec<String>) {
+/// What is wrong with a profile and what is odd about it, for a stick of the chosen contest: a
+/// profile has no contest times of its own, so `window` is the contest's.
+pub(super) fn checked(
+    profile: &Profile,
+    window: Option<ck_protocol::ContestWindow>,
+) -> (Vec<String>, Vec<String>) {
     let mut profile = profile.clone();
+    profile.settings.contest_window = window;
     // The server address is not set in the window: a stick gets it when the admin is signed in.
     HUB_URL.clone_into(&mut profile.settings.api.url);
     let mut problems: Vec<String> = profile.problems().iter().map(ToString::to_string).collect();
@@ -1049,11 +1054,23 @@ mod tests {
     #[test]
     fn the_check_does_not_ask_for_a_server_address_and_reports_the_key_window() {
         let mut profile = Profile::template();
-        assert_eq!(checked(&profile), (Vec::new(), Vec::new()));
+        assert_eq!(checked(&profile, None), (Vec::new(), Vec::new()));
         profile.stick_key_window = Some(ck_admin_core::StickKeyWindow {
             valid_from: String::new(),
             valid_until: String::new(),
         });
-        assert_eq!(checked(&profile).0.len(), 1);
+        assert_eq!(checked(&profile, None).0.len(), 1);
+    }
+
+    #[test]
+    fn the_check_asks_for_a_contest_end_only_when_the_chosen_contest_has_none() {
+        let mut profile = Profile::template();
+        profile.settings.recording.upload = ck_protocol::UploadMode::AfterContest;
+        assert_eq!(checked(&profile, None).1.len(), 1);
+        let window = ck_protocol::ContestWindow {
+            start: "2026-12-10T08:00:00Z".parse().expect("start"),
+            end: "2026-12-10T13:00:00Z".parse().expect("end"),
+        };
+        assert_eq!(checked(&profile, Some(window)), (Vec::new(), Vec::new()));
     }
 }
