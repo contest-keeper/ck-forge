@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.13.0](https://github.com/contest-keeper/ck-forge/compare/v0.12.0...v0.13.0) (2026-12-25)
+
+
+### Features
+
+* let the computer name be empty, so the stick takes the name typed at first boot ([#319](https://github.com/contest-keeper/ck-forge/issues/319)) ([10118f8](https://github.com/contest-keeper/ck-forge/commit/10118f83290d8bf25c7fd7ed5c7655af5c300a64))
+* put the contest's judge first in the allowed sites and its round first in the bookmarks ([#317](https://github.com/contest-keeper/ck-forge/issues/317)) ([1d946a0](https://github.com/contest-keeper/ck-forge/commit/1d946a082850dbac0179ec77d979455feadf2be3))
+
+
+### Bug Fixes
+
+* do not ask for a contest end when the window has one ([#321](https://github.com/contest-keeper/ck-forge/issues/321)) ([680d925](https://github.com/contest-keeper/ck-forge/commit/680d9255832e141263a5f5d589795001340c81e8))
+* draw the Forge icon crisp and run the sidebar to the top of the window ([#320](https://github.com/contest-keeper/ck-forge/issues/320)) ([977728b](https://github.com/contest-keeper/ck-forge/commit/977728bddc49b3f4b3047baccec1af3b1f6478ca))
+
 ## [0.12.0](https://github.com/contest-keeper/ck-forge/compare/v0.11.0...v0.12.0) (2026-12-20)
 
 
