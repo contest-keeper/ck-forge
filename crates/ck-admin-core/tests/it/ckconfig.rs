@@ -48,7 +48,7 @@ fn enrolment_requires_a_compatible_base_and_only_writes_the_code_to_ckconfig() {
     };
     assert!(!supports_enrolment(&base).expect("old image"));
     assert!(matches!(
-        build_enrolment_image(&options, |_, _, _, _| panic!("must not mint"), |_, _| {}),
+        build_enrolment_image(&options, |_, _, _| panic!("must not mint"), |_, _| {}),
         Err(Error::EnrolmentUnsupported)
     ));
     assert!(!registry.exists() && !out.exists());
@@ -66,10 +66,9 @@ fn enrolment_requires_a_compatible_base_and_only_writes_the_code_to_ckconfig() {
     let fixture_code = "ABCD-EFGH-JKLM-NPQR-STUV";
     let built = build_enrolment_image(
         &options,
-        |_id, settings, number, scope| {
+        |_id, settings, number| {
             assert_eq!(settings.team, profile.stick_settings().team);
             assert_eq!(number, 1);
-            assert!(scope.is_none());
             Ok(EnrolmentCode::parse(fixture_code).expect("fixture code"))
         },
         |_, _| {},
@@ -220,60 +219,4 @@ fn a_thin_image_reaches_the_end_of_the_config_partition() {
     let target = dir.path().join("target.img");
     ck_writer::write_image(&out, &target, |_, _, _| {}).expect("write");
     assert_eq!(show_image(&target).expect("show"), built.config);
-}
-
-#[test]
-fn changing_the_contest_window_requires_a_fresh_stick_key() {
-    let dir = TempDir::new().expect("temp dir");
-    let base = crate::support::make_image_with_config(&dir, "base.img");
-    let first_image = dir.path().join("first.img");
-    let second_image = dir.path().join("second.img");
-    let registry = dir.path().join("r.json");
-    let scoped = |contest_id: &str| -> Profile {
-        serde_json::from_value(serde_json::json!({
-            "name": "Scoped Contest",
-            "settings": {"contest": {"platform": "codeforces", "contest_id": contest_id}},
-            "stick_key_window": {
-                "valid_from": "2026-11-19T08:00:00Z",
-                "valid_until": "2026-11-19T13:00:00Z"
-            }
-        }))
-        .expect("scoped profile")
-    };
-
-    let first = build_thin_image(
-        &base,
-        &first_image,
-        &scoped("4"),
-        None,
-        &registry,
-        time(),
-        None,
-        |_, _| {},
-    )
-    .expect("first key");
-    let saved: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&registry).expect("registry"))
-            .expect("valid registry JSON");
-    assert_eq!(saved["sticks"][0]["credential_scope"]["contest_id"], "4");
-    assert_eq!(
-        saved["sticks"][0]["credential_scope"]["valid_until"],
-        "2026-11-19T13:00:00Z"
-    );
-    assert!(configure_image(&first_image, &scoped("5"), None, &registry, None).is_err());
-    assert_eq!(show_image(&first_image).expect("unchanged"), first.config);
-
-    let next = build_thin_image(
-        &base,
-        &second_image,
-        &scoped("5"),
-        None,
-        &registry,
-        time(),
-        None,
-        |_, _| {},
-    )
-    .expect("new key");
-    assert_ne!(first.config.stick_id, next.config.stick_id);
-    assert_ne!(first.config.token, next.config.token);
 }

@@ -21,10 +21,6 @@ pub enum Error {
     ProfileMissing(String),
     #[error("The profile has the following problems: {}", join(.0))]
     InvalidProfile(Vec<Problem>),
-    #[error("The validity window of the stick key cannot be used: {0}")]
-    InvalidStickKeyWindow(&'static str),
-    #[error("Please create a new stick image to change the contest or validity window of the key.")]
-    StickRekeyRequired,
     #[error("Stick {0} is already in the registry.")]
     DuplicateStick(StickId),
     #[error("{0}")]
