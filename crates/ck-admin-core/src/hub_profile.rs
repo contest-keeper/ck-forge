@@ -87,7 +87,6 @@ pub fn load_hub_profile(
         name: remote.name,
         settings,
         hub_id: Some(id.to_owned()),
-        stick_key_window: remote.stick_key_window,
         // The Hub keeps the settings, not what the form remembers about the bookmark.
         contest_bookmark: ContestBookmark::default(),
         files,
@@ -108,7 +107,6 @@ pub fn peek_hub_profile(hub: &str, session: &HubSession, id: &str) -> Result<Pro
         name: remote.name,
         settings: remote.settings,
         hub_id: Some(id.to_owned()),
-        stick_key_window: remote.stick_key_window,
         contest_bookmark: ContestBookmark::default(),
         files: Vec::default(),
     })
@@ -129,13 +127,11 @@ pub fn save_hub_profile(
     mut profile: Profile,
     wifi_password: Option<&WifiPassword>,
 ) -> Result<Profile, Error> {
-    profile.credential_scope()?;
     let id = profile.hub_id.clone().unwrap_or_else(new_profile_id);
     let wallpaper = Wallpaper::read(&profile.settings, folder_of(path))?;
     let mut upload = HubProfile {
         name: profile.name.clone(),
         settings: profile.settings.clone(),
-        stick_key_window: profile.stick_key_window.clone(),
         wallpaper,
     };
     if let (Some(password), Some(wifi)) = (wifi_password, upload.settings.wifi.as_mut()) {

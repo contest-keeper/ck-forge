@@ -13,9 +13,9 @@ use crate::error::Error;
 #[cfg(feature = "legacy-token-builders")]
 use crate::file::Lock;
 use crate::profile::Profile;
+use crate::registry::Registry;
 #[cfg(feature = "legacy-token-builders")]
 use crate::registry::RegistryEntry;
-use crate::registry::{CredentialScope, Registry};
 #[cfg(feature = "legacy-token-builders")]
 use crate::stick::make_stick_config;
 use crate::wallpaper::Wallpaper;
@@ -287,12 +287,7 @@ pub fn supports_enrolment(base: &Path) -> Result<bool, Error> {
 /// only after checking that the base and settings can use enrolment.
 pub fn build_enrolment_image(
     options: &EnrolmentBuild<'_>,
-    mint: impl FnOnce(
-        &StickId,
-        &Settings,
-        u32,
-        Option<&CredentialScope>,
-    ) -> Result<EnrolmentCode, Error>,
+    mint: impl FnOnce(&StickId, &Settings, u32) -> Result<EnrolmentCode, Error>,
     progress: impl FnMut(u64, u64),
 ) -> Result<EnrolmentConfig, Error> {
     if !supports_enrolment(options.base)? {
@@ -302,7 +297,6 @@ pub fn build_enrolment_image(
     if options.out.exists() {
         return Err(ck_base_image::Error::Exists(options.out.display().to_string()).into());
     }
-    let scope = options.profile.credential_scope()?;
     let settings = options.profile.stick_settings();
     check_wallpaper(&settings, options.wallpaper)?;
     crate::hub::checked_base(&settings.api.url)?;
@@ -336,7 +330,7 @@ pub fn build_enrolment_image(
                 .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
         ),
     )?;
-    let code = mint(&id, &settings, machine_number, scope.as_ref())?;
+    let code = mint(&id, &settings, machine_number)?;
     let config = EnrolmentConfig::new(id, options.now, Some(machine_number), code, settings);
     let bytes = enrolment_json(&config);
     let signature = signature_of(signed, options.sign, &bytes)?;
@@ -364,7 +358,6 @@ fn build(
     progress: impl FnMut(u64, u64),
 ) -> Result<Built, Error> {
     let signed = signature_needed(base, sign)?;
-    let credential_scope = profile.credential_scope()?;
     let settings = profile.stick_settings();
     check_wallpaper(&settings, wallpaper)?;
     // A concurrent enrolment must see this machine number before it asks the Hub for a code.
@@ -395,7 +388,6 @@ fn build(
                     .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
                 created_at: config.created_at,
                 machine_number: config.machine_number,
-                credential_scope,
             })?;
             entries.save(registry)
         });
@@ -431,13 +423,6 @@ pub fn configure_image(
 ) -> Result<StickConfig, Error> {
     let signed = signature_needed_for_stick_image(image, sign)?;
     let mut config = show_image(image)?;
-    let registry_entry = Registry::load(registry)?;
-    let existing_scope = registry_entry
-        .find(&config.stick_id)
-        .and_then(|entry| entry.credential_scope.as_ref());
-    if existing_scope != profile.credential_scope()?.as_ref() {
-        return Err(Error::StickRekeyRequired);
-    }
     config.settings = profile.stick_settings();
     // The whole file is checked, not only the settings: a name pattern can be fine on its own and
     // still give this stick an empty computer name, which the agent refuses.

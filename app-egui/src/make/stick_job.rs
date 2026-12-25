@@ -568,7 +568,7 @@ fn build_enrolment_stick(
     let mut minted_id: Option<StickId> = None;
     let config = match build_enrolment_image(
         options,
-        |stick_id, settings, machine_number, scope| {
+        |stick_id, settings, machine_number| {
             // Record before sending so truncated HTTP 201 responses still attempt cleanup;
             // `NoSuchStick` is ignored if nothing was created on the Hub.
             minted_id = Some(stick_id.clone());
@@ -578,7 +578,6 @@ fn build_enrolment_stick(
                 stick_id,
                 settings,
                 machine_number,
-                scope,
                 hardware,
             )
             .inspect(|_| {

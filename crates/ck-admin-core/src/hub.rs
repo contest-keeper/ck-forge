@@ -21,8 +21,6 @@ use ureq::http::{HeaderName, HeaderValue};
 
 use crate::error::Error;
 use crate::hardware::HardwareId;
-use crate::profile::StickKeyWindow;
-use crate::registry::CredentialScope;
 use crate::wallpaper::{MAX_WALLPAPER_BYTES, Wallpaper};
 
 #[derive(Debug, Deserialize, PartialEq, Eq)]
@@ -548,8 +546,6 @@ struct EnrolmentRequest<'a> {
     site: &'a str,
     contest: &'a str,
     machine_number: u32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    credential_scope: Option<&'a CredentialScope>,
     /// The disk the stick is written to. The Hub counts a second write of it as a rewrite.
     #[serde(skip_serializing_if = "Option::is_none")]
     hardware: Option<&'a HardwareId>,
@@ -562,7 +558,6 @@ pub fn mint_enrolment_code(
     stick_id: &StickId,
     settings: &Settings,
     machine_number: u32,
-    credential_scope: Option<&CredentialScope>,
     hardware: Option<&HardwareId>,
 ) -> Result<MintedEnrolmentCode, Error> {
     let hub = checked_base(hub)?;
@@ -573,7 +568,6 @@ pub fn mint_enrolment_code(
         site: settings.site.trim(),
         contest: &settings.contest.name,
         machine_number,
-        credential_scope,
         hardware,
         lifetime_minutes: ENROLMENT_CODE_MINUTES,
     };
@@ -1036,7 +1030,6 @@ pub struct ProfileSummary {
 pub struct HubProfile {
     pub name: String,
     pub settings: Settings,
-    pub stick_key_window: Option<StickKeyWindow>,
     pub wallpaper: Option<Wallpaper>,
 }
 
@@ -1140,18 +1133,6 @@ pub(crate) fn request_profile(
         .body_mut()
         .read_json()
         .map_err(|e| Error::Hub(format!("The Hub returned an unreadable response: {e}")))?;
-    let stick_key_window = serde_json::from_value(
-        profile
-            .settings
-            .get("stick_key_window")
-            .cloned()
-            .unwrap_or_default(),
-    )
-    .map_err(|e| {
-        Error::Hub(format!(
-            "The Hub has an unreadable stick key validity window: {e}"
-        ))
-    })?;
     let settings = serde_json::from_value(profile.settings).map_err(|e| {
         Error::Hub(format!(
             "The Hub has settings that this version cannot read: {e}"
@@ -1180,7 +1161,6 @@ pub(crate) fn request_profile(
     Ok(HubProfile {
         name: profile.name,
         settings,
-        stick_key_window,
         wallpaper,
     })
 }
@@ -1204,11 +1184,8 @@ pub fn upload_profile(
     {
         wifi.password = None;
     }
-    let mut settings = serde_json::to_value(&shared)
+    let settings = serde_json::to_value(&shared)
         .map_err(|e| Error::Hub(format!("The settings cannot be sent: {e}")))?;
-    if let Some(window) = &profile.stick_key_window {
-        settings["stick_key_window"] = json!(window);
-    }
     let mut answer = agent()
         .put(session.org_url(base, &format!("/profiles/{id}"))?)
         .header(AUTHORIZATION, session.authorization()?)
@@ -1483,7 +1460,6 @@ mod tests {
         let profile = super::HubProfile {
             name: String::new(),
             settings: serde_json::from_value(serde_json::json!({})).unwrap_or_default(),
-            stick_key_window: None,
             wallpaper: None,
         };
         for id in ["../me", "a/b", "a?b", ""] {
