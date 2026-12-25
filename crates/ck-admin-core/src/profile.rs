@@ -490,6 +490,7 @@ impl Profile {
         }
         if self.settings.recording.upload == UploadMode::AfterContest
             && self.settings.contest.end.is_none()
+            && self.settings.contest_window.is_none()
         {
             warnings.push(
                 "Please set the contest end time to upload recordings after the contest."

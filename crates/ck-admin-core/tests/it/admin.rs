@@ -56,6 +56,13 @@ fn after_contest_upload_warns_when_the_contest_has_no_end() {
     );
     profile.settings.contest.end = Some(time());
     assert_eq!(profile.warnings(), Vec::<String>::new());
+    // A contest chosen from the Hub brings its times in the window only.
+    profile.settings.contest.end = None;
+    profile.settings.contest_window = Some(ck_protocol::ContestWindow {
+        start: "2026-12-10T08:00:00Z".parse().expect("start"),
+        end: "2026-12-10T13:00:00Z".parse().expect("end"),
+    });
+    assert_eq!(profile.warnings(), Vec::<String>::new());
 }
 
 #[test]
