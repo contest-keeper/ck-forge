@@ -40,7 +40,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: forge-windows-test
-      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+      - uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2.91.12
         with:
           tool: nextest
       - run: cargo nextest run --locked --workspace
@@ -100,7 +100,7 @@ jobs:
             .
             app-egui
             tools/update-signer
-      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+      - uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2.91.12
         with:
           tool: nextest
       # The window and the tool that signs updates are their own workspaces, so the root checks do not
@@ -150,7 +150,7 @@ jobs:
           shared-key: forge-windows
           # The same as the develop build, so the key matches the cache it saves.
           workspaces: app-egui -> ../target
-      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+      - uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2.91.12
         if: steps.installer.outputs.build == 'true'
         with:
           tool: cargo-about
