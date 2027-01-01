@@ -30,7 +30,7 @@ ck-admin-core = { path = "../crates/ck-admin-core" }
 ck-macos-wifi = { path = "../crates/ck-macos-wifi" }
 ck-writer = { path = "../crates/ck-writer" }
 ck-protocol = { git = "https://github.com/contest-keeper/ck-protocol", rev = "5edce5ed2d2bf2d785b20ccf601c1685c3d44f45", version = "0.1.0" }
-eframe = { version = "0.37", default-features = false, features = ["clipboard", "default_fonts", "glow", "wayland", "x11"] }
+eframe = { version = "0.38", default-features = false, features = ["clipboard", "default_fonts", "glow", "wayland", "x11"] }
 base64 = "0.23.1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "ico"] }
 open = "5"
@@ -44,8 +44,8 @@ time = { version = "0.3.47", default-features = false, features = ["std", "local
 tempfile = "3.27.0"
 
 [dev-dependencies]
-egui_kittest = { version = "0.37.0", features = ["wgpu"] }
-minisign = "0.10"
+egui_kittest = { version = "0.38.1", features = ["wgpu"] }
+minisign = "0.11"
 
 [profile.dev.package.sha2]
 opt-level = 3
