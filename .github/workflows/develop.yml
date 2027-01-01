@@ -105,7 +105,7 @@ jobs:
           "$nsis" -VERSION | grep '^v3\.'
           echo "MAKENSIS=$nsis" >> "$GITHUB_ENV"
         shell: bash
-      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+      - uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2.91.12
         with:
           tool: cargo-about
       # The window looks for updates in the develop feed and carries the develop version.
@@ -229,7 +229,7 @@ jobs:
           workspaces: |
             .
             app-egui
-      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+      - uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2.91.12
         with:
           tool: cargo-about
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
